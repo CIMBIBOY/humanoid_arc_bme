@@ -57,7 +57,7 @@
   $("stop").onclick = stop;
   document.addEventListener("keydown", (e) => {
     const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
-    if (e.key === "Escape" || (e.code === "Space" && !typing)) { e.preventDefault(); stop(); return; }
+    if (e.key === "Escape" || (!typing && (e.code === "Space" || e.key === "r" || e.key === "R"))) { e.preventDefault(); stop(); return; }
     if (!typing) keys.add(e.key.toLowerCase());
   });
   document.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
@@ -69,10 +69,12 @@
   let status = null, lastStatusOk = 0, mode = "teleop";
   let pad = null; // [-1..1] x (turn), y (forward) while the pad is pressed (hold to run)
   let holdBtn = false; // HOLD TO RUN button pressed (curvature / waypoints / ros)
+  const holdNow = () => holdBtn || keys.has("g"); // the G key is a second HOLD input: release = stop
   const env = () => (status && status.limits) || { vx_min: 0, vx_max: 0, vy_max: 0, wz_max: 0 };
   const scale = () => Math.min(1, Math.max(0, Number($("scale").value) / 100));
-  for (const id of ["scale", "cv", "ck"]) {
-    $(id).oninput = () => { $(id + "val").textContent = id === "scale" ? $(id).value + "%" : (id === "ck" ? (Number($(id).value) / 100).toFixed(2) : $(id).value); };
+  const tscale = () => Math.min(1, Math.max(0, Number($("tscale").value) / 100));
+  for (const id of ["scale", "tscale", "cv", "ck"]) {
+    $(id).oninput = () => { $(id + "val").textContent = (id === "scale" || id === "tscale") ? $(id).value + "%" : (id === "ck" ? (Number($(id).value) / 100).toFixed(2) : $(id).value); };
   }
   const clampv = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
@@ -83,20 +85,20 @@
     if (pad) { fx = pad.y; fw = -pad.x; src = "pad"; }
     else if (["w", "s", "a", "d", "q", "e"].some((k) => keys.has(k))) {
       fx = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0);
-      fw = (keys.has("a") ? 1 : 0) - (keys.has("d") ? 1 : 0);
-      fy = (keys.has("q") ? 1 : 0) - (keys.has("e") ? 1 : 0);
+      fw = (keys.has("q") ? 1 : 0) - (keys.has("e") ? 1 : 0);  // Q/E turn (left/right)
+      fy = (keys.has("a") ? 1 : 0) - (keys.has("d") ? 1 : 0);  // A/D strafe (left/right)
       src = "keys";
     }
     const held = src !== "none";
     const vx = held ? clampv((fx >= 0 ? fx * e.vx_max : -fx * e.vx_min) * s, e.vx_min, e.vx_max) : 0;
     return { mode: "teleop", held: held, vx: vx, vy: held ? clampv(fy * e.vy_max * s, -e.vy_max, e.vy_max) : 0,
-             wz: held ? clampv(fw * e.wz_max * s, -e.wz_max, e.wz_max) : 0, src: src };
+             wz: held ? clampv(fw * e.wz_max * tscale(), -e.wz_max, e.wz_max) : 0, src: src };
   }
 
   function curvatureCmd() {
     const e = env(), c = Number($("cv").value) / 100;
-    const v = holdBtn ? clampv(c * (c >= 0 ? e.vx_max : -e.vx_min), e.vx_min, e.vx_max) : 0;
-    return { mode: "curvature", held: holdBtn, v: v, kappa: Number($("ck").value) / 100 };
+    const v = holdNow() ? clampv(c * (c >= 0 ? e.vx_max : -e.vx_min), e.vx_min, e.vx_max) : 0;
+    return { mode: "curvature", held: holdNow(), v: v, kappa: Number($("ck").value) / 100 };
   }
 
   const hb = $("holdbtn");
@@ -140,7 +142,7 @@
   setInterval(async () => {
     drawPad();
     if (!token || hbBusy || document.visibilityState !== "visible") return;
-    let body = mode === "teleop" ? teleopCmd() : mode === "curvature" ? curvatureCmd() : { mode: mode, held: holdBtn };
+    let body = mode === "teleop" ? teleopCmd() : mode === "curvature" ? curvatureCmd() : { mode: mode, held: holdNow() };
     hbBusy = true;
     try {
       const r = await api("/api/heartbeat", body, 250);
@@ -152,11 +154,14 @@
   }, 100);
 
   // ------------------------------------------------------------ arm / disarm / damp / controller
+  // One click: the server still runs its two-step protocol (request -> typed phrase -> confirm); the page performs both steps
+  // itself (operator's request 2026-11-13). Preflight, the held-neutral rule and the deadman are unchanged.
   $("armbtn").onclick = async () => {
+    $("armmsg").textContent = "arming...";
     const r = await api("/api/arm/request", {});
     if (!r.ok) { $("armmsg").textContent = (r.data && r.data.error) || "arm request refused"; return; }
-    $("armphrase").textContent = r.data.type_this; $("armctl").textContent = status ? status.controller : "";
-    $("armbox").hidden = false; $("armtext").value = ""; $("armtext").focus();
+    const c = await api("/api/arm/confirm", { text: r.data.type_this });
+    $("armmsg").textContent = c.data ? (c.data.ok ? "ARMED: release every key once before driving" : "refused: " + (c.data.reason || c.data.error)) : "no answer";
   };
   $("armcancel").onclick = () => { $("armbox").hidden = true; };
   $("armconfirm").onclick = async () => {
@@ -295,4 +300,177 @@
     }
   }
   setInterval(pollLogs, 5000); setTimeout(pollLogs, 500);
+
+  // ------------------------------------------------------------ map: voxelized lidar, DLIO pose, trail, click-to-goal
+  // The server sends a few thousand 10 cm voxels (odom frame) and the pose/trail; nothing here can move the robot except
+  // "Send goal", which only LOADS a path: the robot still needs ARM and a held HOLD TO RUN / G key (release = stop).
+  const mapEl = $("mapcv"), mctx = mapEl.getContext("2d");
+  let mapData = null, mapPts = [], mapVoxel = 0.1, mapVersion = -1, mapScale = 40, mapCenter = [0, 0], mapGoal = null, mapBusy = false;
+  const heightColors = Array.from({ length: 12 }, (_, i) => `hsl(${240 - i * 22}, 85%, 55%)`);
+  // ---- 3D view: orbit camera (drag = orbit, wheel = zoom, click = place goal on the floor), plain canvas-2D perspective projection
+  let camYaw = Math.PI + 0.0, camPitch = 0.75, camDist = 6;           // looking at the robot from behind and above
+  const FLOOR_BELOW_BASE = 0.834;                                      // DLIO base (torso) -> floor: pelvis 0.78 + 0.054
+  function camState() {
+    const w = mapEl.width, h = mapEl.height, pose = mapData && mapData.pose;
+    if (pose && $("mapfollow").checked) mapCenter = [pose.x, pose.y];
+    const zc = pose ? pose.z - FLOOR_BELOW_BASE : 0;
+    const T = [mapCenter[0], mapCenter[1], zc + 0.4];
+    const yaw = (pose && $("mapfollow").checked ? pose.yaw : 0) + camYaw;
+    const cp = Math.cos(camPitch), C = [T[0] + camDist * cp * Math.cos(yaw), T[1] + camDist * cp * Math.sin(yaw), T[2] + camDist * Math.sin(camPitch)];
+    let f = [T[0] - C[0], T[1] - C[1], T[2] - C[2]]; const fl = Math.hypot(...f); f = f.map((v) => v / fl);
+    let r = [f[1], -f[0], 0]; const rl = Math.hypot(r[0], r[1]) || 1; r = r.map((v) => v / rl);   // f x up(0,0,1)
+    const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    return { w, h, C, f, r, u, fpx: 0.866 * h, zFloor: zc };
+  }
+  let cam = null;
+  const proj = (x, y, z) => {
+    const vx = x - cam.C[0], vy = y - cam.C[1], vz = z - cam.C[2];
+    const zc = vx * cam.f[0] + vy * cam.f[1] + vz * cam.f[2];
+    if (zc < 0.15) return null;
+    return [cam.w / 2 + cam.fpx * (vx * cam.r[0] + vy * cam.r[1] + vz * cam.r[2]) / zc,
+            cam.h / 2 - cam.fpx * (vx * cam.u[0] + vy * cam.u[1] + vz * cam.u[2]) / zc, zc];
+  };
+  const unprojectFloor = (px, py) => {
+    const dx = (px - cam.w / 2) / cam.fpx, dy = (py - cam.h / 2) / cam.fpx;
+    const d = [0, 1, 2].map((i) => cam.f[i] + dx * cam.r[i] - dy * cam.u[i]);
+    if (d[2] >= -1e-6) return null;
+    const t = (cam.zFloor - cam.C[2]) / d[2];
+    return [cam.C[0] + t * d[0], cam.C[1] + t * d[1]];
+  };
+  const line3 = (pts, color, width, dash) => {
+    mctx.strokeStyle = color; mctx.lineWidth = width; mctx.setLineDash(dash || []); mctx.beginPath(); let pen = false;
+    for (const [x, y, z] of pts) { const p = proj(x, y, z); if (!p) { pen = false; continue; } if (pen) mctx.lineTo(p[0], p[1]); else mctx.moveTo(p[0], p[1]); pen = true; }
+    mctx.stroke(); mctx.setLineDash([]);
+  };
+
+  function drawMap() {
+    cam = camState();
+    const w = cam.w, h = cam.h, pose = mapData && mapData.pose;
+    mctx.fillStyle = "#0f1317"; mctx.fillRect(0, 0, w, h);
+    const zf = cam.zFloor, cx = Math.round(mapCenter[0]), cy = Math.round(mapCenter[1]);
+    const grid = [];                                                    // 1 m floor grid around the view centre
+    for (let i = -8; i <= 8; i++) { grid.push([[cx + i, cy - 8, zf], [cx + i, cy + 8, zf]], [[cx - 8, cy + i, zf], [cx + 8, cy + i, zf]]); }
+    for (const g of grid) line3(g, "#1d242b", 1);
+    // points: nearest last (painter's order), size grows as they get close
+    const n = mapPts.length / 3, order = [], px = [], py = [], pd = [], pb = [];
+    for (let i = 0; i < n; i++) {
+      const x = mapPts[3 * i] * mapVoxel, y = mapPts[3 * i + 1] * mapVoxel, z = mapPts[3 * i + 2] * mapVoxel;
+      const p = proj(x, y, z); if (!p || p[0] < -8 || p[0] > w + 8 || p[1] < -8 || p[1] > h + 8) continue;
+      px.push(p[0]); py.push(p[1]); pd.push(p[2]); pb.push(Math.max(0, Math.min(11, Math.floor((z - zf) / 0.25)))); order.push(px.length - 1);
+    }
+    order.sort((a, b) => pd[b] - pd[a]);
+    let last = -1;
+    for (const k of order) {
+      if (pb[k] !== last) { mctx.fillStyle = heightColors[pb[k]]; last = pb[k]; }
+      const s = Math.max(1.5, Math.min(9, mapVoxel * cam.fpx / pd[k]));
+      mctx.fillRect(px[k] - s / 2, py[k] - s / 2, s, s);
+    }
+    if (mapData && mapData.trail && mapData.trail.length > 1) line3(mapData.trail.map(([x, y]) => [x, y, zf + 0.03]), "#ffffff", 2);
+    if (mapData && mapData.goal && mapData.goal.length > 1) line3(mapData.goal.map(([x, y]) => [x, y, zf + 0.05]), "#2fa86b", 3, [8, 6]);
+    if (mapGoal) {                                                       // the clicked, not yet sent goal: a pole with a ring
+      line3([[mapGoal[0], mapGoal[1], zf], [mapGoal[0], mapGoal[1], zf + 1.0]], "#f0a35e", 3);
+      const ring = []; for (let a = 0; a <= 24; a++) ring.push([mapGoal[0] + 0.25 * Math.cos(a * Math.PI / 12), mapGoal[1] + 0.25 * Math.sin(a * Math.PI / 12), zf + 0.03]);
+      line3(ring, "#f0a35e", 3);
+    }
+    if (pose) {                                                          // robot: a 0.35 x 0.45 x 1.3 m box and a heading arrow on the floor
+      const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw), col = pose.healthy ? "#e0483e" : "#777";
+      const at = (fx, fy, z) => [pose.x + fx * c - fy * s, pose.y + fx * s + fy * c, zf + z];
+      const bot = [[0.2, 0.22], [0.2, -0.22], [-0.2, -0.22], [-0.2, 0.22], [0.2, 0.22]];
+      line3(bot.map(([fx, fy]) => at(fx, fy, 0.02)), col, 2); line3(bot.map(([fx, fy]) => at(fx, fy, 1.3)), col, 2);
+      for (const [fx, fy] of bot.slice(0, 4)) line3([at(fx, fy, 0.02), at(fx, fy, 1.3)], col, 2);
+      line3([at(0.2, 0, 0.03), at(0.7, 0, 0.03)], "#ffd166", 4);
+    }
+    mctx.fillStyle = "#9aa3ad"; mctx.font = "12px system-ui";
+    mctx.fillText("drag: orbit   wheel: zoom   click: place goal on the floor   colour = height above the floor", 8, h - 8);
+  }
+
+  async function pollMap() {
+    if (!token || mapBusy || document.visibilityState !== "visible") return;
+    mapBusy = true;
+    try {
+      const r = await api("/api/map?since=" + mapVersion, undefined, 1500);
+      if (r.status === 404) { $("mapinfo").textContent = "(no map: start serve with --autonomy and DLIO / the lidar running)"; mapData = null; }
+      else if (r.ok) {
+        mapData = r.data; mapVoxel = r.data.voxel;
+        if (r.data.pts) { mapPts = r.data.pts; mapVersion = r.data.version; }
+        const p = r.data.pose;
+        $("mapinfo").textContent = p ? `pose ${p.x.toFixed(2)}, ${p.y.toFixed(2)} m  yaw ${(p.yaw * 180 / Math.PI).toFixed(0)} deg` +
+          `  sigma ${p.sigma_m === null || p.sigma_m === undefined ? "?" : p.sigma_m.toFixed(2)} m  ${p.healthy ? "" : "UNHEALTHY  "}` +
+          `fixes ${r.data.pose_fixes}  voxels ${r.data.voxels}` : "(waiting for the DLIO pose)";
+        const ob = status && status.obstacle;                                // the stage that slows / stops EVERY drive mode
+        if (ob) $("mapinfo").textContent += `  | obstacle: ${ob.reason}${ob.distance === null || ob.distance === undefined ? "" : " d=" + Number(ob.distance).toFixed(2) + " m"}` +
+          `${ob.scale < 1 ? " SLOWED x" + Number(ob.scale).toFixed(2) : ""}${ob.warning ? "  [" + ob.warning + "]" : ""}`;
+      }
+    } catch (e) { /* link indicator handles it */ }
+    mapBusy = false;
+    drawMap();
+  }
+  setInterval(pollMap, 500);
+
+  let drag = null;
+  mapEl.addEventListener("pointerdown", (ev) => { mapEl.setPointerCapture(ev.pointerId); drag = { x: ev.clientX, y: ev.clientY, moved: false }; });
+  mapEl.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.hypot(dx, dy) > 5) drag.moved = true;
+    if (drag.moved) {
+      camYaw -= dx * 0.01; camPitch = Math.max(0.12, Math.min(1.55, camPitch + dy * 0.01));
+      drag.x = ev.clientX; drag.y = ev.clientY; drawMap();
+    }
+  });
+  mapEl.addEventListener("pointerup", (ev) => {
+    if (drag && !drag.moved && cam) {                       // a click places the goal on the floor plane
+      const r = mapEl.getBoundingClientRect(), k = mapEl.width / r.width;
+      const g = unprojectFloor((ev.clientX - r.left) * k, (ev.clientY - r.top) * k);
+      if (g && Math.hypot(g[0] - cam.C[0], g[1] - cam.C[1]) < 40) {
+        mapGoal = g; $("goaltxt").textContent = `${g[0].toFixed(2)}, ${g[1].toFixed(2)} m (odom)`; $("goalsend").disabled = false; drawMap();
+      }
+    }
+    drag = null;
+  });
+  mapEl.addEventListener("pointercancel", () => { drag = null; });
+  mapEl.addEventListener("wheel", (ev) => { ev.preventDefault(); camDist = Math.max(1.5, Math.min(40, camDist * (ev.deltaY < 0 ? 0.87 : 1.15))); drawMap(); }, { passive: false });
+  $("mapzoomin").onclick = () => { camDist = Math.max(1.5, camDist * 0.77); drawMap(); };
+  $("mapzoomout").onclick = () => { camDist = Math.min(40, camDist * 1.3); drawMap(); };
+  $("mapview3d").onclick = () => { camPitch = 0.75; camYaw = Math.PI; drawMap(); };
+  $("mapviewtop").onclick = () => { camPitch = 1.55; camYaw = Math.PI; drawMap(); };
+  $("mapclear").onclick = async () => { await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; };
+  $("goalsend").onclick = async () => {
+    if (!mapGoal) return;
+    const r = await api("/api/goto", { goals: [mapGoal] });
+    const ok = r.data && r.data.ok;
+    $("goalmsg").textContent = ok ? "goal loaded: ARM, then hold HOLD TO RUN or G (release = stop)" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
+    $("goalmsg").className = "msg " + (ok ? "stopok" : "stopfail");
+    if (ok) { $("goalcancel").disabled = false; const t = document.querySelector('#modetabs button[data-mode="waypoints"]'); if (t) t.click(); }
+  };
+  $("goalcancel").onclick = async () => {
+    const r = await api("/api/goal/cancel", {});
+    $("goalmsg").textContent = r.data && r.data.ok ? "goal cancelled" : "cancel failed"; $("goalcancel").disabled = true;
+    mapGoal = null; $("goaltxt").textContent = "none"; $("goalsend").disabled = true; drawMap();
+  };
+
+  // ------------------------------------------------------------ resources
+  const bars = $("cpubars");
+  async function pollRes() {
+    if (!token || document.visibilityState !== "visible") return;
+    let r; try { r = await api("/api/resources", undefined, 1500); } catch (e) { return; }
+    if (!r.ok || !r.data || r.data.pending) return;
+    const d = r.data, t = d.temps_c || {}, hot = Math.max(0, ...Object.values(t));
+    while (bars.children.length < d.cpu_pct.length) { const c = document.createElement("div"); c.appendChild(document.createElement("i")); bars.appendChild(c); }
+    d.cpu_pct.forEach((v, i) => { bars.children[i].firstChild.style.height = Math.min(100, v) + "%"; bars.children[i].title = `core ${i}: ${v}%`; });
+    const lines = [
+      `CPU  ${d.cpu_mhz}/${d.cpu_max_mhz} MHz   load ${d.load_avg.join(" ")}   clocks ${d.clocks_locked ? "LOCKED" : "NOT LOCKED"}`,
+      `GPU  ${d.gpu.load_pct === null ? "n/a" : d.gpu.load_pct + " %"}${d.gpu.freq_mhz ? " @ " + d.gpu.freq_mhz + " MHz" : ""}`,
+      `RAM  ${(d.mem.used_mb / 1024).toFixed(1)} / ${(d.mem.total_mb / 1024).toFixed(1)} GB   swap ${d.mem.swap_used_mb} MB   disk free ${d.disk_free_gb} GB`,
+      `temp ${Object.entries(t).filter(([k]) => /cpu|gpu|tj/.test(k)).map(([k, v]) => k.replace("-thermal", "") + " " + v).join("  ")}`,
+      "", "pid      cpu%   rss MB  process"];
+    for (const p of d.procs) lines.push(`${String(p.pid).padEnd(8)} ${String(p.cpu_pct).padEnd(6)} ${String(p.rss_mb).padEnd(7)} ${p.cmd}`);
+    $("resbox").textContent = lines.join("\n");
+    const warn = [];
+    if (!d.clocks_locked) warn.push("CPU clocks are not locked: run `sudo jetson_clocks` for real-time control.");
+    if (hot > 80) warn.push(`hot: ${hot} C`);
+    if (d.mem.total_mb && d.mem.used_mb / d.mem.total_mb > 0.9) warn.push("RAM above 90 %");
+    $("resnote").textContent = warn.join("  ");
+  }
+  setInterval(pollRes, 2000);
 })();

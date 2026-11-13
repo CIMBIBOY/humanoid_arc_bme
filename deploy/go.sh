@@ -1,0 +1,27 @@
+#!/bin/bash
+# ONE command for the sensor stack + web client with the lidar guard on:
+#   terminal 1:  the SONIC deploy (as before, keep `O` there)        terminal 2:  ./deploy/go.sh
+# Starts the Livox driver + DLIO in the background, waits for the lidar, runs the runtime in the foreground, and stops the SLAM
+# container again when the runtime exits (Ctrl-C). Extra arguments go to `serve`. Keep the robot STILL for the first ~5 s.
+set -euo pipefail
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+docker image inspect g1_slam:latest >/dev/null 2>&1 || { echo "build the image first: deploy/slam/build_image.sh" >&2; exit 1; }
+if ! docker ps --format '{{.Names}}' | grep -qx g1_slam; then
+    docker run -d --rm --name g1_slam --network host --ipc host -v "$REPO/deploy/slam/config:/g1_config:ro" \
+        g1_slam:latest ros2 launch /g1_config/g1_slam.launch.py >/dev/null
+    STARTED=1
+fi
+cleanup() { [ "${STARTED:-0}" = 1 ] && docker stop g1_slam >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+echo "waiting for the lidar (robot still)..."
+for i in $(seq 1 60); do
+    docker exec g1_slam bash -lc 'source /opt/ros/humble/setup.bash; source /opt/g1_ws/install/setup.bash; timeout 8 ros2 topic hz /livox/lidar 2>&1 | grep -q "average rate"' && { OK=1; break; }
+    printf '.'; sleep 1
+done
+echo
+[ "${OK:-0}" = 1 ] || { docker logs g1_slam 2>&1 | grep livox_ros_driver2 | tail -5; echo "no lidar data after ~2 min (a just-powered Livox needs up to ~1 min to spin up): check the lidar power/cable (192.168.123.120). Not starting the runtime (guard would stop the robot anyway)." >&2; exit 1; }
+echo "lidar OK. Starting the runtime (guard ON)."
+docker run --rm -it --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
+    -e LD_LIBRARY_PATH=/home/unitree/cyclonedds/install/lib -e CYCLONEDDS_HOME=/home/unitree/cyclonedds/install -v "$REPO:/work" -w /work -e PYTHONPATH=/work \
+    g1_slam:latest bash -lc '.venv/bin/python -m humanoid_arc_bme.onboard.runtime serve --io unitree --iface enP8p1s0 --camera none --groot \
+    --sensors config/autonomy_lidar.yaml --limits g1_limits_operator.yaml --bind tailscale "$@"' bash "$@"

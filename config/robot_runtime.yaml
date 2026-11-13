@@ -19,3 +19,11 @@ lowcmd:                       # 'policy' controller on the real robot (rt/lowcmd
   # hold_kp / hold_kd: gains for joints the policy does not command (waist, arms), held at their pose at arming.
   # Values are the unitree_sdk2_python G1 low-level example's Kp/Kd (OPENED 2026-10-30), not tuned for this robot.
 nav_module: humanoid_arc_bme.onboard.nav.runtime_hook   # waypoint panel (humanoid_arc_bme/onboard/runtime/path_follow.py); null disables it
+
+groot:                        # GR00T planner controller (serve --groot): the deploy runs with --input-type zmq_manager
+  endpoint: tcp://127.0.0.1:5556
+  walk_mode: 2                # planner locomotion mode while moving: 1 = slow walk (very slow), 2 = walk (2026-11-13: slow walk was too slow)
+  start_control: true         # true = ARM also sends the deploy's "start control" command, so the policy takes over the motors at the
+                              # typed-code ARM. With false, ARM only selects planner mode and the control loop must already be started.
+                              # Robot on the gantry, someone on the remote and O in the deploy terminal, before turning this on.
+                              # With --input-type zmq_manager the deploy ignores `]` on its terminal: ONLY this command starts the policy (2026-11-13).

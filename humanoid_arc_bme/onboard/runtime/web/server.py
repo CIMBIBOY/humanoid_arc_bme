@@ -35,6 +35,7 @@ STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.
 CTYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 MAX_BODY = 16 * 1024
 MAX_CONCURRENT = 8  # request threads handled at once (STOP exempt)
+SAFETY_SLOTS = 4    # extra slots only for /api/heartbeat: a slow poll (map, plots, resources) must never make the deadman heartbeat 503
 RATE_PER_S = 40  # requests per second per client IP (one UI tab needs ~20: heartbeat 10, status 4, plots 2, camera 2...)
 AUTH_FAIL_PER_S = 5  # failed-auth requests per second per client IP
 CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
@@ -76,6 +77,7 @@ class WebApp:
         self._fail: dict[str, collections.deque] = {}
         self._rate_lock = threading.Lock()
         self._busy = threading.BoundedSemaphore(MAX_CONCURRENT)
+        self._hb_busy = threading.BoundedSemaphore(SAFETY_SLOTS)
         self._png: dict[str, tuple] = {}  # camera name -> (frame object id, stamp, png bytes)
         self.httpd: ThreadingHTTPServer | None = None
         self._thread = None
@@ -159,6 +161,18 @@ class WebApp:
                     c = (fr, png_from_frame(fr))
                     self._png[name] = c
                 return 200, "image/png", c[1]
+            if path == "/api/map":
+                mv = getattr(rt, "mapview", None)
+                if mv is None:
+                    return self._json({"error": "no map (start serve with --autonomy and a lidar/DLIO source)", "available": False}, 404)
+                snap = mv.snapshot(since_version=int((query.get("since") or ["-1"])[0]),
+                                   radius=min(30.0, float((query.get("radius") or ["12"])[0])))
+                snap["goal"] = getattr(rt.nav, "path_pts", None) if rt.nav is not None else None
+                snap["pose_fixes"] = getattr(getattr(rt, "mapsvc", None), "pose_fixes", 0)
+                return self._json(snap)
+            if path == "/api/resources":
+                mon = getattr(rt, "resources", None)
+                return self._json(mon.latest() if mon is not None else {"error": "no monitor"}, 200 if mon is not None else 404)
             if path == "/api/logs":
                 return self._json(rt.runlog.files())
             if path.startswith("/api/logs/"):
@@ -187,6 +201,33 @@ class WebApp:
         if path == "/api/release_vendor":
             ok, why = rt.release_vendor(str(p.get("text", "")))
             return self._json({"ok": ok, "reason": why}, 200 if ok else 409)
+        if path == "/api/map/clear":
+            mv = getattr(rt, "mapview", None)
+            if mv is not None:
+                mv.clear()
+            return self._json({"ok": mv is not None})
+        if path == "/api/goal/cancel":
+            if rt.nav is None:
+                return self._json({"ok": False}, 409)
+            with rt.lock:
+                rt.nav.stop()
+            rt._log_event("goal_cancelled", {})
+            return self._json({"ok": True})
+        if path == "/api/goto":
+            # A goal in the ODOM frame (the frame the map shows). Only STARTS a path: the robot still moves only while armed
+            # and while the HOLD input is pressed. Refused until DLIO delivers a pose.
+            if rt.nav is None or not hasattr(rt.nav, "set_goal_odom"):
+                return self._json({"ok": False, "reason": "no navigation module with map goals loaded"}, 409)
+            raw = p.get("goals", [])
+            if not isinstance(raw, list) or not raw or len(raw) > 20 or any(not isinstance(g, (list, tuple)) or len(g) != 2 for g in raw):
+                raise ValueError("1..20 goals, each [x, y] metres in the odom frame")
+            goals = [tuple(float(c) for c in g) for g in raw]
+            if any(not math.isfinite(c) or abs(c) > 200 for g in goals for c in g):
+                raise ValueError("goal coordinates must be finite and within 200 m")
+            with rt.lock:
+                info = rt.nav.set_goal_odom(goals)
+            rt._log_event("goto_set", {"goals": goals, "info": info})
+            return self._json({"ok": True, "info": info})
         if path == "/api/waypoints":
             if rt.nav is None:
                 return self._json({"ok": False, "reason": "no navigation module loaded"}, 409)
@@ -216,7 +257,8 @@ class WebApp:
                 if n > MAX_BODY or n < 0:
                     return self._send(413, "text/plain", b"too large")
                 is_stop = method == "POST" and u.path == "/api/stop"
-                got = app._busy.acquire(blocking=False)
+                sem = app._hb_busy if (method == "POST" and u.path == "/api/heartbeat") else app._busy
+                got = sem.acquire(blocking=False)
                 if not got and not is_stop:
                     return self._send(503, "application/json", b'{"error": "busy"}')
                 try:
@@ -228,7 +270,7 @@ class WebApp:
                     self._send(code, ctype, data)
                 finally:
                     if got:
-                        app._busy.release()
+                        sem.release()
 
             def _send(self, code, ctype, data):
                 self.send_response(code)

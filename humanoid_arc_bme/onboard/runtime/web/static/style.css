@@ -53,3 +53,24 @@ a { color: var(--c1); }
 .msg.stopok { color: var(--ok, #3fb950); font-weight: 700; }
 .msg.stopfail { color: var(--fail); font-weight: 700; }
 .msg.stopwait { color: #d29922; font-weight: 700; }
+
+.card.wide { grid-column: 1 / -1; }
+#mapcv { width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+#cpubars { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; margin-top: 6px; }
+#cpubars div { height: 38px; background: #0f1317; border: 1px solid var(--line); position: relative; }
+#cpubars div i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--c1); }
+
+/* Drive layout (wide screens): controls on the left and always in view, map big on the right, everything else below. */
+@media (min-width: 1000px) {
+  main { grid-template-columns: minmax(340px, 400px) 1fr; align-items: start; padding-bottom: 140px; }
+  #armcard { grid-column: 1; grid-row: 1; }
+  #drivecard { grid-column: 1; grid-row: 2; }
+  #mapcard { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 56px; }
+  #mapcard #mapcv { height: calc(100vh - 230px); min-height: 420px; object-fit: contain; }
+  main > .card:not(#armcard):not(#drivecard):not(#mapcard):not(#tokencard) { grid-column: 1 / -1; }
+  #tokencard { grid-column: 1 / -1; }
+}
+#pad { width: min(100%, 300px); height: auto; margin: 0 auto 8px; }
+.pane .hint:not(#navinfo) { display: none; } #pane-teleop .hint:first-of-type { display: block; }
+details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
+.sliders input[type=range] { width: 55%; }

@@ -26,7 +26,7 @@
     <input id="tokenin" type="password" autocomplete="off" placeholder="token"> <button id="tokenset">Use</button>
   </section>
 
-  <section class="card">
+  <section class="card" id="armcard">
     <h2>Arm</h2>
     <div class="row">
       <label>Controller <select id="ctlsel"></select></label>
@@ -40,11 +40,11 @@
       <input id="armtext" autocomplete="off" spellcheck="false"> <button id="armconfirm" class="arm">Confirm</button> <button id="armcancel">Cancel</button>
     </div>
     <p id="armmsg" class="msg"></p>
-    <h3>Preflight <span id="pfsum"></span></h3>
-    <ul id="preflight" class="checks"></ul>
+    <details id="pfbox"><summary>Preflight <span id="pfsum"></span></summary>
+    <ul id="preflight" class="checks"></ul></details>
   </section>
 
-  <section class="card">
+  <section class="card" id="drivecard">
     <h2>Drive</h2>
     <div class="tabs" id="modetabs">
       <button data-mode="teleop" class="on">Joystick</button>
@@ -53,11 +53,12 @@
       <button data-mode="ros">ROS cmd_vel</button>
     </div>
     <div id="pane-teleop" class="pane">
-      <canvas id="pad" width="260" height="260" title="HOLD TO RUN: press and drag: up = forward, left/right = turn; keys W/S forward, A/D turn, Q/E sideways (held)"></canvas>
+      <canvas id="pad" width="260" height="260" title="HOLD TO RUN: press and drag: up = forward, left/right = turn; keys W/S forward, Q/E turn, A/D sideways (held); R or Space = STOP"></canvas>
       <div class="sliders">
-        <label>speed scale <input id="scale" type="range" min="0" max="100" value="50"> <span id="scaleval">50%</span></label>
+        <label>speed scale <input id="scale" type="range" min="0" max="100" value="25"> <span id="scaleval">25%</span></label>
+        <label>turn scale <input id="tscale" type="range" min="0" max="100" value="50"> <span id="tscaleval">50%</span></label>
         <p class="hint"><b>Hold to run.</b> The robot moves only while you press the pad or hold a drive key
-          (W/S forward-back, A/D turn, Q/E sideways). Releasing commands zero (the robot stands, still armed). After ARM,
+          (W/S forward-back, Q/E turn, A/D sideways). <b>R</b>, Space or Esc = STOP. Releasing commands zero (the robot stands, still armed). After ARM,
           release every input once before the first move (a key held across arming is ignored).
           Leaving this tab or losing the link stops the heartbeat: the robot disarms after the deadman timeout.</p>
         <p class="hint">Envelope (config/g1_limits.yaml, S1-narrowed): <span id="envelope">-</span></p>
@@ -78,6 +79,32 @@
       <p class="hint">Uses the latest /cmd_vel from the ROS 2 wrapper (zero if older than 0.5 s). The heartbeat from this page is still the deadman.</p>
     </div>
     <button id="holdbtn" class="hold" hidden title="Hold to run: the robot follows the path / cmd_vel only while this is pressed">HOLD TO RUN</button>
+  </section>
+
+  <section class="card wide" id="mapcard">
+    <h2>Map <span id="mapinfo" class="hint"></span></h2>
+    <div class="row">
+      <label><input type="checkbox" id="mapfollow" checked> follow robot</label>
+      <button id="mapview3d" title="3D view from behind the robot">3D</button><button id="mapviewtop" title="Top-down view">Top</button>
+      <button id="mapzoomin">+</button><button id="mapzoomout">-</button>
+      <button id="mapclear" title="Forget the accumulated lidar voxels and the trail">Clear map</button>
+      <span class="hint">Click the map to place a goal, then <b>Send goal</b>. The robot moves only while it is armed AND you hold
+        <b>HOLD TO RUN</b> or the <b>G</b> key (waypoints mode). Release = stop. Orbit with the mouse; colour = height above the floor's base.</span>
+    </div>
+    <canvas id="mapcv" width="900" height="560"></canvas>
+    <div class="row">
+      <span>goal: <b id="goaltxt">none</b></span>
+      <button id="goalsend" disabled>Send goal</button>
+      <button id="goalcancel" disabled>Cancel goal</button>
+      <span id="goalmsg" class="msg"></span>
+    </div>
+  </section>
+
+  <section class="card" id="rescard">
+    <h2>Resources</h2>
+    <pre id="resbox">-</pre>
+    <div id="cpubars"></div>
+    <p id="resnote" class="hint"></p>
   </section>
 
   <section class="card">

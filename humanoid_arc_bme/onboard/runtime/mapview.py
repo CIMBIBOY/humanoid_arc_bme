@@ -1,0 +1,162 @@
+"""Live map for the operator UI: a voxelized lidar map, the DLIO pose and trail, and the pose feed of the navigation module.
+
+    lidar.latest() (body frame) + localizer.estimate() (odom frame) -> MapView (voxel set) -> /api/map -> canvas in the UI
+
+Why voxels: the Livox streams ~20k points per scan. Every scan is moved into the odom frame, snapped to a 10 cm grid and
+merged into a set of occupied voxels (a few thousand for a room), so the UI receives a small, constant-size payload and
+the map accumulates while the robot moves. The map is for the operator's eyes: it is not used for safety decisions.
+
+MapService is the only thread: it reads the sources at a few Hz, feeds the map, and (when the localizer is healthy)
+hands the pose to the navigation module (`external_pose`), so a goal clicked in the map is followed against the SAME
+pose the map shows, not against dead reckoning.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+
+import numpy as np
+
+SELF_RADIUS_M = 0.35        # body-frame returns closer than this (xy) are the robot itself
+MAX_SCAN_AGE_POSE_S = 0.3   # a scan is only merged when the pose is this close in time (both stamped on arrival)
+
+
+class MapView:
+    def __init__(self, voxel: float = 0.10, max_voxels: int = 60000, max_range: float = 15.0, trail_step: float = 0.05,
+                 trail_max: int = 4000):
+        if not (voxel > 0 and max_voxels >= 100 and max_range > 0 and trail_step > 0 and trail_max >= 10):
+            raise ValueError("bad MapView parameters")
+        self.voxel, self.max_voxels, self.max_range = float(voxel), int(max_voxels), float(max_range)
+        self.trail_step, self.trail_max = float(trail_step), int(trail_max)
+        self._lock = threading.Lock()
+        self._vox: dict[tuple[int, int, int], float] = {}   # voxel index -> stamp last seen
+        self._version = 0
+        self._cache: tuple[int, np.ndarray] | None = None   # (version, (N, 3) int array)
+        self._pose: dict | None = None
+        self._trail: list[tuple[float, float]] = []
+        self.scans = 0
+
+    # ---------------------------------------------------------------- writers (MapService thread)
+    def update_pose(self, pose, stamp: float, healthy: bool = True, sigma_m: float | None = None) -> None:
+        x, y, z = pose.position
+        with self._lock:
+            self._pose = {"x": x, "y": y, "z": z, "yaw": pose.yaw(), "stamp": stamp, "healthy": bool(healthy), "sigma_m": sigma_m}
+            if healthy and (not self._trail or math.hypot(x - self._trail[-1][0], y - self._trail[-1][1]) >= self.trail_step):
+                self._trail.append((x, y))
+                if len(self._trail) > self.trail_max:
+                    del self._trail[: len(self._trail) - self.trail_max]
+
+    def add_scan(self, pose, points_body: np.ndarray, stamp: float) -> int:
+        """Merge one body-frame scan taken at `pose` (body -> odom). Returns the number of voxels hit."""
+        p = np.asarray(points_body, dtype=np.float64)
+        if p.ndim != 2 or p.shape[1] != 3 or len(p) == 0:
+            return 0
+        r_xy = np.hypot(p[:, 0], p[:, 1])
+        keep = (r_xy > SELF_RADIUS_M) & (np.linalg.norm(p, axis=1) < self.max_range) & np.isfinite(p).all(axis=1)
+        p = p[keep]
+        if len(p) == 0:
+            return 0
+        world = p @ pose.rotation_matrix().T + np.asarray(pose.position)
+        idx = np.unique(np.floor(world / self.voxel).astype(np.int32), axis=0)
+        with self._lock:
+            for ix, iy, iz in idx.tolist():
+                self._vox[(ix, iy, iz)] = stamp
+            if len(self._vox) > self.max_voxels:           # drop the oldest 10 %
+                cut = sorted(self._vox.values())[len(self._vox) // 10]
+                self._vox = {k: t for k, t in self._vox.items() if t > cut}
+            self._version += 1
+            self.scans += 1
+        return len(idx)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._vox.clear()
+            self._trail.clear()
+            self._version += 1
+
+    # ---------------------------------------------------------------- reader (web thread)
+    def snapshot(self, since_version: int = -1, radius: float = 12.0, max_points: int = 6000, trail_points: int = 600) -> dict:
+        """JSON-friendly view. `pts` is a flat [ix, iy, iz, ...] list of voxel indices (multiply by `voxel` for metres, odom
+        frame), nearest to the robot first, at most `max_points`. If nothing changed since `since_version`, `pts` is omitted."""
+        with self._lock:
+            pose = dict(self._pose) if self._pose else None
+            trail = list(self._trail)
+            version, n = self._version, len(self._vox)
+            arr = None
+            if version != since_version:
+                if self._cache is None or self._cache[0] != version:
+                    self._cache = (version, np.array(list(self._vox.keys()), dtype=np.int32).reshape(-1, 3))
+                arr = self._cache[1]
+        out = {"version": version, "voxel": self.voxel, "voxels": n, "scans": self.scans, "pose": pose}
+        if len(trail) > trail_points:
+            step = len(trail) / trail_points
+            trail = [trail[int(i * step)] for i in range(trail_points)] + [trail[-1]]
+        out["trail"] = [[round(x, 3), round(y, 3)] for x, y in trail]
+        if arr is not None:
+            if pose is not None and len(arr):
+                c = np.array([pose["x"], pose["y"]]) / self.voxel
+                d = np.hypot(arr[:, 0] - c[0], arr[:, 1] - c[1])
+                near = np.flatnonzero(d <= radius / self.voxel)
+                if len(near) > max_points:
+                    near = near[np.argpartition(d[near], max_points)[:max_points]]
+                arr = arr[near]
+            elif len(arr) > max_points:
+                arr = arr[:max_points]
+            out["pts"] = arr.reshape(-1).tolist()
+        return out
+
+
+class MapService:
+    """Polls lidar + localizer, feeds the MapView, and gives the pose to the navigation module."""
+
+    def __init__(self, view: MapView, lidar=None, localizer=None, nav=None, nav_lock=None, hz: float = 5.0, clock=time.monotonic):
+        if not hz >= 1.0:
+            raise ValueError("hz >= 1")
+        self.view, self.lidar, self.localizer, self.nav, self.nav_lock = view, lidar, localizer, nav, nav_lock
+        self.period, self.clock = 1.0 / hz, clock
+        self._last_scan = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.last_error = ""
+        self.pose_fixes = 0
+
+    def tick(self) -> None:
+        """One cycle. Never raises."""
+        try:
+            now = self.clock()
+            est = self.localizer.estimate(now) if self.localizer is not None else None
+            if est is None:
+                return
+            sigma = math.sqrt(max(0.0, est.variance[0])) if est.variance and est.variance[0] < 1e5 else None
+            self.view.update_pose(est.pose, est.stamp, est.healthy, sigma)
+            if est.healthy and self.nav is not None and hasattr(self.nav, "external_pose"):
+                p = est.pose
+                if self.nav_lock is not None:
+                    with self.nav_lock:
+                        self.nav.external_pose(est.stamp, p.position[0], p.position[1], p.yaw())
+                else:
+                    self.nav.external_pose(est.stamp, p.position[0], p.position[1], p.yaw())
+                self.pose_fixes += 1
+            frame = self.lidar.latest() if self.lidar is not None else None
+            if (frame is not None and est.healthy and frame.stamp != self._last_scan
+                    and abs(frame.stamp - est.stamp) <= MAX_SCAN_AGE_POSE_S):
+                self._last_scan = frame.stamp
+                self.view.add_scan(est.pose, frame.points, frame.stamp)
+        except Exception as exc:  # noqa: BLE001 - the map is advisory; a fault must not reach the control path
+            self.last_error = f"{type(exc).__name__}: {exc}"
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.period):
+            self.tick()
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="mapview", daemon=True)
+            self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)

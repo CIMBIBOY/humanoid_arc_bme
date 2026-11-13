@@ -23,10 +23,38 @@ from humanoid_arc_bme.onboard.task.executor import ExecutorConfig
 from .autonomy import AutonomyLoop
 
 
-def lidar_pose(xyz, pitch_down_deg: float) -> Pose:
-    """lidar -> body: a rotation about y by the down-pitch (positive = looking down) and the mount position."""
+def _quat_from_matrix(R) -> tuple:
+    """Unit quaternion (w, x, y, z) of a proper rotation matrix (3x3 nested sequence)."""
+    t = R[0][0] + R[1][1] + R[2][2]
+    if t > 0:
+        k = math.sqrt(t + 1.0) * 2
+        q = (0.25 * k, (R[2][1] - R[1][2]) / k, (R[0][2] - R[2][0]) / k, (R[1][0] - R[0][1]) / k)
+    elif R[0][0] > R[1][1] and R[0][0] > R[2][2]:
+        k = math.sqrt(1.0 + R[0][0] - R[1][1] - R[2][2]) * 2
+        q = ((R[2][1] - R[1][2]) / k, 0.25 * k, (R[0][1] + R[1][0]) / k, (R[0][2] + R[2][0]) / k)
+    elif R[1][1] > R[2][2]:
+        k = math.sqrt(1.0 + R[1][1] - R[0][0] - R[2][2]) * 2
+        q = ((R[0][2] - R[2][0]) / k, (R[0][1] + R[1][0]) / k, 0.25 * k, (R[1][2] + R[2][1]) / k)
+    else:
+        k = math.sqrt(1.0 + R[2][2] - R[0][0] - R[1][1]) * 2
+        q = ((R[1][0] - R[0][1]) / k, (R[0][2] + R[2][0]) / k, (R[1][2] + R[2][1]) / k, 0.25 * k)
+    n = math.sqrt(sum(c * c for c in q))
+    return tuple(c / n for c in q)
+
+
+def lidar_pose(xyz, pitch_down_deg: float, mount_rotation=None) -> Pose:
+    """lidar -> body: `mount_rotation` (row-major 3x3, lidar frame -> the mount's own frame; identity when None: used for a lidar that
+    is mounted flipped), then a rotation about y by the down-pitch (positive = looking down), and the mount position."""
     a = math.radians(pitch_down_deg)
-    return Pose(tuple(float(v) for v in xyz), (math.cos(a / 2.0), 0.0, math.sin(a / 2.0), 0.0))
+    c, s = math.cos(a), math.sin(a)
+    ry = [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
+    M = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] if mount_rotation is None else [list(map(float, mount_rotation[3 * i:3 * i + 3])) for i in range(3)]
+    det = (M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0])
+           + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]))
+    if len(M) != 3 or not all(len(r) == 3 for r in M) or abs(det - 1.0) > 1e-6:
+        raise ValueError("lidar.mount_rotation: nine numbers forming a proper rotation (det +1)")
+    R = [[sum(ry[i][k] * M[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    return Pose(tuple(float(v) for v in xyz), _quat_from_matrix(R))
 
 
 def load_config(path) -> dict:
@@ -49,6 +77,10 @@ def build_stack(cfg: dict, semantics=None, arm=None) -> RobotStack:
     ex = cfg.get("executor", {})
     exec_cfg = ExecutorConfig(pelvis_height_m=float(cfg.get("pelvis_height_m", 0.78)), reach_x_m=float(ex.get("reach_x_m", 0.25)),
                               reach_y_m=float(ex.get("reach_y_m", 0.05)))
+    if semantics is None and not cfg.get("detector", {}).get("enabled", True):
+        from humanoid_arc_bme.onboard.pipeline.stubs import NullSemantics
+
+        semantics = NullSemantics()      # detector.enabled: false -> no weights needed (mapping / locomotion without perception)
     if semantics is None:
         d = cfg.get("detector", {})
         semantics = YoloSegDetector(str(Path(d["model"]).expanduser()),
@@ -71,14 +103,42 @@ def build_autonomy(runtime, cfg: dict, controller=None, camera=None, lidar=None,
     if lidar is None and lc.get("enabled"):
         from humanoid_arc_bme.onboard.sensors.livox import LivoxSource
 
-        lidar = LivoxSource(lidar_pose(lc["mount_xyz"], float(lc.get("pitch_down_deg", 0.0))), topic=lc.get("topic", "/livox/lidar"))
+        lidar = LivoxSource(lidar_pose(lc["mount_xyz"], float(lc.get("pitch_down_deg", 0.0)), lc.get("mount_rotation")), topic=lc.get("topic", "/livox/lidar"))
     if localizer is None:
         from humanoid_arc_bme.onboard.sensors.dlio import DlioSource
 
         localizer = DlioSource(topic=cfg.get("localizer", {}).get("topic", "/dlio/odom_node/odom"))
     stack = build_stack(cfg, semantics=semantics, arm=arm)
     hub = SensorHub(camera, lidar, localizer, hands)
-    return AutonomyLoop(runtime, stack, hub, controller=controller)
+    loop = AutonomyLoop(runtime, stack, hub, controller=controller)
+    from humanoid_arc_bme.onboard.sensors.ros_spin import RosSpinner
+
+    loop.spinner = RosSpinner([lidar, localizer])    # no-op for injected fakes (they have no rclpy node); started by `serve`
+    return loop
+
+
+def build_sensors(cfg: dict, lidar=None, localizer=None):
+    """Map-and-drive mode: ONLY the Livox lidar and the DLIO localizer (no camera, arm, hands or task stack). Returns an object with
+    .hub.lidar / .hub.localizer (what the map and the obstacle stage read), .spinner (rclpy) and .close()."""
+    from types import SimpleNamespace
+
+    lc = cfg.get("lidar", {})
+    if lidar is None and lc.get("enabled"):
+        from humanoid_arc_bme.onboard.sensors.livox import LivoxSource
+
+        lidar = LivoxSource(lidar_pose(lc["mount_xyz"], float(lc.get("pitch_down_deg", 0.0)), lc.get("mount_rotation")), topic=lc.get("topic", "/livox/lidar"))
+    if localizer is None:
+        from humanoid_arc_bme.onboard.sensors.dlio import DlioSource
+
+        localizer = DlioSource(topic=cfg.get("localizer", {}).get("topic", "/dlio/odom_node/odom"))
+    from humanoid_arc_bme.onboard.sensors.ros_spin import RosSpinner
+
+    def close():
+        for src in (lidar, localizer):
+            if hasattr(src, "close"):
+                src.close()
+
+    return SimpleNamespace(hub=SimpleNamespace(lidar=lidar, localizer=localizer), spinner=RosSpinner([lidar, localizer]), close=close)
 
 
 def describe(cfg: dict) -> dict:

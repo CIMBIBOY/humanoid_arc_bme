@@ -24,12 +24,36 @@ class NavSessionAdapter:
         self._pending = False
         self._active = False  # False after stop(): command() is zero until new waypoints (no decaying ramp on re-arm)
         self.loaded: dict | None = None
+        self.path_pts: list | None = None     # the odom-frame points of the current map goal (None for a start-relative path)
 
     def set_waypoints(self, waypoints) -> dict:
         pts = [[float(w[0]), float(w[1])] for w in waypoints]
         if len(pts) == 1:
             pts = [[0.0, 0.0]] + pts  # a single goal: straight from the start pose
         self.loaded = self.s.load({"waypoints": pts, "frame": "start", "smoothing": "corner"})
+        self.path_pts = None
+        self._pending, self._active = True, True
+        return self.loaded
+
+    def external_pose(self, t: float, x: float, y: float, yaw: float) -> None:
+        """Pose in the odom frame (DLIO) for the fused odometry. After the first fix the path is followed against it."""
+        self.s.external_pose(t, x, y, yaw)
+
+    @property
+    def has_external_pose(self) -> bool:
+        return getattr(self.s, "external_fixes", 0) > 0
+
+    def set_goal_odom(self, goals, now: float | None = None) -> dict:
+        """Waypoints in the ODOM frame (the frame the map shows), e.g. a click on the map. The path runs from the current
+        pose to the goals. Refused until at least one external pose fix has arrived (otherwise the goal would be followed
+        against dead reckoning in a different frame)."""
+        if not self.has_external_pose:
+            raise PermissionError("no localizer pose yet (DLIO not running): a map goal cannot be followed")
+        now = self.clock() if now is None else now
+        p = self.s.odom.pose(now)
+        pts = [[p.x, p.y]] + [[float(g[0]), float(g[1])] for g in goals]
+        self.loaded = self.s.load({"waypoints": pts, "frame": "odom", "smoothing": "corner"})
+        self.path_pts = pts
         self._pending, self._active = True, True
         return self.loaded
 
@@ -45,6 +69,7 @@ class NavSessionAdapter:
 
     def stop(self) -> None:
         self._pending, self._active = False, False
+        self.path_pts = None
         self.s.stop()
 
     def status(self) -> dict:

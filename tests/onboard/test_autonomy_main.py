@@ -52,3 +52,45 @@ def test_builder_wires_fakes_into_a_loop_that_reports_missing_hand_feedback(tmp_
     assert loop.hub.frame(1.0, rt.state) is not None
     assert loop.hub.frame(1.0, rt.state).joints is None                 # no hand feed: arm tasks will be refused with a reason
     loop.close()
+
+
+def test_detector_disabled_builds_without_weights():
+    cfg = load_config(CONFIG)
+    assert cfg["detector"]["enabled"] is False                    # the shipped config must start on a robot with no weights
+    st = build_stack(cfg, arm=None)
+    assert type(st.semantics).__name__ == "NullSemantics"
+    cfg["detector"]["enabled"] = True
+    cfg["detector"]["model"] = "/nonexistent/yolo.onnx"      # independent of whether ~/g1_models has the real weights
+    import pytest
+
+    with pytest.raises(Exception):                                # enabled with a missing model file fails loudly, not silently
+        build_stack(cfg, arm=None)
+
+
+def test_lidar_mount_rotation_turns_the_upside_down_lidar_into_a_level_body_frame():
+    import math
+
+    from humanoid_arc_bme.onboard.runtime.autonomy_main import lidar_pose
+
+    cfg = load_config(CONFIG)["lidar"]
+    p = lidar_pose(cfg["mount_xyz"], cfg["pitch_down_deg"], cfg["mount_rotation"])
+    w, x, y, z = p.quat
+    R = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+    mul = lambda v: [sum(R[i][j] * v[j] for j in range(3)) for i in range(3)]
+    fwd = mul([0, -1, 0])                           # the lidar's forward axis is -y
+    assert fwd[0] > 0.99 and abs(fwd[1]) < 1e-6
+    assert abs(cfg["mount_xyz"][2] + mul([0, 0, 1.23])[2]) < 0.05    # the floor, 1.23 m along +z_lidar, lands at body z ~ 0
+    import pytest
+    with pytest.raises(ValueError):
+        lidar_pose(cfg["mount_xyz"], 0.0, [1, 0, 0, 0, 1, 0, 0, 0, -1])   # a reflection is not a mount
+
+
+def test_build_sensors_is_lidar_and_localizer_only():
+    from humanoid_arc_bme.onboard.runtime.autonomy_main import build_sensors
+
+    lid, loc = object(), object()
+    s = build_sensors(load_config(CONFIG), lidar=lid, localizer=loc)
+    assert s.hub.lidar is lid and s.hub.localizer is loc and not hasattr(s.hub, "camera")
+    s.close()
