@@ -98,6 +98,8 @@ class DdsLink:
         self._closed = False
 
     def _newest(self, topic: str):
+        if self._closed:                                                   # same as the writes: no fresh data after close()
+            return self._last.get(topic), False
         got = [x for x in self._r[topic].take(N=32) if type(x).__name__ != "InvalidSample"]   # disposal / liveliness notices carry no data
         if got:
             self._last[topic] = got[-1]
