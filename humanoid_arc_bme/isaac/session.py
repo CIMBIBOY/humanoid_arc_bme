@@ -19,7 +19,7 @@ import numpy as np
 from humanoid_arc_bme.isaac.rates import CONTROL_HZ, STACK_HZ
 from humanoid_arc_bme.onboard.api.contract import Imu, RobotState
 from humanoid_arc_bme.onboard.api.safety import SafetyLayer, Watchdog, load_limits
-from humanoid_arc_bme.onboard.g1_layout import MOTOR_JOINTS
+from humanoid_arc_bme.onboard.g1_layout import LEFT_HAND_JOINTS, MOTOR_JOINTS, RIGHT_HAND_JOINTS
 from humanoid_arc_bme.onboard.paths import DEFAULT_LIMITS
 from humanoid_arc_bme.onboard.pipeline.interfaces import LocalizerEstimate, yaw_pose
 from humanoid_arc_bme.onboard.runtime.io.base import CommandRefused, RobotIO
@@ -40,7 +40,10 @@ class SimRobotIO(RobotIO):
             return None
         if self.faults.get("state_frozen"):
             st = self.faults.setdefault("_frozen", st)                 # the link still delivers, the content no longer changes
-        rs = RobotState(st.stamp, MOTOR_JOINTS, tuple(map(float, st.q)), tuple(map(float, st.dq)), (0.0, 0.0, 0.0),
+        # the Dex3 joints are reported with the motors: the controller refuses arm/hand targets for joints the state does not report
+        names = MOTOR_JOINTS + LEFT_HAND_JOINTS + RIGHT_HAND_JOINTS
+        pos = tuple(map(float, st.q)) + tuple(map(float, st.hands_q[0])) + tuple(map(float, st.hands_q[1]))
+        rs = RobotState(st.stamp, names, pos, tuple(map(float, st.dq)) + (0.0,) * (len(names) - len(st.dq)), (0.0, 0.0, 0.0),
                         Imu(tuple(map(float, st.quat)), tuple(map(float, st.gyro)), tuple(map(float, st.accel))), {})
         return rs, StateMeta(extra={"tick": st.tick})
 
