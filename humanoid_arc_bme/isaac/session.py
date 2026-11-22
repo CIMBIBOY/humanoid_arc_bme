@@ -113,6 +113,8 @@ class RobotSession:
         cfg = load_config(autonomy_yaml or (CONFIG_DIR / "autonomy.yaml"))
         over = mounts.autonomy_overrides("sim")                         # geometry comes from the one mounts file, never from autonomy.yaml
         cfg.update({"pelvis_height_m": over["pelvis_height_m"], "camera": {**cfg["camera"], **over["camera"]}, "lidar": {**cfg.get("lidar", {}), **over["lidar"]}})
+        if not lidar:
+            cfg["lidar"]["enabled"] = False                            # else build_autonomy falls back to the robot's ROS LivoxSource
         self_r = float(mounts.raw.get("self_view_radius_m", {}).get("sim", 0.0))     # the robot's own feet and hands, for camera and lidar alike
         cfg["runner"] = {**cfg.get("runner", {}), "camera_self_radius_m": self_r, **({"lidar_self_radius_m": self_r} if self_r > 0 else {})}
         self.cfg = cfg
