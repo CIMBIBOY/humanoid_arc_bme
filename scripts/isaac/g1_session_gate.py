@@ -56,7 +56,16 @@ def main() -> dict:
         raise RuntimeError(f"scene physics dt {man['physics']['dt']} is not the robot's {1.0 / PHYSICS_HZ}")
     obstacles = SC.obstacles_2d(man)
     x, y, _ = SC.spawn_pose(man)
-    yaw = max((k * math.pi / 4 for k in range(8)), key=lambda a: SC.free_run(obstacles, x, y, a, 0.35))
+    # obstacles_2d leaves doors out (they swing), so the heading choice could point the robot at a closed door: for the heading
+    # only, closed and ajar doors count as obstacles (their closed-pose rectangle, placed like obstacles_2d places objects).
+    doors = []
+    for o in man["objects"]:
+        if o["class"] == "door" and o.get("door", {}).get("state") in ("closed", "ajar"):
+            (x0, y0, _), (x1, y1, _) = o["aabb"]
+            dyaw, cx, cy = 2.0 * math.atan2(o["pose"][6], o["pose"][3]), (x0 + x1) / 2, (y0 + y1) / 2
+            doors.append((o["pose"][0] + math.cos(dyaw) * cx - math.sin(dyaw) * cy, o["pose"][1] + math.sin(dyaw) * cx + math.cos(dyaw) * cy,
+                          (x1 - x0) / 2, (y1 - y0) / 2, dyaw))
+    yaw = max((k * math.pi / 4 for k in range(8)), key=lambda a: SC.free_run(obstacles + doors, x, y, a, 0.35))
     robot = SimG1(str(G1_29DOF_USD), floor_pose=(x, y, yaw))
     rig = SensorRig(robot.prim_path, mounts, world, seed=args.seed, segmentation=True)
     world.reset()
