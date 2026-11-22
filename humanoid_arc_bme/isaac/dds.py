@@ -95,6 +95,7 @@ class DdsLink:
         self._last: dict = {}
         self._cmd: LowCmd | None = None
         self._hands = [None, None]
+        self._closed = False
 
     def _newest(self, topic: str):
         got = [x for x in self._r[topic].take(N=32) if type(x).__name__ != "InvalidSample"]   # disposal / liveliness notices carry no data
@@ -105,6 +106,8 @@ class DdsLink:
 
     # ------------------------------------------------------------------ controller -> robot
     def write_cmd(self, cmd: LowCmd) -> None:
+        if self._closed:                                                   # physics callbacks can fire during app.close() in Isaac 6
+            return
         m = self._m["D"].unitree_hg_msg_dds__LowCmd_()
         m.mode_pr, m.mode_machine = 0, 0
         for i in range(N_MOTORS):
@@ -137,6 +140,8 @@ class DdsLink:
 
     # ------------------------------------------------------------------ robot -> controller
     def write_state(self, state: LowState, sim: SimState | None = None) -> None:
+        if self._closed:                                                   # physics callbacks can fire during app.close() in Isaac 6
+            return
         m = self._m["D"].unitree_hg_msg_dds__LowState_()
         m.tick = int(state.tick)
         for i in range(N_MOTORS):
@@ -174,6 +179,7 @@ class DdsLink:
         return st, (SimState(np.array(d["lin_vel_b"]), np.array(d["pos_w"]), d["stamp"]) if d else None)
 
     def close(self) -> None:
+        self._closed = True
         self._w.clear()
         self._r.clear()
 
