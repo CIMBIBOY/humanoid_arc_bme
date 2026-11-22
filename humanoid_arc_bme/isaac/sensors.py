@@ -17,6 +17,7 @@ The lidar pattern is an approximation of the Mid-360 (isaac/lidar_profiles); the
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -47,6 +48,7 @@ def spherical_to_xyz(az_deg, el_deg, dist) -> np.ndarray:
 class SensorRig:
     def __init__(self, robot_prim_path: str, mounts: MT.Mounts, world, seed: int = 0, cameras: tuple = ("d435", "head_rgbd"), lidar: bool = True,
                  segmentation: bool = False):
+        lidar = lidar and os.environ.get("HUMANOID_ARC_SIM_LIDAR", "1") != "0"   # 0 = no lidar (Isaac 6 port pending)
         import omni.kit.commands
         import omni.replicator.core as rep
         import omni.usd

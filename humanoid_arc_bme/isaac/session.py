@@ -83,6 +83,7 @@ class DeployTransport:
 class RobotSession:
     def __init__(self, sim, robot, rig, deploy_transport, run_dir, mounts, semantics, localizer=None, lidar: bool = True, arm_tasks: bool = True,
                  autonomy_yaml=None, obstacle=None):
+        lidar = lidar and rig.lidar is not None   # a rig without lidar gives an autonomy loop without one
         from humanoid_arc_bme.onboard.nav.obstacle_stage import ObstacleStage
         from humanoid_arc_bme.onboard.runtime.autonomy_main import build_arm, build_autonomy, load_config
         from humanoid_arc_bme.onboard.runtime.groot_controller import GrootPlannerController
