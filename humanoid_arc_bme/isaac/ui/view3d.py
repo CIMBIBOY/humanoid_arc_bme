@@ -15,6 +15,7 @@ import numpy as np
 from humanoid_arc_bme.isaac.ui import geometry as GEO
 
 POINT_STRIDE = {"d435": 4, "head_rgbd": 6}       # pixels: every n-th row and column of each depth image becomes a point
+LIDAR_POINTS = 12000                              # at most this many lidar returns per scan go to the page
 DOOR_SPEED = 1.2                                  # rad/s: how fast the door tool swings a panel (a person opening a door calmly)
 
 
@@ -81,7 +82,8 @@ class View3D:
     # ------------------------------------------------------------------ camera points
     def points(self) -> bytes:
         """The cameras' newest depth images as points in the world, placed with the cameras' TRUE poses, coloured by their RGB.
-        Binary: uint32 count, then int16 x, y, z in millimetres, then uint8 r, g, b, uint8 camera index (0 = D435, 1 = head)."""
+        The newest lidar scan is added (index 2), placed with the pose the scan was traced from. Binary: uint32 count, then int16
+        x, y, z in millimetres, then uint8 r, g, b, uint8 sensor index (0 = D435, 1 = head camera, 2 = lidar)."""
         rig = self.b.rig
         xyz, rgb, cam_i = [], [], []
         for k, (name, c) in enumerate(rig.cam.items()):
@@ -99,6 +101,12 @@ class View3D:
             xyz.append(w)
             rgb.append(col[::s, ::s][ok] if col is not None else np.full((len(z), 3), 180, np.uint8))
             cam_i.append(np.full(len(z), k, np.uint8))
+        raw, sp = rig.lidar_raw(), rig.lidar_scan_pose()
+        if raw is not None and sp is not None:
+            w = raw[0][:: max(1, len(raw[0]) // LIDAR_POINTS)] @ sp[1].T + sp[0]
+            xyz.append(w)
+            rgb.append(np.full((len(w), 3), 200, np.uint8))
+            cam_i.append(np.full(len(w), 2, np.uint8))
         if not xyz:
             return struct.pack("<I", 0)
         w = np.clip(np.round(np.concatenate(xyz) * 1000.0), -32767, 32767).astype("<i2")

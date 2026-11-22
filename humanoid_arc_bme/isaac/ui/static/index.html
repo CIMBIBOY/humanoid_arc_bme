@@ -180,6 +180,7 @@ select{background:#10141a;border:1px solid var(--line2);border-radius:8px;paddin
   <div class="overlay" id="layers">
     <div class="glass seg">
       <button data-layer="points" class="on">Camera depth</button>
+      <button data-layer="lidarScan" class="on">Lidar scan</button>
       <button data-layer="lidar" class="on">Lidar map</button>
       <button data-layer="belief" class="on">Estimated pose</button>
       <button data-layer="trail" class="on">Trail</button>
@@ -200,6 +201,7 @@ select{background:#10141a;border:1px solid var(--line2);border-radius:8px;paddin
     <span><i style="background:#5b9dff;border-radius:50%"></i>Estimated pose</span>
     <span><i style="background:#ff9e40"></i>D435 depth</span>
     <span><i style="background:#4dc7ff"></i>Head depth</span>
+    <span><i style="background:#73ff8c"></i>Lidar</span>
     <span><i style="background:#ffcf4a;border-radius:50%"></i>Goal / path</span>
   </div>
   <div class="glass" id="hover"></div>
@@ -303,7 +305,7 @@ const client = "ui-" + Math.random().toString(36).slice(2, 8);
 const H = { "Authorization": "Bearer " + tok, "X-Client": client };
 let S = null, plan = null;
 let tool = "look", hovered = null;                                   // 3D tool state (used by setTool before the 3D section runs)
-const layers = { points: true, lidar: true, belief: true, trail: true, walls: true, ceiling: false };
+const layers = { points: true, lidarScan: true, lidar: true, belief: true, trail: true, walls: true, ceiling: false };
 
 function toast(t, ms) { const e = $("toast"); e.textContent = t; e.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = "none", ms || 2600); }
 async function api(path, body, ms) {
@@ -588,8 +590,8 @@ function applyPoses(alpha) {
 }
 
 // camera depth points
-const MAXPTS = 60000;
-const TINT_D435 = [1.0, 0.62, 0.25], TINT_HEAD = [0.3, 0.78, 1.0];
+const MAXPTS = 60000, CEIL_MM = 2200;
+const TINT = [[1.0, 0.62, 0.25], [0.3, 0.78, 1.0], [0.45, 1.0, 0.55]];   // D435 orange, head camera blue, lidar green
 function cloud(opacity) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAXPTS * 3), 3)); g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(MAXPTS * 3), 3)); g.setDrawRange(0, 0);
@@ -606,9 +608,12 @@ async function pullPoints() {
   const xyz = new Int16Array(r.buf, 4, total * 3), col = new Uint8Array(r.buf, 4 + total * 6, total * 4);
   const cut = wallCut.constant * 1000, cnt = [0, 0], clouds = [ptsLow, ptsHigh];
   for (let i = 0; i < n; i++) {
+    if (col[4 * i + 3] === 2 && !layers.lidarScan) continue;
+    if (xyz[3 * i + 2] > CEIL_MM && !layers.ceiling) continue;      // ceiling returns fill the sky like snow; shown with the ceiling
+    if (layers.walls && xyz[3 * i + 2] > cut) continue;              // returns from the part of a wall that is cut away would float in the air
     const k = xyz[3 * i + 2] > cut ? 1 : 0, j = cnt[k]++, g = clouds[k].geometry, P = g.attributes.position.array, C = g.attributes.color.array;
     P[3 * j] = xyz[3 * i] / 1000; P[3 * j + 1] = xyz[3 * i + 1] / 1000; P[3 * j + 2] = xyz[3 * i + 2] / 1000;
-    const tint = col[4 * i + 3] ? TINT_HEAD : TINT_D435;                 // which camera saw it, shaded by the brightness it saw
+    const src = col[4 * i + 3], tint = TINT[src] || TINT[0];             // which sensor saw it, shaded by the brightness it saw
     const lum = 0.35 + 0.65 * (0.3 * col[4 * i] + 0.59 * col[4 * i + 1] + 0.11 * col[4 * i + 2]) / 255;
     C[3 * j] = tint[0] * lum; C[3 * j + 1] = tint[1] * lum; C[3 * j + 2] = tint[2] * lum;
   }
@@ -618,14 +623,18 @@ async function pullPoints() {
 setInterval(pullPoints, 250);
 
 // lidar map (what the robot built with its ESTIMATED pose): voxels as small boxes, coloured by height band
-const LIDAR_COL = [0x5d7a9a, 0x2fb7a8, 0xf08a24, 0xa074e0], LIDAR_Z = [0.06, 0.3, 0.9, 1.6];
-const lidarMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75 }), 12000);
+// the map is the robot's 2D belief: voxels drawn as flat tiles on the floor, coloured by the height band they were seen in
+const LIDAR_COL = [0x5d7a9a, 0x2fb7a8, 0xf08a24, 0xa074e0], LIDAR_Z = [0.018, 0.021, 0.024, 0.027];   // bands: floor, low, body, overhead
+const lidarMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.085, 0.085), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.6, depthWrite: false }), 12000);
 lidarMesh.count = 0; lidarMesh.frustumCulled = false; scene.add(lidarMesh);
 async function pullLidar() {
   if (!layers.lidar || !geomLoaded) return;
   const r = await api("/api/map", undefined, 2500); if (!r.ok || !r.j) return;
   const c = r.j.cells, m = new THREE.Matrix4(), col = new THREE.Color(); let n = 0;
-  for (let i = 0; i < c.length && n < 12000; i += 3, n++) { m.makeTranslation(c[i] / 100, c[i + 1] / 100, LIDAR_Z[c[i + 2]]); lidarMesh.setMatrixAt(n, m); lidarMesh.setColorAt(n, col.setHex(LIDAR_COL[c[i + 2]])); }
+  for (let i = 0; i < c.length && n < 12000; i += 3) {
+    if (c[i + 2] === 3) continue;                                     // the overhead band (above the robot) only clutters the view
+    m.makeTranslation(c[i] / 100, c[i + 1] / 100, LIDAR_Z[c[i + 2]]); lidarMesh.setMatrixAt(n, m); lidarMesh.setColorAt(n, col.setHex(LIDAR_COL[c[i + 2]])); n++;
+  }
   lidarMesh.count = n; lidarMesh.instanceMatrix.needsUpdate = true; if (lidarMesh.instanceColor) lidarMesh.instanceColor.needsUpdate = true;
 }
 setInterval(pullLidar, 1000);
