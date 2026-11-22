@@ -45,6 +45,13 @@ def create_ui_app(live, token: str):
         x: float
         y: float
 
+    class Waypoints(BaseModel):
+        points: list[list[float]]
+
+    class Door(BaseModel):
+        door: str
+        open: bool
+
     class Mode(BaseModel):
         mode: str
 
@@ -92,6 +99,27 @@ def create_ui_app(live, token: str):
     @app.get("/api/cloud", dependencies=[Depends(auth)])
     def cloud() -> JSONResponse:
         return JSONResponse(live.snap["cloud"] or {"frame": -1, "scan": [], "map": [], "trail": []})
+
+    @app.get("/api/geometry.bin", dependencies=[Depends(auth)])
+    def geometry() -> Response:
+        return Response(content=live.view.geometry, media_type="application/octet-stream")
+
+    @app.get("/api/poses", dependencies=[Depends(auth)])
+    def poses() -> JSONResponse:
+        return JSONResponse(live.snap.get("poses") or {"t": 0.0, "bodies": []})
+
+    @app.get("/api/points.bin", dependencies=[Depends(auth)])
+    def points() -> Response:
+        return Response(content=live.snap.get("points") or b"\0\0\0\0", media_type="application/octet-stream",
+                        headers={"Cache-Control": "no-store", "X-Frame": str(live.snap["frame"])})
+
+    @app.post("/api/waypoints", dependencies=[Depends(auth)])
+    def waypoints(w: Waypoints) -> dict:
+        return live.call("waypoints", points=w.points)
+
+    @app.post("/api/door", dependencies=[Depends(auth)])
+    def door(d: Door) -> dict:
+        return live.call("door", door=d.door, open=d.open)
 
     @app.get("/api/map", dependencies=[Depends(auth)])
     def lidar_map() -> dict:

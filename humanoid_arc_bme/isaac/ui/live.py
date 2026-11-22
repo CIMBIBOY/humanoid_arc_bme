@@ -28,6 +28,11 @@ DEPTH_RANGE = {"d435": (0.3, 3.0), "head_rgbd": (0.3, 6.0)}
 MASK_COLOURS = ((230, 97, 1), (94, 60, 153), (27, 158, 119), (231, 41, 138), (102, 166, 30), (117, 112, 179), (230, 171, 2), (166, 118, 29))
 
 
+def _finite(v):
+    """JSON has no infinity: a float that is not finite becomes None (the page reads None as "nothing measured")."""
+    return None if isinstance(v, float) and not math.isfinite(v) else v
+
+
 def colour_depth(depth: np.ndarray, lo: float, hi: float) -> np.ndarray:
     """Depth (m) -> RGB uint8 with DEPTH_STOPS; invalid pixels dark grey, beyond `hi` the far colour."""
     d = np.asarray(depth, np.float32)
@@ -102,6 +107,7 @@ class LiveSim:
         self._map_flat = None
         self._trail: list = []
         self._goal = None
+        self._waypoints: list = []
         self.parser_mode = "grammar"
         self._jev = None
         self.jev_factory = jev_factory
@@ -110,6 +116,10 @@ class LiveSim:
         self._wall0, self._sim0 = time.perf_counter(), self.sim.t
         self._rtf = 1.0
         self.plan = self._plan()
+        from humanoid_arc_bme.isaac.ui.view3d import View3D
+
+        self.view = View3D(bench)                                       # meshes read from the stage here, in the main thread
+        self._view_t = self.sim.t
         if head_detector is not None:
             threading.Thread(target=self._head_loop, name="head-detector", daemon=True).start()
 
@@ -156,6 +166,8 @@ class LiveSim:
             except Exception as exc:  # noqa: BLE001 - a failed request is answered, the simulator goes on
                 box["r"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
             done.set()
+        self.view.step(self.sim.t - self._view_t)
+        self._view_t = self.sim.t
         self._publish()
 
     def _pose(self):
@@ -187,7 +199,7 @@ class LiveSim:
                 "parser": {"mode": self.parser_mode, "source": getattr(parser, "last_source", "local"), "error": getattr(parser, "last_error", ""),
                            "jev_calls": len(self._jev.calls) if self._jev is not None else 0},
                 "detector": {"name": self.det.name, "ms": None if self.det.last is None else round(self.det.last[2], 1)},
-                "teleop_guard": (rt.obstacle_info or {}).get("warning"), "faults": dict(self.faults), "motors_passive": self.b.robot.passive,
+                "teleop_guard": (rt.obstacle_info or {}).get("warning"), "obstacle": {k: _finite((rt.obstacle_info or {}).get(k)) for k in ("distance", "scale", "reason")}, "faults": dict(self.faults), "motors_passive": self.b.robot.passive,
                 "deploy": {"running": self.b.deploy.running, "mode": self.b.deploy.status()["mode"]}, "autonomy_error": ses.loop.last_error,
                 "guard_profile": b.guard}
 
@@ -216,11 +228,16 @@ class LiveSim:
                 images["head_sem"] = (lambda r=rgb, ds=dets: overlay_detections(r, ds))
                 state.setdefault("detections", {})["head"] = [{"label": l, "confidence": round(float(c), 2)} for l, c, _, _ in dets]
             cloud = self._cloud(state["pose"])
-        elif "detections" in self.snap["state"]:
-            state["detections"] = self.snap["state"]["detections"]
+            points, doors = self.view.points(), self.view.door_info()
+        else:
+            points, doors = self.snap.get("points"), self.snap.get("doors", [])
+            if "detections" in self.snap["state"]:
+                state["detections"] = self.snap["state"]["detections"]
         state["frame"] = self._frame
+        state["doors"] = doors
+        poses = {"t": round(self.sim.t, 3), "bodies": self.view.poses(), "pose": state["pose"], "goal": self._goal, "waypoints": self._waypoints}
         with self._lock:
-            self.snap = {"frame": self._frame, "state": state, "images": images, "cloud": cloud,
+            self.snap = {"frame": self._frame, "state": state, "images": images, "cloud": cloud, "points": points, "doors": doors, "poses": poses,
                          "head_input": (rig.rgb("head_rgbd"), rig.depth("head_rgbd")) if new_frame else self.snap.get("head_input")}
 
     def _cloud(self, pose) -> dict | None:
@@ -292,29 +309,42 @@ class LiveSim:
         return {"ok": bool(self.ses.rt.disarm("operator"))}
 
     def _do_stop(self) -> dict:
-        self._goal = None
+        self._goal, self._waypoints = None, []
         self.ses.stack.stop("operator stop")
         return {"ok": True, "confirmed": bool(self.ses.rt.stop("ui"))}
 
     def _do_reset(self) -> dict:
-        self._goal, self.faults = None, {}
+        self._goal, self._waypoints, self.faults = None, [], {}
         r = self.b.reset()
         self.ses.rt.disarm("reset")                              # a reset never leaves the robot armed: the operator arms
         self._apply_parser()
         return {"ok": True, **r, "armed": False}
 
     def _do_goal(self, x: float, y: float) -> dict:
+        return self._do_waypoints([[x, y]])
+
+    def _do_waypoints(self, points: list) -> dict:
+        """A path the robot walks through, in order (world x, y). The last point is the goal. Each leg at most 6 m."""
         rt, pose = self.ses.rt, self._pose()
         if rt.nav is None or pose is None:
             return {"ok": False, "error": "no navigation module or no pose"}
-        if not (math.isfinite(x) and math.isfinite(y)) or math.hypot(x - pose["x"], y - pose["y"]) > 6.0:
-            return {"ok": False, "error": "goal must be within 6 m of the robot"}
+        if not points or len(points) > 20:
+            return {"ok": False, "error": "1 to 20 points"}
+        prev = (pose["x"], pose["y"])
+        for x, y in points:
+            if not (math.isfinite(x) and math.isfinite(y)) or math.hypot(x - prev[0], y - prev[1]) > 6.0:
+                return {"ok": False, "error": "each leg must be shorter than 6 m"}
+            prev = (x, y)
         c, s = math.cos(-pose["yaw"]), math.sin(-pose["yaw"])
-        dx, dy = x - pose["x"], y - pose["y"]
+        rel = [(c * (x - pose["x"]) - s * (y - pose["y"]), s * (x - pose["x"]) + c * (y - pose["y"])) for x, y in points]
         with rt.lock:
-            rt.nav.set_waypoints([(c * dx - s * dy, s * dx + c * dy)])       # the runtime's waypoints are relative to the robot at the start
-        self._goal = {"x": x, "y": y}
-        return {"ok": True, "goal": self._goal}
+            rt.nav.set_waypoints([(0.0, 0.0)] + rel)                    # relative to the robot at the start, and starting there
+        self._waypoints = [[float(x), float(y)] for x, y in points]
+        self._goal = {"x": float(points[-1][0]), "y": float(points[-1][1])}
+        return {"ok": True, "goal": self._goal, "waypoints": self._waypoints}
+
+    def _do_door(self, door: str, open: bool) -> dict:          # noqa: A002 - the page's word
+        return self.view.set_door(door, bool(open))
 
     def _do_parser(self, mode: str) -> dict:
         if mode not in ("grammar", "jev", "jev_outage"):

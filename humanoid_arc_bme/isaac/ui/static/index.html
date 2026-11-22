@@ -3,263 +3,804 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>G1 simulation view</title>
+<title>G1 Simulation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script type="importmap">
+{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+             "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
 <style>
-:root{--bg:#0f1318;--panel:#171d24;--line:#2a323c;--text:#dfe6ee;--dim:#8a97a6;--ok:#3fb27f;--warn:#e0a030;--bad:#e5484d;--acc:#4c9aff;
---b0:#5d7a9a;--b1:#2fb7a8;--b2:#f08a24;--b3:#a074e0}
-*{box-sizing:border-box}html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--text);font:14px/1.35 system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
-header{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
-header h1{font-size:15px;margin:0 8px 0 0}
-.badge{padding:3px 9px;border-radius:12px;background:#222b35;color:var(--dim);white-space:nowrap}
-.badge.ok{background:#173a2c;color:#7be0b0}.badge.warn{background:#3d3010;color:#f0c060}.badge.bad{background:#40181a;color:#ff8a8e}
-#stop{margin-left:auto;background:var(--bad);color:#fff;border:0;border-radius:8px;padding:9px 26px;font-weight:700;font-size:16px;cursor:pointer}
-#stop:active{filter:brightness(.85)}
-main{display:grid;grid-template-columns:270px 1fr;min-height:0}
-aside{border-right:1px solid var(--line);padding:10px;overflow:auto;display:flex;flex-direction:column;gap:12px;background:var(--panel)}
-section.box{border:1px solid var(--line);border-radius:8px;padding:9px}
-section.box h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:0 0 7px}
-button,select,input[type=text]{font:inherit;color:var(--text);background:#222b35;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
-button{cursor:pointer}button:hover{border-color:var(--acc)}button:disabled{opacity:.4;cursor:default}
-button.primary{background:#1c4a8a;border-color:#2f6ac0}
-.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-#hold{width:100%;padding:16px;font-weight:700;font-size:15px;user-select:none;touch-action:none}
-#hold.on{background:#1d5a3f;border-color:var(--ok)}
-.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-top:6px}.pad button{padding:10px 0;user-select:none;touch-action:none}
-.hint{color:var(--dim);font-size:12px}
-.tabs{display:flex;gap:4px;padding:8px 10px 0;border-bottom:1px solid var(--line)}
-.tab{padding:7px 16px;border-radius:7px 7px 0 0;background:transparent;border:1px solid transparent;border-bottom:0;color:var(--dim);cursor:pointer}
-.tab.on{background:var(--bg);border-color:var(--line);color:var(--text)}
-#views{display:grid;grid-template-rows:auto 1fr;min-height:0}
-.view{display:none;min-height:0;padding:10px;overflow:auto}.view.on{display:grid}
-#v-map{grid-template-columns:1fr 250px;gap:10px;height:100%}
-#mapwrap{position:relative;min-height:300px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#0b0e12}
-#map{width:100%;height:100%;display:block;cursor:crosshair}
-#maptools{position:absolute;left:8px;top:8px;display:flex;gap:10px;background:#0b0e12cc;padding:5px 9px;border-radius:7px;font-size:12px;flex-wrap:wrap}
-#legend{position:absolute;left:8px;bottom:8px;background:#0b0e12cc;padding:6px 9px;border-radius:7px;font-size:12px}
-#legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 9px}
-#cams{display:flex;flex-direction:column;gap:8px;overflow:auto}
-.cam{border:1px solid var(--line);border-radius:7px;overflow:hidden;background:#000}.cam img{width:100%;display:block;min-height:60px}
-.cam div{font-size:11px;padding:3px 7px;color:var(--dim);background:var(--panel)}
-.grad{height:8px;margin:3px 0;border-radius:4px}
-#v-sem{grid-template-columns:1fr 1fr;gap:12px;align-content:start}
-#v-sem .cam img{min-height:200px}
-#detlist,#scenelist{font-size:13px}#scenelist table{width:100%;border-collapse:collapse}#scenelist td,#scenelist th{padding:3px 6px;border-bottom:1px solid var(--line);text-align:left}
-#v-lang{grid-template-rows:auto auto 1fr;gap:10px;align-content:start;max-width:900px}
-#log{border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;min-height:200px;background:#0b0e12}
-.msg{margin:0 0 8px;padding:6px 9px;border-radius:7px;max-width:90%}.me{background:#1c3556;margin-left:auto}.bot{background:#222b35}.err{background:#40181a}
-#sentence{flex:1;min-width:200px;padding:10px}
-#toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#222b35;border:1px solid var(--line);padding:8px 16px;border-radius:8px;display:none;z-index:9}
-#conn{position:fixed;inset:0;background:#000b;display:none;place-items:center;z-index:8;font-size:18px}
+:root{
+  --bg:#0d1014; --panel:#14181e; --panel2:#1a1f27; --line:#262d37; --line2:#323b47;
+  --text:#e6eaf0; --dim:#8b96a5; --faint:#5c6673;
+  --acc:#5b9dff; --acc-bg:#1a2c47; --ok:#3ecf8e; --ok-bg:#12301f; --warn:#f2b441; --warn-bg:#33270e; --bad:#f2555a; --bad-bg:#3a1517;
+  --radius:10px; --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,sans-serif;display:grid;grid-template-rows:56px 1fr;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* ---------- top bar */
+header{display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.brand b{font-size:15px;font-weight:600;letter-spacing:.01em}
+.brand span{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chips{display:flex;gap:8px;flex-wrap:nowrap;overflow:hidden;min-width:0;flex:1}
+.chip{display:flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);font-size:12.5px;white-space:nowrap}
+.chip i{width:7px;height:7px;border-radius:50%;background:var(--faint);flex:none}
+.chip.ok{color:#bff0d6;border-color:#1f4a33}.chip.ok i{background:var(--ok)}
+.chip.warn{color:#f7deaa;border-color:#4d3a14}.chip.warn i{background:var(--warn)}
+.chip.bad{color:#ffc4c6;border-color:#5a2226}.chip.bad i{background:var(--bad)}
+#stop{margin-left:auto;flex:none;background:var(--bad);color:#fff;border:0;border-radius:9px;padding:10px 26px;font-weight:700;font-size:15px;letter-spacing:.06em;cursor:pointer;box-shadow:0 0 0 3px #f2555a33}
+#stop:hover{filter:brightness(1.08)}#stop:active{filter:brightness(.9)}
+
+/* ---------- layout */
+main{display:grid;grid-template-columns:1fr 372px;min-height:0}
+#stage{position:relative;min-width:0;min-height:0;background:#1b2027}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
+.overlay{position:absolute;display:flex;gap:8px;pointer-events:none}
+.overlay>*{pointer-events:auto}
+.glass{background:#12161cdd;backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:var(--radius)}
+
+/* tools */
+#tools{left:14px;top:14px;flex-direction:column;align-items:flex-start}
+.seg{display:flex;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;color:var(--dim);padding:7px 12px;border-radius:7px;cursor:pointer;font-size:13px;font-weight:500;display:flex;gap:7px;align-items:center}
+.seg button:hover{color:var(--text);background:#ffffff0a}
+.seg button.on{background:var(--acc-bg);color:#cfe2ff}
+.seg svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#toolhint{padding:8px 12px;font-size:12.5px;color:var(--dim);max-width:380px}
+#toolhint b{color:var(--text);font-weight:600}
+#pathbar{display:none;padding:6px;gap:6px;align-items:center}
+#pathbar.on{display:flex}
+#layers{right:14px;top:14px;flex-direction:column;align-items:flex-end}
+#layers .seg{flex-direction:column;align-items:stretch;min-width:170px}
+#layers .seg button{justify-content:space-between}
+#layers .seg button::after{content:"";width:26px;height:15px;border-radius:9px;background:#2a323d;box-shadow:inset 0 0 0 1px var(--line2);transition:.15s}
+#layers .seg button.on{background:transparent;color:var(--text)}
+#layers .seg button.on::after{background:var(--acc);box-shadow:none}
+#views{bottom:14px;right:14px}
+#pip{left:14px;bottom:14px;flex-direction:column;width:300px;overflow:hidden}
+#pip img{width:100%;display:block;aspect-ratio:4/3;object-fit:cover;background:#000}
+#pip .cap{display:flex;justify-content:space-between;padding:6px 10px;font-size:12px;color:var(--dim)}
+#pip.off img{display:none}
+#legend{left:50%;transform:translateX(-50%);bottom:14px;padding:7px 14px;font-size:12px;color:var(--dim);gap:14px;align-items:center}
+#legend span{display:flex;align-items:center;gap:6px;white-space:nowrap}
+#legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+#hover{position:absolute;pointer-events:none;padding:6px 10px;font-size:12.5px;display:none;transform:translate(14px,14px);white-space:nowrap}
+#loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim);font-size:14px;pointer-events:none}
+
+/* ---------- side panel */
+aside{border-left:1px solid var(--line);background:var(--panel);display:grid;grid-template-rows:auto 1fr;min-height:0}
+.tabs{display:flex;padding:10px 12px 0;gap:2px;border-bottom:1px solid var(--line)}
+.tab{flex:1;border:0;background:transparent;color:var(--dim);padding:9px 4px 11px;font-size:13px;font-weight:500;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab:hover{color:var(--text)}.tab.on{color:var(--text);border-bottom-color:var(--acc)}
+.pane{display:none;overflow:auto;padding:16px;gap:16px;flex-direction:column;min-height:0}
+.pane.on{display:flex}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
+.card h3{margin:0 0 10px;font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--dim)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line2);background:#222934;color:var(--text);border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:500;font-size:13px}
+.btn:hover{border-color:#4a5668;background:#27303c}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.small{padding:5px 10px;font-size:12.5px}
+.btn.on{background:var(--acc-bg);border-color:var(--acc);color:#cfe2ff}
+.grow{flex:1}
+.msg{font-size:13px;color:var(--dim);margin-top:10px;min-height:1.4em}
+.msg.bad{color:var(--bad)}
+#hold{width:100%;padding:18px;border-radius:10px;border:1px solid var(--line2);background:#1f2630;color:var(--text);font-weight:700;letter-spacing:.06em;font-size:14px;cursor:pointer;user-select:none;touch-action:none;margin-top:12px}
+#hold.on{background:var(--ok-bg);border-color:var(--ok);color:#bff0d6;box-shadow:0 0 0 3px #3ecf8e22}
+.check{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--dim);margin-top:10px;cursor:pointer}
+.check input{margin-top:2px;accent-color:var(--acc)}
+.pad{display:grid;grid-template-columns:repeat(3,52px);gap:6px;justify-content:center;margin-top:14px}
+.pad button{height:44px;border-radius:8px;border:1px solid var(--line2);background:#1f2630;color:var(--text);cursor:pointer;user-select:none;touch-action:none;font-size:16px}
+.pad button:active,.pad button.on{background:var(--acc-bg);border-color:var(--acc)}
+.pad .k{font-size:10px;color:var(--faint);display:block;margin-top:-2px}
+.hint{font-size:12.5px;color:var(--dim)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
+.kv dt{color:var(--dim)}.kv dd{margin:0;text-align:right}
+.tag{font-size:11px;padding:2px 7px;border-radius:5px;background:#262d37;color:var(--dim)}
+.tag.sim{background:#2b2240;color:#cdb8ff}
+.list{display:flex;flex-direction:column;gap:8px}
+.door{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#181d24}
+.door .meta{flex:1;min-width:0}.door .meta b{font-weight:600;font-size:13px}.door .meta div{font-size:12px;color:var(--dim)}
+.cam{border-radius:8px;overflow:hidden;border:1px solid var(--line);background:#000}
+.cam img{width:100%;display:block;aspect-ratio:4/3;object-fit:cover}
+.cam .cap{background:var(--panel2);padding:6px 10px;font-size:12px;color:var(--dim);display:flex;justify-content:space-between;gap:8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grad{height:6px;border-radius:3px;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}th{color:var(--dim);font-weight:500}
+#log{display:flex;flex-direction:column;gap:8px;min-height:120px}
+.bubble{padding:9px 12px;border-radius:10px;max-width:92%;font-size:13px;background:#202833}
+.bubble.me{align-self:flex-end;background:var(--acc-bg);color:#dbe8ff}
+.bubble.err{background:var(--bad-bg);color:#ffc4c6}
+.bubble code{font-family:var(--mono);font-size:12px;color:#b8c4d4;word-break:break-all}
+#sentence{flex:1;min-width:0;background:#10141a;border:1px solid var(--line2);border-radius:8px;padding:10px 12px;outline:none}
+#sentence:focus{border-color:var(--acc)}
+select{background:#10141a;border:1px solid var(--line2);border-radius:8px;padding:7px 10px}
+.chiprow{display:flex;gap:6px;flex-wrap:wrap}
+.chiprow button{border:1px solid var(--line2);background:transparent;color:var(--dim);border-radius:999px;padding:5px 11px;font-size:12.5px;cursor:pointer}
+.chiprow button:hover{color:var(--text);border-color:#4a5668}
+
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#1f2630;border:1px solid var(--line2);padding:10px 18px;border-radius:10px;display:none;z-index:20;font-size:13px;box-shadow:0 8px 30px #0008}
+#conn{position:fixed;inset:56px 0 0 0;background:#0d1014cc;display:none;place-items:center;z-index:15;text-align:center;padding:20px}
 #conn.on{display:grid}
-details summary{cursor:pointer;color:var(--dim);font-size:12px}
-@media(max-width:900px){main{grid-template-columns:1fr;overflow:auto}aside{border-right:0;border-bottom:1px solid var(--line)}#v-map{grid-template-columns:1fr}}
+#conn div{max-width:420px}#conn b{display:block;font-size:17px;margin-bottom:6px}
+
+@media (max-width:980px){
+  body{overflow:auto;grid-template-rows:auto auto}
+  header{flex-wrap:wrap;padding:10px 16px;gap:10px}
+  .chips{order:3;flex-basis:100%;flex-wrap:wrap}
+  main{grid-template-columns:1fr;grid-template-rows:62vh auto}
+  aside{border-left:0;border-top:1px solid var(--line)}
+  #pip{width:180px}#legend,#layers{display:none}
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>G1 simulation</h1>
-  <span id="b-arm" class="badge">disarmed</span>
-  <span id="b-safe" class="badge">safety -</span>
-  <span id="b-task" class="badge">idle</span>
-  <span id="b-pose" class="badge">pose -</span>
-  <span id="b-rtf" class="badge">-</span>
+  <div class="brand"><b>G1 Simulation</b><span id="scene-name">connecting…</span></div>
+  <div class="chips">
+    <div class="chip" id="c-arm"><i></i><span>disarmed</span></div>
+    <div class="chip" id="c-safe"><i></i><span>safety</span></div>
+    <div class="chip" id="c-task"><i></i><span>idle</span></div>
+    <div class="chip" id="c-pose"><i></i><span class="num">pose</span></div>
+    <div class="chip" id="c-rtf"><i></i><span class="num">–</span></div>
+  </div>
   <button id="stop" title="Esc or Space">STOP</button>
 </header>
+
 <main>
-<aside>
-  <section class="box">
-    <h2>Operate</h2>
-    <div class="row"><button id="arm" class="primary">Arm</button><button id="disarm">Disarm</button><button id="reset" title="Put the robot back at its start pose and restart the controller">Reset robot</button></div>
-    <div id="armmsg" class="hint" style="margin:6px 0">Disarmed: nothing moves until you arm.</div>
-    <button id="hold">HOLD TO RUN</button>
-    <label class="hint"><input type="checkbox" id="latch" onchange="this.blur()"> keep running without holding (STOP still works)</label>
-    <div class="pad" id="pad"><button data-k="q">&#8630;</button><button data-k="w">&#9650;</button><button data-k="e">&#8631;</button>
-      <button data-k="a">&#9664;</button><button data-k="s">&#9660;</button><button data-k="d">&#9654;</button></div>
-    <div class="hint">Keys: W/S forward/back, A/D sideways, Q/E turn (hold). The robot moves only while a heartbeat says HOLD.</div>
-  </section>
-  <section class="box">
-    <h2>Status</h2>
-    <div id="status" class="hint"></div><div id="status-extra" class="hint" style="color:var(--warn)"></div>
-  </section>
-  <section class="box">
-    <h2>What is real here</h2>
-    <div id="standins" class="hint"></div>
-  </section>
-  <details class="box"><summary>Fault tests</summary>
-    <div id="faults" class="row" style="margin-top:8px"></div>
-    <div class="hint">Switch a fault on while the robot walks: it must reach a safe stop.</div>
-  </details>
-</aside>
-<div id="views">
-  <div class="tabs"><button class="tab on" data-v="map">Map &amp; cameras</button><button class="tab" data-v="sem">Semantics</button><button class="tab" data-v="lang">Language</button></div>
-  <div class="view on" id="v-map">
-    <div id="mapwrap"><canvas id="map"></canvas>
-      <div id="maptools"><label><input type="checkbox" id="t-plan" checked> scene plan (ground truth)</label><label><input type="checkbox" id="t-map" checked> lidar map</label>
-        <label><input type="checkbox" id="t-follow"> follow robot</label><span class="hint" id="goalhint">click the map to send a goal</span></div>
-      <div id="legend">lidar by height: <i style="background:var(--b0)"></i>floor<i style="background:var(--b1)"></i>low<i style="background:var(--b2)"></i>body<i style="background:var(--b3)"></i>overhead
-        &nbsp; | &nbsp;<span style="color:#7be0b0">&#9650;</span> estimated pose <span style="color:#888">&#9651;</span> true pose</div></div>
-    <div id="cams">
-      <div class="cam"><img id="i-d435_rgb" alt=""><div>D435 colour (looks 48&deg; down)</div></div>
-      <div class="cam"><img id="i-d435_depth" alt=""><div>D435 depth <span id="g-d435"></span></div></div>
-      <div class="cam"><img id="i-head_rgb" alt=""><div>Head camera colour (forward, placeholder mount)</div></div>
-      <div class="cam"><img id="i-head_depth" alt=""><div>Head depth <span id="g-head"></span></div></div>
+<div id="stage">
+  <canvas id="gl" tabindex="0" aria-label="3D view of the robot and the house"></canvas>
+  <div id="loading">Loading the house and the robot…</div>
+
+  <div class="overlay" id="tools">
+    <div class="glass seg" id="toolseg">
+      <button data-tool="look" class="on" title="Drag to orbit, right-drag to pan, scroll to zoom">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/></svg>Look</button>
+      <button data-tool="goal" title="Click the floor: the robot walks there">
+        <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>Go to</button>
+      <button data-tool="path" title="Click the floor several times: the robot walks through every point">
+        <svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 17c5-1 3-9 10-10"/></svg>Path</button>
+      <button data-tool="door" title="Click a door to open or close it (simulation tool)">
+        <svg viewBox="0 0 24 24"><path d="M5 21V3h11v18"/><path d="M16 5l3 1v15h-3"/><circle cx="13" cy="12" r=".8"/></svg>Doors</button>
+    </div>
+    <div class="glass" id="toolhint"></div>
+    <div class="glass" id="pathbar"><span class="hint num" id="pathcount" style="padding:0 6px">0 points</span>
+      <button class="btn small" id="pathundo">Undo</button><button class="btn small" id="pathclear">Clear</button><button class="btn small primary" id="pathsend">Send path</button></div>
+  </div>
+
+  <div class="overlay" id="layers">
+    <div class="glass seg">
+      <button data-layer="points" class="on">Camera depth</button>
+      <button data-layer="lidar" class="on">Lidar map</button>
+      <button data-layer="belief" class="on">Estimated pose</button>
+      <button data-layer="trail" class="on">Trail</button>
+      <button data-layer="walls" class="on">Cut walls</button>
+      <button data-layer="ceiling">Ceiling</button>
     </div>
   </div>
-  <div class="view" id="v-sem">
-    <div><div class="cam"><img id="i-d435_sem" alt=""><div id="sem-d435-t">D435 (the camera the robot acts on)</div></div><div id="detlist" class="hint" style="margin-top:6px"></div></div>
-    <div><div class="cam"><img id="i-head_sem" alt=""><div>Head camera (display only)</div></div></div>
-    <div id="scenelist" style="grid-column:1/-1"></div>
+
+  <div class="overlay" id="views">
+    <div class="glass seg">
+      <button data-view="follow" class="on">Follow</button><button data-view="top">Top</button><button data-view="robot" title="Behind the robot, looking where it walks">Chase</button><button data-view="free">Free</button>
+    </div>
   </div>
-  <div class="view" id="v-lang">
-    <div class="row"><span class="hint">Understanding:</span>
-      <select id="parser"><option value="grammar">grammar only</option><option value="jev">grammar + Jev (fake)</option><option value="jev_outage">grammar + Jev (outage)</option></select>
-      <span id="parsersrc" class="hint"></span></div>
-    <div class="row"><input type="text" id="sentence" placeholder="go forward 1 meters   /   turn left 90 degrees   /   go to the red cup   /   stop"><button id="send" class="primary">Send</button></div>
-    <div class="row" id="chips"></div>
-    <div class="hint">The grammar understands moves, turns, pick, place, stop and status. Jev (fake here) is asked only for sentences the grammar rejects, e.g. "go to the cup"; numbers and objects always come from the grammar. Every command waits for Confirm, then needs HOLD to move.</div>
-    <div id="log"></div>
+
+  <div class="overlay glass" id="pip"><img id="pip-img" alt="D435 colour image"><div class="cap"><span id="pip-name">D435 colour · looks 48° down</span><button class="btn small" id="pip-cycle">Next</button></div></div>
+  <div class="overlay glass" id="legend">
+    <span><i style="background:#e8e8ec"></i>Robot (true pose)</span>
+    <span><i style="background:#5b9dff;border-radius:50%"></i>Estimated pose</span>
+    <span><i style="background:#ff9e40"></i>D435 depth</span>
+    <span><i style="background:#4dc7ff"></i>Head depth</span>
+    <span><i style="background:#ffcf4a;border-radius:50%"></i>Goal / path</span>
   </div>
+  <div class="glass" id="hover"></div>
 </div>
+
+<aside>
+  <div class="tabs">
+    <button class="tab on" data-pane="drive">Drive</button><button class="tab" data-pane="tell">Tell</button><button class="tab" data-pane="see">See</button><button class="tab" data-pane="world">World</button><button class="tab" data-pane="tests">Tests</button>
+  </div>
+
+  <div class="pane on" id="p-drive">
+    <div class="card">
+      <h3>Power</h3>
+      <div class="row"><button class="btn primary" id="arm">Arm</button><button class="btn" id="disarm">Disarm</button><span class="grow"></span><button class="btn" id="reset" title="Put the robot back at its start pose and restart the controller">Reset robot</button></div>
+      <div class="msg" id="armmsg">Disarmed. Nothing moves until you arm.</div>
+      <button id="hold">HOLD TO RUN</button>
+      <label class="check"><input type="checkbox" id="latch"> Keep running without holding. STOP, Esc and Space still stop the robot.</label>
+    </div>
+    <div class="card">
+      <h3>Teleoperate</h3>
+      <div class="pad" id="pad">
+        <button data-k="q">↶<span class="k">Q</span></button><button data-k="w">▲<span class="k">W</span></button><button data-k="e">↷<span class="k">E</span></button>
+        <button data-k="a">◀<span class="k">A</span></button><button data-k="s">▼<span class="k">S</span></button><button data-k="d">▶<span class="k">D</span></button>
+      </div>
+      <div class="hint" style="margin-top:12px;text-align:center">Hold a key or button to move. The robot moves only while the page says HOLD.</div>
+    </div>
+    <div class="card">
+      <h3>Robot</h3>
+      <dl class="kv" id="robotkv"></dl>
+      <div class="msg" id="warn" style="color:var(--warn)"></div>
+    </div>
+  </div>
+
+  <div class="pane" id="p-tell">
+    <div class="card">
+      <h3>Say a command</h3>
+      <div class="row"><input id="sentence" placeholder="go forward 1 meters" autocomplete="off"><button class="btn primary" id="send">Send</button></div>
+      <div class="chiprow" id="chips" style="margin-top:10px"></div>
+      <div class="row" style="margin-top:12px"><span class="hint">Understanding</span><span class="grow"></span>
+        <select id="parser"><option value="grammar">Grammar only</option><option value="jev">Grammar + Jev (fake)</option><option value="jev_outage">Grammar + Jev outage</option></select></div>
+      <div class="hint" id="parsersrc" style="margin-top:6px"></div>
+    </div>
+    <div id="log"></div>
+    <div class="hint">The grammar understands move, turn, pick, place, stop and status. Every command waits for Confirm, then needs HOLD to move.</div>
+  </div>
+
+  <div class="pane" id="p-see">
+    <div class="grid2">
+      <div class="cam"><img id="i-d435_rgb" alt=""><div class="cap"><span>D435 colour</span></div></div>
+      <div class="cam"><img id="i-d435_depth" alt=""><div class="cap"><span>D435 depth</span><span class="num" id="g-d435"></span></div></div>
+      <div class="cam"><img id="i-head_rgb" alt=""><div class="cap"><span>Head colour</span></div></div>
+      <div class="cam"><img id="i-head_depth" alt=""><div class="cap"><span>Head depth</span><span class="num" id="g-head"></span></div></div>
+    </div>
+    <div class="grad" id="depthgrad"></div>
+    <div class="hint">Depth colour: near (light) to far (dark). Grey has no depth.</div>
+    <div class="card">
+      <h3>Detector <span class="tag" id="detname" style="margin-left:6px;text-transform:none;letter-spacing:0"></span></h3>
+      <div class="cam"><img id="i-d435_sem" alt=""></div>
+      <div class="hint" id="detlist" style="margin-top:8px"></div>
+    </div>
+    <div class="card"><h3>What the robot knows</h3><div id="scenelist" class="hint"></div></div>
+  </div>
+
+  <div class="pane" id="p-world">
+    <div class="card">
+      <h3>Doors <span class="tag sim" style="margin-left:6px;text-transform:none;letter-spacing:0">simulation tool</span></h3>
+      <div class="list" id="doorlist"></div>
+      <div class="hint" style="margin-top:10px">This moves the door directly in the simulator, like a person would. The robot has no door-opening skill yet.</div>
+    </div>
+    <div class="card">
+      <h3>Grasping</h3>
+      <div class="hint">This house has no objects to pick up yet (walls, doors and windows only). Grasping comes with the scene library.</div>
+    </div>
+    <div class="card">
+      <h3>What is real here</h3>
+      <dl class="kv" id="standins"></dl>
+    </div>
+  </div>
+
+  <div class="pane" id="p-tests">
+    <div class="card">
+      <h3>Fault injection</h3>
+      <div class="list" id="faults"></div>
+      <div class="hint" style="margin-top:10px">Switch a fault on while the robot walks: it must reach a safe stop.</div>
+    </div>
+  </div>
+</aside>
 </main>
+
 <div id="toast"></div>
-<div id="conn"><div>Connection to the simulator lost &mdash; the robot stops by itself without heartbeats. Retrying&hellip;</div></div>
-<script>
-"use strict";
-const $=id=>document.getElementById(id);
-const tok=new URLSearchParams(location.hash.slice(1)).get("token")||sessionStorage.getItem("tok")||"";
-if(tok)sessionStorage.setItem("tok",tok);
-const client="ui-"+Math.random().toString(36).slice(2,8);
-const H={"Authorization":"Bearer "+tok,"X-Client":client};
-let lastMode="ros", S=null, plan=null, view="map", keys=new Set(), holdBtn=false, padKey=null, mode="ros", lastOk=0, busy=false;
-function toast(t,ms){const e=$("toast");e.textContent=t;e.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display="none",ms||2500)}
-async function api(path,body,ms){
-  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms||3000);
-  try{const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:{...H,...(body!==undefined?{"Content-Type":"application/json"}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:ac.signal});
-    let j=null;try{j=await r.json()}catch(e){}return{ok:r.ok,status:r.status,j}}
-  catch(e){return{ok:false,status:0,j:null}}finally{clearTimeout(t)}}
-// ---------------------------------------------------------------- STOP
-async function stop(){
-  keys.clear();holdBtn=false;padKey=null;$("latch").checked=false;$("hold").classList.remove("on");
-  const m=$("armmsg");m.textContent="STOP sending...";
-  for(let i=0;i<4;i++){const ac=new AbortController(),t=setTimeout(()=>ac.abort(),600);
-    try{const r=await fetch("/api/stop",{method:"POST",signal:ac.signal});const j=await r.json();
-      if(j&&j.confirmed){m.textContent="STOP confirmed. Arm to run again.";return}}catch(e){}finally{clearTimeout(t)}}
-  m.textContent="STOP NOT CONFIRMED - release HOLD and use the remote";m.style.color="var(--bad)"}
-$("stop").onclick=stop;
-// ---------------------------------------------------------------- operate
-$("arm").onclick=async()=>{const r=await api("/api/arm",{});const m=$("armmsg");m.style.color="";
-  m.textContent=r.j&&r.j.ok?"Armed. Hold the button (or W/A/S/D) to move.":"Not armed: "+((r.j&&(r.j.reason||r.j.error))||"no answer")};
-$("disarm").onclick=async()=>{await api("/api/disarm",{});$("armmsg").textContent="Disarmed."};
-$("reset").onclick=async()=>{$("armmsg").textContent="Resetting (about 5 s)...";const r=await api("/api/reset",{},35000);
-  $("armmsg").textContent=r.j&&r.j.ok?"Robot reset and disarmed.":"Reset failed: "+((r.j&&r.j.error)||"no answer")};
-const hold=$("hold");
-const holdOn=e=>{e.preventDefault();holdBtn=true;hold.classList.add("on")},holdOff=()=>{holdBtn=false;hold.classList.remove("on")};
-hold.addEventListener("pointerdown",holdOn);addEventListener("pointerup",holdOff);addEventListener("pointercancel",holdOff);addEventListener("blur",()=>{holdOff();keys.clear()});
-document.querySelectorAll("#pad button").forEach(b=>{b.addEventListener("pointerdown",e=>{e.preventDefault();padKey=b.dataset.k});b.addEventListener("pointerup",()=>padKey=null);b.addEventListener("pointerleave",()=>padKey=null)});
-addEventListener("keydown",e=>{const ae=document.activeElement,typing=ae.tagName==="SELECT"||(ae.tagName==="INPUT"&&ae.type==="text");
-  if(e.key==="Escape"||(e.code==="Space"&&!typing)){e.preventDefault();stop();return}
-  if(!typing&&"wasdqe".includes(e.key.toLowerCase())&&e.key.length===1){keys.add(e.key.toLowerCase());e.preventDefault()}});
-addEventListener("keyup",e=>keys.delete(e.key.toLowerCase()));
-function velocity(){const k=padKey?new Set([padKey]):keys,lim=(S&&S.limits)||[0.2,0.1,0.3];
-  const ax=(k.has("w")?1:0)-(k.has("s")?1:0),ay=(k.has("a")?1:0)-(k.has("d")?1:0),az=(k.has("q")?1:0)-(k.has("e")?1:0);
-  return{active:k.size>0,vx:ax*Math.min(0.2,lim[0]),vy:ay*Math.min(0.1,lim[1]),wz:az*Math.min(0.3,lim[2])}}
-async function beat(){ // the operator's heartbeat: 10 Hz, also the state feed
-  if(busy)return;busy=true;
-  const v=velocity(),m=v.active?"teleop":mode;
+<div id="conn"><div><b>Connection to the simulator lost</b><span class="hint">Without heartbeats the robot stops by itself. Retrying…</span></div></div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const $ = id => document.getElementById(id);
+const tok = new URLSearchParams(location.hash.slice(1)).get("token") || sessionStorage.getItem("tok") || "";
+if (tok) sessionStorage.setItem("tok", tok);
+const client = "ui-" + Math.random().toString(36).slice(2, 8);
+const H = { "Authorization": "Bearer " + tok, "X-Client": client };
+let S = null, plan = null;
+let tool = "look", hovered = null;                                   // 3D tool state (used by setTool before the 3D section runs)
+const layers = { points: true, lidar: true, belief: true, trail: true, walls: true, ceiling: false };
+
+function toast(t, ms) { const e = $("toast"); e.textContent = t; e.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = "none", ms || 2600); }
+async function api(path, body, ms) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms || 3000);
+  try {
+    const r = await fetch(path, { method: body === undefined ? "GET" : "POST", headers: { ...H, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body), signal: ac.signal });
+    let j = null; try { j = await r.json(); } catch (e) {}
+    return { ok: r.ok, status: r.status, j };
+  } catch (e) { return { ok: false, status: 0, j: null }; } finally { clearTimeout(t); }
+}
+async function bin(path, ms) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms || 3000);
+  try { const r = await fetch(path, { headers: H, cache: "no-store", signal: ac.signal }); return r.ok ? { buf: await r.arrayBuffer(), frame: r.headers.get("X-Frame") } : null; }
+  catch (e) { return null; } finally { clearTimeout(t); }
+}
+
+// =================================================================== STOP (no token needed, retried, confirmed)
+let keys = new Set(), holdBtn = false, padKey = null, mode = "ros", lastMode = "ros", lastOk = 0, busy = false;
+async function stop() {
+  keys.clear(); holdBtn = false; padKey = null; $("latch").checked = false; $("hold").classList.remove("on");
+  const m = $("armmsg"); m.className = "msg"; m.textContent = "Sending STOP…";
+  for (let i = 0; i < 4; i++) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 600);
+    try { const r = await fetch("/api/stop", { method: "POST", signal: ac.signal }); const j = await r.json();
+      if (j && j.confirmed) { m.textContent = "STOP confirmed. Arm to run again."; return; } } catch (e) {} finally { clearTimeout(t); }
+  }
+  m.className = "msg bad"; m.textContent = "STOP NOT CONFIRMED. Release HOLD and use the remote.";
+}
+$("stop").onclick = stop;
+
+// =================================================================== operating: arm, hold-to-run, teleop
+$("arm").onclick = async () => { const r = await api("/api/arm", {}); const m = $("armmsg"); m.className = r.j && r.j.ok ? "msg" : "msg bad";
+  m.textContent = r.j && r.j.ok ? "Armed. Hold the button (or W A S D) to move." : "Not armed: " + ((r.j && (r.j.reason || r.j.error)) || "no answer"); };
+$("disarm").onclick = async () => { await api("/api/disarm", {}); $("armmsg").className = "msg"; $("armmsg").textContent = "Disarmed."; };
+$("reset").onclick = async () => { $("armmsg").textContent = "Resetting (about 5 s)…"; const r = await api("/api/reset", {}, 35000);
+  $("armmsg").textContent = r.j && r.j.ok ? "Robot reset and disarmed." : "Reset failed: " + ((r.j && r.j.error) || "no answer"); clearPath(); };
+const hold = $("hold");
+const holdOn = e => { e.preventDefault(); holdBtn = true; hold.classList.add("on"); }, holdOff = () => { holdBtn = false; hold.classList.remove("on"); };
+hold.addEventListener("pointerdown", holdOn); addEventListener("pointerup", holdOff); addEventListener("pointercancel", holdOff);
+addEventListener("blur", () => { holdOff(); keys.clear(); });
+document.querySelectorAll("#pad button").forEach(b => {
+  b.addEventListener("pointerdown", e => { e.preventDefault(); padKey = b.dataset.k; b.classList.add("on"); });
+  const up = () => { padKey = null; b.classList.remove("on"); }; b.addEventListener("pointerup", up); b.addEventListener("pointerleave", up);
+});
+addEventListener("keydown", e => {
+  const ae = document.activeElement, typing = ae.tagName === "SELECT" || ae.tagName === "INPUT" && ae.type !== "checkbox";
+  if (e.key === "Escape" || (e.code === "Space" && !typing)) { e.preventDefault(); stop(); return; }
+  if (!typing && e.key.length === 1 && "wasdqe".includes(e.key.toLowerCase())) { keys.add(e.key.toLowerCase()); e.preventDefault(); }
+});
+addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
+function velocity() {
+  const k = padKey ? new Set([padKey]) : keys, lim = (S && S.limits) || [0.2, 0.1, 0.3];
+  const ax = (k.has("w") ? 1 : 0) - (k.has("s") ? 1 : 0), ay = (k.has("a") ? 1 : 0) - (k.has("d") ? 1 : 0), az = (k.has("q") ? 1 : 0) - (k.has("e") ? 1 : 0);
+  return { active: k.size > 0, vx: ax * Math.min(0.2, lim[0]), vy: ay * Math.min(0.1, lim[1]), wz: az * Math.min(0.3, lim[2]) };
+}
+async function beat() {                       // the operator's heartbeat at 10 Hz; its answer is also the state feed
+  if (busy) return; busy = true;
+  const v = velocity(), m = v.active ? "teleop" : mode;
   // the supervisor wants a released input after the input source changes (hold-to-run): the first beat of a new mode is never "held"
-  const held=(holdBtn||v.active||$("latch").checked)&&m===lastMode;lastMode=m;
-  const r=await api("/api/heartbeat",{held,mode:m,vx:v.vx,vy:v.vy,wz:v.wz},900);
-  busy=false;
-  if(r.ok&&r.j){lastOk=Date.now();S=r.j;render();if(r.j.heartbeat_error)$("armmsg").textContent="Heartbeat refused: "+r.j.heartbeat_error}
-  $("conn").classList.toggle("on",Date.now()-lastOk>2500)}
-setInterval(beat,100);
-// ---------------------------------------------------------------- header + status
-function badge(id,text,cls){const e=$(id);e.textContent=text;e.className="badge "+(cls||"")}
-function render(){
-  const s=S;if(!s||!s.ready)return;
-  badge("b-arm",s.fault?"FAULT "+s.fault:s.armed?(s.held?"armed, running":"armed, hold to run"):s.stop_latched?"stopped":"disarmed",s.fault?"bad":s.armed?(s.held?"ok":"warn"):"");
-  const lv=s.safety.level;badge("b-safe","safety "+lv+(s.safety.reasons.length?" ("+s.safety.reasons.join(", ")+")":""),lv==="ok"?"ok":lv==="slow"?"warn":"bad");
-  const t=s.task;badge("b-task",t.state==="idle"?"idle":(t.command||"task")+": "+t.state+(t.message?" - "+t.message:""),t.state==="running"?"warn":t.state==="succeeded"?"ok":t.state==="failed"?"bad":"");
-  const p=s.pose;badge("b-pose",p?`pose ${p.x.toFixed(2)}, ${p.y.toFixed(2)}  ${(p.yaw*57.3).toFixed(0)}°`+(p.healthy?"":" LOST"):"pose none",p&&p.healthy?"ok":"bad");
-  badge("b-rtf","t "+s.t.toFixed(0)+" s  x"+s.rtf.toFixed(2),s.rtf<0.7?"warn":"");
-  const tr=s.truth;
-  $("status").innerHTML=`speed command: ${s.cmd.map(v=>v.toFixed(2)).join(" / ")} (vx vy wz)<br>supervisor: ${s.supervisor}${s.deploy.running?"":" &middot; <b style='color:var(--bad)'>controller stopped</b>"}${s.motors_passive?" &middot; <b style='color:var(--bad)'>motors passive</b>":""}`
-   +`<br>robot: ${tr.fallen?"<b style='color:var(--bad)'>FALLEN</b>":"upright, tilt "+tr.tilt_deg+"°"}<br>navigation: ${s.nav.state||"-"}`;
-  const ex=$("status-extra");ex.textContent=[s.teleop_guard,s.autonomy_error].filter(Boolean).join(" | ");
-  $("standins").innerHTML=`locomotion: stand-in policy (AGILE) behind the SONIC interface<br>pose: simulator truth + noise (DLIO is not run)<br>detector: ${s.detector.name}${s.detector.ms?" ("+s.detector.ms+" ms)":""}<br>Jev: fake (placeholder schema)<br>guard profile: ${s.guard_profile}`;
-  $("parsersrc").textContent=s.parser.mode==="grammar"?"":`last sentence understood by: ${s.parser.source}${s.parser.error?"  ("+s.parser.error+")":""}  |  Jev calls ${s.parser.jev_calls}`;
-  if(s.parser.mode!==$("parser").value&&document.activeElement!==$("parser"))$("parser").value=s.parser.mode;
-  if(s.task.state==="running"&&s.armed&&!s.held)$("armmsg").textContent="A task is running: hold the button to let the robot move.";
-  document.querySelectorAll("#faults button").forEach(b=>{const on=!!(s.faults&&s.faults[b.dataset.k]);b.dataset.on=on?"1":"0";b.className=on?"primary":""});
-  if(view==="sem")renderSem(s);
-  $("goalhint").textContent=s.goal?`goal ${s.goal.x.toFixed(1)}, ${s.goal.y.toFixed(1)} (${s.nav.state||"-"})`:"click the map to send a goal"}
-// ---------------------------------------------------------------- faults
-const FAULTS=[["depth_dropout","Depth dropout"],["stale_frames","Stale camera"],["localizer_lost","Pose lost"],["lowstate_lost","State link lost"],["controller_exit","Controller exits"]];
-FAULTS.forEach(([k,l])=>{const b=document.createElement("button");b.textContent=l;b.dataset.on="0";b.dataset.k=k;
-  b.onclick=async()=>{const on=b.dataset.on==="0";const r=await api("/api/fault",{name:k,on});if(r.j&&r.j.ok){toast(on?l+" on":l+" off");if(r.j.note)toast(r.j.note,5000)}else toast("failed: "+((r.j&&r.j.error)||"no answer"))};
-  $("faults").appendChild(b)});
-// ---------------------------------------------------------------- tabs
-document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{view=t.dataset.v;document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("on",x===t));
-  document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+view));if(view==="map")drawMap();if(S)render()});
-// ---------------------------------------------------------------- images (fetched with the token; one request in flight per image)
-const IMGS={map:["d435_rgb","d435_depth","head_rgb","head_depth"],sem:["d435_sem","head_sem"],lang:[]},inflight={},lastFrame={};
-async function pullImages(){for(const n of IMGS[view]||[]){if(inflight[n])continue;inflight[n]=true;
-  try{const r=await fetch(`/api/img/${n}.jpg`,{headers:H,cache:"no-store"});if(r.ok){const f=r.headers.get("X-Frame");if(f!==lastFrame[n]){lastFrame[n]=f;const u=URL.createObjectURL(await r.blob()),im=$("i-"+n),old=im.src;im.src=u;if(old.startsWith("blob:"))URL.revokeObjectURL(old)}}}catch(e){}finally{inflight[n]=false}}}
-setInterval(pullImages,250);
-function legendGrad(){const st=plan.depth.stops;const g="linear-gradient(90deg,"+st.map(c=>`rgb(${c})`).join(",")+")";
-  for(const k of["d435","head"]){const r=plan.depth.range[k];$("g-"+k).innerHTML=`<div class="grad" style="background:${g}"></div>${r[0]} m ... ${r[1]} m, grey = no depth`}}
-// ---------------------------------------------------------------- semantics
-function renderSem(s){const d=s.detections||{};
-  $("detlist").innerHTML="D435: "+((d.d435||[]).map(x=>`${x.label} ${Math.round(x.confidence*100)}%`).join(", ")||"nothing detected")+"<br>Head: "+((d.head||[]).map(x=>`${x.label} ${Math.round(x.confidence*100)}%`).join(", ")||"nothing detected");
-  const rows=s.scene.map(o=>`<tr><td>${o.label}</td><td>${o.color}</td><td>${o.range_m} m</td><td>${o.x}, ${o.y}, ${o.z}</td><td>${o.confidence}</td></tr>`).join("");
-  $("scenelist").innerHTML=`<h2 class="hint" style="margin:0 0 4px">What the robot knows (D435 detections with depth, body frame x fwd, y left, z up)</h2>`+
-   (rows?`<table><tr><th>object</th><th>colour</th><th>range</th><th>position (m)</th><th>conf.</th></tr>${rows}</table>`:`<div class="hint">no objects in memory</div>`)}
-// ---------------------------------------------------------------- map
-const cv=$("map"),cx=cv.getContext("2d");let CL=null,MAPC=[],tf={s:40,ox:0,oy:0};
-const BC=["#5d7a9a","#2fb7a8","#f08a24","#a074e0"];
-function fit(){const r=cv.parentElement.getBoundingClientRect();cv.width=r.width*devicePixelRatio;cv.height=r.height*devicePixelRatio}
-function bounds(){if(!plan)return[-3,-3,3,3];let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const r of plan.rooms){x0=Math.min(x0,r.rect[0]);y0=Math.min(y0,r.rect[1]);x1=Math.max(x1,r.rect[2]);y1=Math.max(y1,r.rect[3])}return[x0-0.5,y0-0.5,x1+0.5,y1+0.5]}
-function setTf(){const W=cv.width,Hh=cv.height;if($("t-follow").checked&&S&&S.pose){tf.s=Math.min(W,Hh)/9;tf.ox=W/2-S.pose.x*tf.s;tf.oy=Hh/2+S.pose.y*tf.s;return}
-  const b=bounds(),s=Math.min(W/(b[2]-b[0]),Hh/(b[3]-b[1]));tf.s=s;tf.ox=(W-(b[2]-b[0])*s)/2-b[0]*s;tf.oy=(Hh+(b[3]-b[1])*s)/2+b[1]*s}
-const X=x=>x*tf.s+tf.ox,Y=y=>tf.oy-y*tf.s;
-function arrow(x,y,yaw,size,fill,stroke){cx.save();cx.translate(X(x),Y(y));cx.rotate(-yaw);cx.beginPath();cx.moveTo(size,0);cx.lineTo(-size*.7,size*.7);cx.lineTo(-size*.4,0);cx.lineTo(-size*.7,-size*.7);cx.closePath();
-  if(fill){cx.fillStyle=fill;cx.fill()}if(stroke){cx.strokeStyle=stroke;cx.lineWidth=2;cx.stroke()}cx.restore()}
-function drawMap(){if(view!=="map"||!plan)return;fit();setTf();const W=cv.width;cx.clearRect(0,0,W,cv.height);
-  if($("t-plan").checked){cx.fillStyle="#1a2129";cx.strokeStyle="#2b3541";cx.lineWidth=1;for(const[px,py,hx,hy,yaw]of plan.rects){cx.save();cx.translate(X(px),Y(py));cx.rotate(-yaw);cx.fillRect(-hx*tf.s,-hy*tf.s,2*hx*tf.s,2*hy*tf.s);cx.strokeRect(-hx*tf.s,-hy*tf.s,2*hx*tf.s,2*hy*tf.s);cx.restore()}
-    for(const d of plan.doors){cx.strokeStyle=d.state==="closed"?"#a0603a":"#4a7a4a";cx.beginPath();cx.arc(X(d.x),Y(d.y),0.22*tf.s,0,7);cx.stroke()}}
-  const dot=Math.max(1.5,tf.s*0.05)*devicePixelRatio/2;
-  if($("t-map").checked){cx.globalAlpha=0.55;for(let i=0;i<MAPC.length;i+=3){cx.fillStyle=BC[MAPC[i+2]];cx.fillRect(X(MAPC[i]/100)-dot,Y(MAPC[i+1]/100)-dot,2*dot,2*dot)}cx.globalAlpha=1}
-  if(CL){const sc=CL.scan;for(let i=0;i<sc.length;i+=3){cx.fillStyle=BC[sc[i+2]];cx.fillRect(X(sc[i]/100)-dot,Y(sc[i+1]/100)-dot,2*dot,2*dot)}
-    cx.strokeStyle="#7be0b066";cx.lineWidth=2;cx.beginPath();for(let i=0;i<CL.trail.length;i+=2){const x=X(CL.trail[i]),y=Y(CL.trail[i+1]);i?cx.lineTo(x,y):cx.moveTo(x,y)}cx.stroke()}
-  if(S&&S.goal){cx.strokeStyle="#ffd34d";cx.lineWidth=2;const gx=X(S.goal.x),gy=Y(S.goal.y);cx.beginPath();cx.arc(gx,gy,10,0,7);cx.moveTo(gx-14,gy);cx.lineTo(gx+14,gy);cx.moveTo(gx,gy-14);cx.lineTo(gx,gy+14);cx.stroke()}
-  if(S&&S.truth)arrow(S.truth.x,S.truth.y,S.truth.yaw,13,null,"#888");
-  if(S&&S.pose)arrow(S.pose.x,S.pose.y,S.pose.yaw,11,S.pose.healthy?"#7be0b0":"#e5484d")}
-async function pullCloud(){if(view!=="map")return;const r=await api("/api/cloud",undefined,1500);if(r.ok&&r.j)CL=r.j;drawMap()}
-async function pullMap(){if(view!=="map")return;const r=await api("/api/map",undefined,2500);if(r.ok&&r.j)MAPC=r.j.cells}
-setInterval(pullCloud,250);setInterval(pullMap,1000);addEventListener("resize",drawMap);["t-plan","t-map","t-follow"].forEach(i=>$(i).onchange=drawMap);
-cv.addEventListener("click",async e=>{if(!S||!S.pose)return;const r=cv.getBoundingClientRect(),px=(e.clientX-r.left)*devicePixelRatio,py=(e.clientY-r.top)*devicePixelRatio;
-  const x=(px-tf.ox)/tf.s,y=(tf.oy-py)/tf.s;mode="waypoints";const a=await api("/api/goal",{x,y});
-  if(a.j&&a.j.ok)toast("Goal sent: arm, then hold to run");else{mode="ros";toast("Goal refused: "+((a.j&&a.j.error)||"no answer"),4000)}});
-// ---------------------------------------------------------------- language
-function say(text,cls){const d=document.createElement("div");d.className="msg "+cls;d.textContent=text;$("log").appendChild(d);$("log").scrollTop=1e9;return d}
-async function confirmBtns(d,id){const row=document.createElement("div");row.className="row";row.style.marginTop="6px";
-  const ok=document.createElement("button");ok.textContent="Confirm";ok.className="primary";const no=document.createElement("button");no.textContent="Cancel";row.append(ok,no);d.appendChild(row);
-  ok.onclick=async()=>{row.remove();mode="ros";const r=await api("/gw/api/confirm",{id});const s=r.j&&r.j.status;say(s?`started: ${s.state}${s.message?" - "+s.message:""}`+(s.state==="running"?"  (hold to run)":""):"could not start: "+((r.j&&r.j.detail)||"no answer"),s&&s.state!=="failed"?"bot":"err")};
-  no.onclick=async()=>{row.remove();await api("/gw/api/cancel",{});say("cancelled","bot")}}
-async function sendSentence(){const t=$("sentence").value.trim();if(!t)return;$("sentence").value="";say(t,"me");
-  const r=await api("/gw/api/command",{text:t},8000);const j=r.j;
-  if(!r.ok||!j){say(r.status===0?"no answer from the simulator":"refused ("+r.status+"): "+((j&&j.detail)||""),"err");return}
-  if(!j.accepted){say("not understood: "+j.reason,"err");return}
-  if(j.executed){say(j.answer?"status: "+JSON.stringify(j.answer.task||j.answer):"done","bot");return}
-  const d=say("understood: "+JSON.stringify(j.command),"bot");confirmBtns(d,j.id)}
-["go forward 1 meters","turn left 90 degrees","go to the cup","status","stop"].forEach(t=>{const b=document.createElement("button");b.textContent=t;b.onclick=()=>{$("sentence").value=t;sendSentence()};$("chips").appendChild(b)});
-$("send").onclick=sendSentence;$("sentence").addEventListener("keydown",e=>{if(e.key==="Enter")sendSentence()});
-$("parser").onchange=async()=>{const r=await api("/api/parser",{mode:$("parser").value});if(!(r.j&&r.j.ok))toast("failed: "+((r.j&&r.j.error)||"no answer"))};
-const startView=new URLSearchParams(location.hash.slice(1)).get("view");if(startView&&IMGS[startView])document.querySelector(`.tab[data-v="${startView}"]`).click();
-// ---------------------------------------------------------------- start
-async function loadPlan(){const r=await api("/api/plan");if(r.ok){plan=r.j;legendGrad();drawMap();return}
-  $("armmsg").textContent=r.status===401?"Wrong or missing token: open the address printed by the launcher (it ends in #token=...)":"Cannot reach the simulator, retrying...";if(r.status!==401)setTimeout(loadPlan,2000)}
+  const held = (holdBtn || v.active || $("latch").checked) && m === lastMode; lastMode = m;
+  const r = await api("/api/heartbeat", { held, mode: m, vx: v.vx, vy: v.vy, wz: v.wz }, 900);
+  busy = false;
+  if (r.ok && r.j) { lastOk = Date.now(); S = r.j; render(); if (r.j.heartbeat_error) $("armmsg").textContent = "Heartbeat refused: " + r.j.heartbeat_error; }
+  $("conn").classList.toggle("on", Date.now() - lastOk > 2500 && lastOk > 0);
+}
+setInterval(beat, 100);
+
+// =================================================================== status rendering
+function chip(id, text, cls) { const e = $(id); e.className = "chip " + (cls || ""); e.querySelector("span").textContent = text; }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function kv(el, rows) { el.innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join(""); }
+function obstacleText(o) {
+  if (!o || o.scale === null || o.scale === undefined) return "–";
+  const d = o.distance === null || o.distance === undefined || !isFinite(o.distance) ? "clear" : o.distance.toFixed(2) + " m ahead";
+  return o.scale < 1 ? `<b style="color:var(--warn)">${o.scale <= 0 ? "holding" : "slowed to " + Math.round(o.scale * 100) + " %"}</b> · ${esc(d)}` : esc(d);
+}
+function render() {
+  const s = S; if (!s || !s.ready) return;
+  chip("c-arm", s.fault ? "FAULT " + s.fault : s.armed ? (s.held ? "Armed · running" : "Armed · hold to run") : s.stop_latched ? "Stopped" : "Disarmed",
+       s.fault ? "bad" : s.armed ? (s.held ? "ok" : "warn") : "");
+  const lv = s.safety.level;
+  chip("c-safe", "Safety " + lv + (s.safety.reasons.length ? " · " + s.safety.reasons.join(", ") : ""), lv === "ok" ? "ok" : lv === "slow" ? "warn" : "bad");
+  const t = s.task;
+  chip("c-task", t.state === "idle" ? "Idle" : (t.command || "Task") + " · " + t.state + (t.message ? " · " + t.message : ""),
+       t.state === "running" ? "warn" : t.state === "succeeded" ? "ok" : t.state === "failed" ? "bad" : "");
+  const p = s.pose;
+  chip("c-pose", p ? `${p.x.toFixed(2)}, ${p.y.toFixed(2)} m · ${(p.yaw * 57.3).toFixed(0)}°` + (p.healthy ? "" : " · LOST") : "no pose", p && p.healthy ? "ok" : "bad");
+  chip("c-rtf", `t ${s.t.toFixed(0)} s · ×${s.rtf.toFixed(2)}`, s.rtf < 0.7 ? "warn" : "");
+  const tr = s.truth, err = p ? Math.hypot(p.x - tr.x, p.y - tr.y) : null;
+  kv($("robotkv"), [
+    ["Posture", tr.fallen ? "<b style='color:var(--bad)'>FALLEN</b>" : `upright · tilt ${tr.tilt_deg}°`],
+    ["Speed command", `<span class="num">${s.cmd.map(v => v.toFixed(2)).join(" / ")}</span>`],
+    ["Supervisor", esc(s.supervisor)],
+    ["Navigation", esc(s.nav.state || "–")],
+    ["Obstacle stage", obstacleText(s.obstacle)],
+    ["Pose error", err === null ? "–" : `<span class="num">${(err * 100).toFixed(1)} cm</span>`],
+    ["Controller", s.deploy.running ? "running" : "<b style='color:var(--bad)'>stopped</b>"],
+    ["Motors", s.motors_passive ? "<b style='color:var(--bad)'>passive</b>" : "active"],
+  ]);
+  $("warn").textContent = [s.teleop_guard, s.autonomy_error].filter(Boolean).join(" · ");
+  kv($("standins"), [
+    ["Physics", "Isaac Sim 6, PhysX"], ["Robot software", "the onboard stack, unchanged"],
+    ["Locomotion", "stand-in policy (AGILE)"], ["Pose", "simulator truth + noise"],
+    ["Detector", esc(s.detector.name) + (s.detector.ms ? ` · ${s.detector.ms} ms` : "")], ["Language", "grammar · Jev is a fake"],
+    ["Lidar", plan && plan.lidar ? "simulated" : "off (Isaac 6 port pending)"],
+  ]);
+  $("detname").textContent = s.detector.name;
+  $("parsersrc").textContent = s.parser.mode === "grammar" ? "" : `Last sentence understood by ${s.parser.source}${s.parser.error ? " (" + s.parser.error + ")" : ""} · Jev calls ${s.parser.jev_calls}`;
+  if (s.parser.mode !== $("parser").value && document.activeElement !== $("parser")) $("parser").value = s.parser.mode;
+  if (s.task.state === "running" && s.armed && !s.held) $("armmsg").textContent = "A task is running: hold the button to let the robot move.";
+  document.querySelectorAll("#faults [data-k]").forEach(b => { const on = !!(s.faults && s.faults[b.dataset.k]); b.dataset.on = on ? "1" : "0"; b.textContent = on ? "On" : "Off"; b.className = "btn small" + (on ? " on" : ""); });
+  renderDoors(s.doors || []);
+  if (pane === "see") renderSee(s);
+}
+
+// =================================================================== side panel tabs
+let pane = "drive";
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  pane = t.dataset.pane;
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "p-" + pane));
+  if (S) render();
+});
+
+// =================================================================== faults
+const FAULTS = [["depth_dropout", "Depth dropout", "the D435 delivers no depth"], ["stale_frames", "Stale camera", "the D435 stops updating"],
+  ["localizer_lost", "Pose lost", "the localizer reports unhealthy"], ["lowstate_lost", "State link lost", "rt/lowstate stops"],
+  ["controller_exit", "Controller exits", "the locomotion process dies"]];
+FAULTS.forEach(([k, l, d]) => {
+  const row = document.createElement("div"); row.className = "door";
+  row.innerHTML = `<div class="meta"><b>${l}</b><div>${d}</div></div>`;
+  const b = document.createElement("button"); b.className = "btn small"; b.textContent = "Off"; b.dataset.on = "0"; b.dataset.k = k;
+  b.onclick = async () => { const on = b.dataset.on === "0"; const r = await api("/api/fault", { name: k, on });
+    if (r.j && r.j.ok) { toast(l + (on ? " on" : " off")); if (r.j.note) toast(r.j.note, 5000); } else toast("Failed: " + ((r.j && r.j.error) || "no answer")); };
+  row.appendChild(b); $("faults").appendChild(row);
+});
+
+// =================================================================== doors (list in the World tab; also clickable in 3D)
+let doorRows = "";
+function renderDoors(doors) {
+  const key = doors.map(d => d.id + ":" + d.angle_deg + ":" + d.moving).join("|"); if (key === doorRows) return; doorRows = key;
+  $("doorlist").innerHTML = "";
+  for (const d of doors) {
+    const open = Math.abs(d.angle_deg || 0) > 8;
+    const row = document.createElement("div"); row.className = "door";
+    row.innerHTML = `<div class="meta"><b>Door ${esc(d.id.replace("obj_", "#"))}</b><div class="num">${d.angle_deg === null ? "angle unknown" : open ? Math.abs(d.angle_deg).toFixed(0) + "° open" : "closed"}${d.moving ? " · moving" : ""}</div></div>`;
+    const b = document.createElement("button"); b.className = "btn small"; b.textContent = open ? "Close" : "Open";
+    b.onclick = () => toggleDoor(d.id, !open); row.appendChild(b); $("doorlist").appendChild(row);
+  }
+}
+async function toggleDoor(id, open) {
+  const r = await api("/api/door", { door: id, open });
+  toast(r.j && r.j.ok ? `${open ? "Opening" : "Closing"} door ${id.replace("obj_", "#")}` : "Door: " + ((r.j && r.j.error) || "no answer"));
+}
+
+// =================================================================== cameras (See tab and the picture-in-picture)
+const PIP = [["d435_rgb", "D435 colour · looks 48° down"], ["head_rgb", "Head camera colour"], ["d435_depth", "D435 depth"], ["d435_sem", "D435 detections"]];
+let pipI = 0;
+$("pip-cycle").onclick = () => { pipI = (pipI + 1) % PIP.length; $("pip-name").textContent = PIP[pipI][1]; };
+const inflight = {}, lastFrame = {};
+async function pullImage(name, img) {
+  if (inflight[img.id]) return; inflight[img.id] = true;
+  try { const r = await fetch(`/api/img/${name}.jpg`, { headers: H, cache: "no-store" });
+    if (r.ok) { const f = r.headers.get("X-Frame"); if (f !== lastFrame[img.id]) { lastFrame[img.id] = f; const u = URL.createObjectURL(await r.blob()), old = img.src; img.src = u; if (old.startsWith("blob:")) URL.revokeObjectURL(old); } } }
+  catch (e) {} finally { inflight[img.id] = false; }
+}
+setInterval(() => {
+  pullImage(PIP[pipI][0], $("pip-img"));
+  if (pane === "see") for (const n of ["d435_rgb", "d435_depth", "head_rgb", "head_depth", "d435_sem"]) pullImage(n, $("i-" + n));
+}, 250);
+function renderSee(s) {
+  const d = s.detections || {};
+  $("detlist").textContent = "Detected: " + ((d.d435 || []).map(x => `${x.label} ${Math.round(x.confidence * 100)}%`).join(", ") || "nothing");
+  const rows = s.scene.map(o => `<tr><td>${esc(o.label)}</td><td>${esc(o.color)}</td><td class="num">${o.range_m} m</td><td class="num">${o.x}, ${o.y}, ${o.z}</td></tr>`).join("");
+  $("scenelist").innerHTML = rows ? `<table><tr><th>Object</th><th>Colour</th><th>Range</th><th>Body x, y, z</th></tr>${rows}</table>` : "No objects in memory.";
+}
+
+// =================================================================== language
+function bubble(html, cls) { const d = document.createElement("div"); d.className = "bubble " + (cls || ""); d.innerHTML = html; $("log").appendChild(d); d.scrollIntoView({ block: "nearest" }); return d; }
+function confirmBtns(d, id) {
+  const row = document.createElement("div"); row.className = "row"; row.style.marginTop = "8px";
+  const ok = document.createElement("button"); ok.textContent = "Confirm"; ok.className = "btn small primary";
+  const no = document.createElement("button"); no.textContent = "Cancel"; no.className = "btn small"; row.append(ok, no); d.appendChild(row);
+  ok.onclick = async () => { row.remove(); mode = "ros"; const r = await api("/gw/api/confirm", { id }); const s = r.j && r.j.status;
+    bubble(s ? `Started: ${esc(s.state)}${s.message ? " · " + esc(s.message) : ""}` + (s.state === "running" ? " · hold to run" : "") : "Could not start: " + esc((r.j && r.j.detail) || "no answer"), s && s.state !== "failed" ? "" : "err"); };
+  no.onclick = async () => { row.remove(); await api("/gw/api/cancel", {}); bubble("Cancelled."); };
+}
+async function sendSentence() {
+  const t = $("sentence").value.trim(); if (!t) return; $("sentence").value = ""; bubble(esc(t), "me");
+  const r = await api("/gw/api/command", { text: t }, 8000), j = r.j;
+  if (!r.ok || !j) { bubble(r.status === 0 ? "No answer from the simulator." : "Refused (" + r.status + "): " + esc((j && j.detail) || ""), "err"); return; }
+  if (!j.accepted) { bubble("Not understood: " + esc(j.reason), "err"); return; }
+  if (j.executed) { bubble(j.answer ? "Status: <code>" + esc(JSON.stringify(j.answer.task || j.answer)) + "</code>" : "Done."); return; }
+  confirmBtns(bubble("Understood: <code>" + esc(JSON.stringify(j.command)) + "</code>"), j.id);
+}
+["go forward 1 meters", "turn left 90 degrees", "go to the cup", "status", "stop"].forEach(t => {
+  const b = document.createElement("button"); b.textContent = t; b.onclick = () => { $("sentence").value = t; sendSentence(); }; $("chips").appendChild(b); });
+$("send").onclick = sendSentence; $("sentence").addEventListener("keydown", e => { if (e.key === "Enter") sendSentence(); });
+$("parser").onchange = async () => { const r = await api("/api/parser", { mode: $("parser").value }); if (!(r.j && r.j.ok)) toast("Failed: " + ((r.j && r.j.error) || "no answer")); };
+
+// =================================================================== 3D view
+const canvas = $("gl");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.localClippingEnabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1b2027);
+scene.fog = new THREE.Fog(0x1b2027, 18, 45);
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);                                // the simulator is Z-up
+const camera = new THREE.PerspectiveCamera(50, 1, 0.03, 200);
+camera.up.set(0, 0, 1); camera.position.set(-3, -3, 4);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.dampingFactor = 0.1; controls.maxPolarAngle = Math.PI * 0.495; controls.screenSpacePanning = false;
+scene.add(new THREE.HemisphereLight(0xdfe8f5, 0x3a3226, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+sun.position.set(4, -6, 10); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 30 });
+scene.add(sun, sun.target);
+
+// ground outside the house and a subtle grid
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x232932, roughness: 1 }));
+ground.position.z = -0.012; ground.receiveShadow = true; scene.add(ground);
+const grid = new THREE.GridHelper(60, 60, 0x323b47, 0x2a313b); grid.rotation.x = Math.PI / 2; grid.position.z = -0.008; scene.add(grid);
+
+const WALL_CUT = 0.6;                                                 // metres: walls, doors and windows are cut here so the rooms stay visible
+const wallCut = new THREE.Plane(new THREE.Vector3(0, 0, -1), WALL_CUT);
+const MAT = {
+  robot:   new THREE.MeshStandardMaterial({ color: 0xe4e6ea, roughness: 0.45, metalness: 0.15 }),
+  floor:   new THREE.MeshStandardMaterial({ color: 0xb79f82, roughness: 0.85 }),
+  wall:    new THREE.MeshStandardMaterial({ color: 0xe9e5de, roughness: 0.9, clippingPlanes: [wallCut], clipShadows: true, side: THREE.DoubleSide }),
+  ceiling: new THREE.MeshStandardMaterial({ color: 0xf2f0ec, roughness: 0.95, transparent: true, opacity: 0.35, depthWrite: false }),
+  door:    new THREE.MeshStandardMaterial({ color: 0x9a6b43, roughness: 0.6, clippingPlanes: [wallCut], clipShadows: true }),
+  window:  new THREE.MeshStandardMaterial({ color: 0x9cc8f0, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.35, clippingPlanes: [wallCut] }),
+  other:   new THREE.MeshStandardMaterial({ color: 0x8e9aab, roughness: 0.7 }),
+};
+const doorHover = new THREE.MeshStandardMaterial({ color: 0xd99a5c, roughness: 0.5, emissive: 0x5b3210, clippingPlanes: [wallCut] });
+
+let bodies = [], bodyNames = [], floorMeshes = [], doorPanels = [], robotRoot = null, geomLoaded = false;
+async function loadGeometry() {
+  const r = await bin("/api/geometry.bin", 30000);
+  if (!r) { $("loading").textContent = "Could not load the scene geometry, retrying…"; setTimeout(loadGeometry, 3000); return; }
+  const dv = new DataView(r.buf), hl = dv.getUint32(0, true);
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(r.buf, 4, hl))), base = 4 + hl;
+  bodyNames = head.bodies;
+  bodies = bodyNames.map(name => { const g = new THREE.Group(); g.name = name; g.visible = false; scene.add(g); return g; });
+  const statics = new THREE.Group(); scene.add(statics);
+  for (const p of head.parts) {
+    const pos = new Float32Array(r.buf, base + p.points[0], p.points[1] * 3);
+    const idx = new Uint32Array(r.buf, base + p.triangles[0], p.triangles[1] * 3);
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
+    const m = new THREE.Mesh(g, MAT[p.cls] || MAT.other);
+    m.userData = { cls: p.cls, body: p.body };
+    m.castShadow = p.cls === "robot" || p.cls === "door" || p.cls === "wall"; m.receiveShadow = p.cls !== "window" && p.cls !== "ceiling";
+    if (p.cls === "ceiling") m.visible = false;
+    if (p.cls === "floor") floorMeshes.push(m);
+    if (p.cls === "door" && p.body >= 0) { const id = (bodyNames[p.body].match(/obj_\d+/) || [""])[0]; m.userData.door = id; doorPanels.push(m); }
+    (p.body >= 0 ? bodies[p.body] : statics).add(m);
+  }
+  const pel = bodyNames.findIndex(n => n.endsWith("/pelvis")); robotRoot = pel >= 0 ? bodies[pel] : null;
+  geomLoaded = true; $("loading").style.display = "none";
+  frameHouse();
+}
+
+// body poses: polled at 20 Hz, eased toward on every rendered frame
+let target = [];
+async function pullPoses() {
+  if (!geomLoaded) return;
+  const r = await api("/api/poses", undefined, 800); if (!r.ok || !r.j) return;
+  target = r.j.bodies; overlayState(r.j);
+}
+setInterval(pullPoses, 50);
+const _q = new THREE.Quaternion(), _v = new THREE.Vector3();
+function applyPoses(alpha) {
+  for (let i = 0; i < bodies.length; i++) {
+    const t = target[i]; if (!t) continue; const b = bodies[i];
+    _v.set(t[0], t[1], t[2]); _q.set(t[4], t[5], t[6], t[3]);
+    if (!b.visible) { b.position.copy(_v); b.quaternion.copy(_q); b.visible = true; } else { b.position.lerp(_v, alpha); b.quaternion.slerp(_q, alpha); }
+  }
+}
+
+// camera depth points
+const MAXPTS = 60000;
+const TINT_D435 = [1.0, 0.62, 0.25], TINT_HEAD = [0.3, 0.78, 1.0];
+function cloud(opacity) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(MAXPTS * 3), 3)); g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(MAXPTS * 3), 3)); g.setDrawRange(0, 0);
+  const p = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.02, vertexColors: true, sizeAttenuation: true, transparent: true, opacity, depthWrite: opacity > 0.5 }));
+  p.frustumCulled = false; scene.add(p); return p;
+}
+const ptsLow = cloud(0.95), ptsHigh = cloud(0.95);                  // below and above the wall cut: the part above is faint while walls are cut
+const pts = new THREE.Group(); pts.add(ptsLow, ptsHigh); scene.add(pts);
+let ptsFrame = null;
+async function pullPoints() {
+  if (!layers.points || !geomLoaded) return;
+  const r = await bin("/api/points.bin", 1500); if (!r || r.frame === ptsFrame) return; ptsFrame = r.frame;
+  const total = new DataView(r.buf).getUint32(0, true), n = Math.min(total, MAXPTS);
+  const xyz = new Int16Array(r.buf, 4, total * 3), col = new Uint8Array(r.buf, 4 + total * 6, total * 4);
+  const cut = wallCut.constant * 1000, cnt = [0, 0], clouds = [ptsLow, ptsHigh];
+  for (let i = 0; i < n; i++) {
+    const k = xyz[3 * i + 2] > cut ? 1 : 0, j = cnt[k]++, g = clouds[k].geometry, P = g.attributes.position.array, C = g.attributes.color.array;
+    P[3 * j] = xyz[3 * i] / 1000; P[3 * j + 1] = xyz[3 * i + 1] / 1000; P[3 * j + 2] = xyz[3 * i + 2] / 1000;
+    const tint = col[4 * i + 3] ? TINT_HEAD : TINT_D435;                 // which camera saw it, shaded by the brightness it saw
+    const lum = 0.35 + 0.65 * (0.3 * col[4 * i] + 0.59 * col[4 * i + 1] + 0.11 * col[4 * i + 2]) / 255;
+    C[3 * j] = tint[0] * lum; C[3 * j + 1] = tint[1] * lum; C[3 * j + 2] = tint[2] * lum;
+  }
+  clouds.forEach((c, k) => { const g = c.geometry; g.attributes.position.needsUpdate = true; g.attributes.color.needsUpdate = true; g.setDrawRange(0, cnt[k]); });
+  ptsHigh.material.opacity = layers.walls ? 0.22 : 0.95; ptsHigh.material.depthWrite = !layers.walls;
+}
+setInterval(pullPoints, 250);
+
+// lidar map (what the robot built with its ESTIMATED pose): voxels as small boxes, coloured by height band
+const LIDAR_COL = [0x5d7a9a, 0x2fb7a8, 0xf08a24, 0xa074e0], LIDAR_Z = [0.06, 0.3, 0.9, 1.6];
+const lidarMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75 }), 12000);
+lidarMesh.count = 0; lidarMesh.frustumCulled = false; scene.add(lidarMesh);
+async function pullLidar() {
+  if (!layers.lidar || !geomLoaded) return;
+  const r = await api("/api/map", undefined, 2500); if (!r.ok || !r.j) return;
+  const c = r.j.cells, m = new THREE.Matrix4(), col = new THREE.Color(); let n = 0;
+  for (let i = 0; i < c.length && n < 12000; i += 3, n++) { m.makeTranslation(c[i] / 100, c[i + 1] / 100, LIDAR_Z[c[i + 2]]); lidarMesh.setMatrixAt(n, m); lidarMesh.setColorAt(n, col.setHex(LIDAR_COL[c[i + 2]])); }
+  lidarMesh.count = n; lidarMesh.instanceMatrix.needsUpdate = true; if (lidarMesh.instanceColor) lidarMesh.instanceColor.needsUpdate = true;
+}
+setInterval(pullLidar, 1000);
+
+// markers: estimated pose, goal, path, trail
+const belief = new THREE.Group();
+{ const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.36, 48), new THREE.MeshBasicMaterial({ color: 0x5b9dff, transparent: true, opacity: 0.9, depthWrite: false }));
+  const s = new THREE.Shape(); s.moveTo(0.52, 0); s.lineTo(0.38, 0.07); s.lineTo(0.38, -0.07); s.closePath();
+  const tip = new THREE.Mesh(new THREE.ShapeGeometry(s), ring.material); belief.add(ring, tip); belief.position.z = 0.012; belief.visible = false; scene.add(belief); }
+const goalMark = new THREE.Group();
+{ const m = new THREE.MeshBasicMaterial({ color: 0xffcf4a, transparent: true, opacity: 0.95, depthWrite: false });
+  goalMark.add(new THREE.Mesh(new THREE.RingGeometry(0.16, 0.2, 40), m), new THREE.Mesh(new THREE.CircleGeometry(0.05, 20), m));
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.6), m); pole.rotation.x = Math.PI / 2; pole.position.z = 0.3; goalMark.add(pole);
+  goalMark.position.z = 0.014; goalMark.visible = false; scene.add(goalMark); }
+// paths are flat ribbons on the floor (WebGL lines are one pixel wide whatever is asked)
+function lineObj(color, opacity, width) { const l = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }));
+  l.userData.width = width; l.frustumCulled = false; l.renderOrder = 2; scene.add(l); return l; }
+const sentPath = lineObj(0xffcf4a, 0.95, 0.05), draftPath = lineObj(0xffffff, 0.85, 0.035), trail = lineObj(0x5b9dff, 0.5, 0.03);
+const draftDots = new THREE.Group(); scene.add(draftDots);
+function setLine(l, pts2, z) {
+  const w = l.userData.width / 2, pos = [], idx = [];
+  for (let i = 0; i + 1 < pts2.length; i++) {
+    const [x0, y0] = pts2[i], [x1, y1] = pts2[i + 1], dx = x1 - x0, dy = y1 - y0, n = Math.hypot(dx, dy); if (n < 1e-4) continue;
+    const ox = -dy / n * w, oy = dx / n * w, k = pos.length / 3;
+    pos.push(x0 + ox, y0 + oy, z, x0 - ox, y0 - oy, z, x1 + ox, y1 + oy, z, x1 - ox, y1 - oy, z); idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+  }
+  l.geometry.dispose(); l.geometry = new THREE.BufferGeometry(); l.geometry.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); l.geometry.setIndex(idx);
+}
+function overlayState(j) {
+  const p = j.pose;
+  belief.visible = layers.belief && !!p;
+  if (p) { belief.position.x = p.x; belief.position.y = p.y; belief.rotation.z = p.yaw; belief.children.forEach(c => c.material.color.setHex(p.healthy ? 0x5b9dff : 0xf2555a)); }
+  goalMark.visible = !!j.goal; if (j.goal) { goalMark.position.x = j.goal.x; goalMark.position.y = j.goal.y; }
+  const wp = j.waypoints || []; sentPath.visible = wp.length > 0;
+  if (wp.length && p) setLine(sentPath, [[p.x, p.y], ...wp], 0.02);
+}
+async function pullTrail() {
+  if (!layers.trail || !geomLoaded) return; const r = await api("/api/cloud", undefined, 1500); if (!r.ok || !r.j) return;
+  const t = r.j.trail || [], pts2 = []; for (let i = 0; i < t.length; i += 2) pts2.push([t[i], t[i + 1]]); setLine(trail, pts2, 0.016);
+  if (plan) plan.lidar = (r.j.points_in_frame || 0) > 0;
+}
+setInterval(pullTrail, 1000);
+
+// =================================================================== tools: look, go to, path, doors
+const TOOLHINT = {
+  look: "<b>Look</b> · drag to orbit, right-drag to pan, scroll to zoom.",
+  goal: "<b>Go to</b> · click the floor. Then arm and hold to run: the robot walks there.",
+  path: "<b>Path</b> · click the floor for each point, then Send path. The robot walks through them in order.",
+  door: "<b>Doors</b> · click a door to open or close it. Simulation tool: the robot does not open doors itself yet.",
+};
+function setTool(t) {
+  tool = t; document.querySelectorAll("#toolseg button").forEach(b => b.classList.toggle("on", b.dataset.tool === t));
+  $("toolhint").innerHTML = TOOLHINT[t]; $("pathbar").classList.toggle("on", t === "path"); canvas.style.cursor = t === "look" ? "grab" : "crosshair";
+  hoverDoor(null);
+}
+document.querySelectorAll("#toolseg button").forEach(b => b.onclick = () => setTool(b.dataset.tool));
+setTool("look");
+
+let draft = [];
+function drawDraft() {
+  $("pathcount").textContent = draft.length + (draft.length === 1 ? " point" : " points");
+  draftDots.clear(); const m = new THREE.MeshBasicMaterial({ color: 0xffffff, depthWrite: false }), ring = new THREE.MeshBasicMaterial({ color: 0x1b2027, depthWrite: false });
+  draft.forEach((p, i) => { const d = new THREE.Mesh(new THREE.CircleGeometry(0.075, 24), m), c = new THREE.Mesh(new THREE.CircleGeometry(0.035, 16), ring);
+    d.position.set(p[0], p[1], 0.022); c.position.set(p[0], p[1], 0.023); d.renderOrder = c.renderOrder = 3; draftDots.add(d, c); });
+  const start = S && S.pose ? [[S.pose.x, S.pose.y]] : []; setLine(draftPath, draft.length ? [...start, ...draft] : [], 0.02);
+}
+function clearPath() { draft = []; drawDraft(); }
+$("pathundo").onclick = () => { draft.pop(); drawDraft(); };
+$("pathclear").onclick = clearPath;
+$("pathsend").onclick = async () => {
+  if (!draft.length) { toast("Click the floor to add points first."); return; }
+  mode = "waypoints"; const r = await api("/api/waypoints", { points: draft });
+  if (r.j && r.j.ok) { toast("Path sent. Arm, then hold to run."); clearPath(); } else { mode = "ros"; toast("Path refused: " + ((r.j && r.j.error) || "no answer"), 4500); }
+};
+
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), floorPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+function pick(e) { const r = canvas.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera); }
+function doorAt() {                                                // the panel under the cursor, else the nearest door within 0.8 m of the floor point
+  const hit = ray.intersectObjects(doorPanels, false)[0]; if (hit) return hit.object.userData.door;
+  const p = floorPoint(); if (!p || !plan) return null;
+  let best = null, bd = 0.8; for (const d of plan.doors) { const dd = Math.hypot(d.x - p.x, d.y - p.y); if (dd < bd) { bd = dd; best = d.id; } }
+  return best;
+}
+function floorPoint() { const hit = ray.intersectObjects(floorMeshes, false)[0]; if (hit) return hit.point; const p = new THREE.Vector3(); return ray.ray.intersectPlane(floorPlane, p); }
+function hoverDoor(id) {
+  if (hovered === id) return; hovered = id;
+  doorPanels.forEach(m => m.material = m.userData.door === id ? doorHover : MAT.door);
+  const hv = $("hover"); if (!id) { hv.style.display = "none"; return; }
+  const d = (S && S.doors || []).find(x => x.id === id); hv.style.display = "block";
+  hv.textContent = `Door ${id.replace("obj_", "#")} · ${d && d.angle_deg !== null ? (Math.abs(d.angle_deg) > 8 ? Math.abs(d.angle_deg).toFixed(0) + "° open · click to close" : "closed · click to open") : "click to open or close"}`;
+}
+let down = null;
+canvas.addEventListener("pointerdown", e => { down = { x: e.clientX, y: e.clientY }; if (tool === "look") canvas.style.cursor = "grabbing"; });
+canvas.addEventListener("pointermove", e => {
+  if (tool !== "door" || !geomLoaded) return; pick(e);
+  hoverDoor(doorAt());
+  const hv = $("hover"); const r = $("stage").getBoundingClientRect(); hv.style.left = (e.clientX - r.left) + "px"; hv.style.top = (e.clientY - r.top) + "px";
+});
+canvas.addEventListener("pointerup", async e => {
+  if (tool === "look") canvas.style.cursor = "grab";
+  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5 || e.button !== 0 || !geomLoaded) return;   // a drag orbits, it does not click
+  pick(e);
+  if (tool === "door") {
+    const id = doorAt(); if (!id) return;
+    const d = (S && S.doors || []).find(x => x.id === id);
+    toggleDoor(id, !(d && Math.abs(d.angle_deg || 0) > 8)); hovered = null; $("hover").style.display = "none"; return;
+  }
+  const p = floorPoint(); if (!p) return;
+  if (tool === "goal") {
+    mode = "waypoints"; const a = await api("/api/goal", { x: p.x, y: p.y });
+    if (a.j && a.j.ok) toast("Goal sent. Arm, then hold to run."); else { mode = "ros"; toast("Goal refused: " + ((a.j && a.j.error) || "no answer"), 4500); }
+  } else if (tool === "path") { draft.push([+p.x.toFixed(3), +p.y.toFixed(3)]); drawDraft(); }
+});
+
+// =================================================================== layers and camera views
+document.querySelectorAll("[data-layer]").forEach(b => b.onclick = () => {
+  const k = b.dataset.layer; layers[k] = !layers[k]; b.classList.toggle("on", layers[k]);
+  pts.visible = layers.points; lidarMesh.visible = layers.lidar; trail.visible = layers.trail; belief.visible = layers.belief && belief.visible;
+  wallCut.constant = layers.walls ? WALL_CUT : 100;
+  scene.traverse(o => { if (o.userData && o.userData.cls === "ceiling") o.visible = layers.ceiling; });
+});
+let view = "follow";
+document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { view = b.dataset.view; document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("on", x === b)); applyView(true); });
+let houseBox = new THREE.Box3(new THREE.Vector3(-3, -3, 0), new THREE.Vector3(3, 3, 2.5));
+function frameHouse() {
+  houseBox = new THREE.Box3(); floorMeshes.forEach(m => houseBox.expandByObject(m)); if (houseBox.isEmpty()) houseBox.set(new THREE.Vector3(-3, -3, 0), new THREE.Vector3(3, 3, 2.5));
+  const c = houseBox.getCenter(new THREE.Vector3()); sun.target.position.copy(c); sun.position.set(c.x + 4, c.y - 6, 10);
+  applyView(true);
+}
+const _rp = new THREE.Vector3();
+function robotPos() { return robotRoot && robotRoot.visible ? robotRoot.getWorldPosition(_rp) : houseBox.getCenter(_rp); }
+function applyView(jump) {
+  controls.enableRotate = view !== "top";
+  if (view === "top") { const c = houseBox.getCenter(new THREE.Vector3()), s = houseBox.getSize(new THREE.Vector3()); controls.target.set(c.x, c.y, 0); camera.position.set(c.x, c.y - 0.01, Math.max(s.x, s.y) * 1.25 + 2); }
+  else if (view === "follow" && jump) { const p = robotPos(); controls.target.set(p.x, p.y, 0.6); camera.position.set(p.x - 2.6, p.y - 2.6, 2.6); }
+  else if (view === "free" && jump) { const c = houseBox.getCenter(new THREE.Vector3()), s = houseBox.getSize(new THREE.Vector3()); controls.target.set(c.x, c.y, 0.5); camera.position.set(c.x - s.x * 0.7, c.y - s.y * 1.1, Math.max(s.x, s.y) * 0.9); }
+  controls.update();
+}
+const _last = new THREE.Vector3(), _fwd = new THREE.Vector3();
+function followStep() {
+  if (!robotRoot || !robotRoot.visible) return;
+  const p = robotPos();
+  if (view === "follow") { _last.subVectors(p, controls.target); _last.z = 0; controls.target.add(_last.multiplyScalar(0.15)); controls.target.z = 0.6; camera.position.add(_last); }
+  else if (view === "robot") {                                     // behind and above the robot's shoulder, looking where it walks
+    _fwd.set(1, 0, 0).applyQuaternion(robotRoot.quaternion); _fwd.z = 0; _fwd.normalize();
+    const want = new THREE.Vector3(p.x - _fwd.x * 2.2, p.y - _fwd.y * 2.2, 2.3);
+    camera.position.lerp(want, 0.12); controls.target.lerp(new THREE.Vector3(p.x + _fwd.x * 2.0, p.y + _fwd.y * 2.0, 0.2), 0.12);
+  }
+}
+controls.addEventListener("start", () => { if (view === "robot") { view = "follow"; document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("on", x.dataset.view === "follow")); } });
+
+function resize() { const r = $("stage").getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe($("stage")); resize();
+let tPrev = performance.now();
+renderer.setAnimationLoop(() => {
+  const now = performance.now(), dt = Math.min(0.1, (now - tPrev) / 1000); tPrev = now;
+  applyPoses(1 - Math.exp(-dt * 18));
+  followStep(); controls.update(); renderer.render(scene, camera);
+  if (tool === "path" && draft.length && S && S.pose) drawDraft.lastPose !== S.t && (drawDraft.lastPose = S.t, drawDraft());
+});
+
+// =================================================================== start
+async function loadPlan() {
+  const r = await api("/api/plan");
+  if (r.ok) {
+    plan = r.j; $("scene-name").textContent = plan.scene;
+    const st = plan.depth.stops; $("depthgrad").style.background = "linear-gradient(90deg," + st.map(c => `rgb(${c})`).join(",") + ")";
+    $("g-d435").textContent = plan.depth.range.d435.join("–") + " m"; $("g-head").textContent = plan.depth.range.head.join("–") + " m";
+    loadGeometry(); return;
+  }
+  $("scene-name").textContent = r.status === 401 ? "wrong or missing token" : "cannot reach the simulator";
+  $("armmsg").className = "msg bad";
+  $("armmsg").textContent = r.status === 401 ? "Wrong or missing token: open the address the launcher printed (it ends in #token=…)." : "Cannot reach the simulator, retrying…";
+  if (r.status !== 401) setTimeout(loadPlan, 2000);
+}
 loadPlan();
 </script>
 </body>

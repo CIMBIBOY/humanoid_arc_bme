@@ -2,7 +2,7 @@
 
 One web page on the stack's own interfaces: the simulated G1 with the full onboard stack in a generated scene, in real time.
 
-    ISAAC=<isaac-sim 5.0>/python.sh
+    ISAAC=<isaac-sim 6.0>/python.sh
     $ISAAC scripts/isaac/sim_ui.py --scene <scene dir> --host <127.0.0.1 | tailscale address> --yolo <yolo11n-seg.onnx>
     # prints  SIM_UI_READY http://<host>:<port>/#token=<token>   (port: a free one chosen by the kernel; add &view=sem or &view=lang to open a tab)
 
@@ -11,11 +11,25 @@ token. Without `--yolo` the simulator's segmentation stands in for the detector 
 `tools/guard/guarded_run.py` on a shared machine: the guard pauses the simulation when the machine is overloaded, and the page then
 freezes and shows "connection lost" until it resumes.
 
-| view | content |
+The page is one 3D view with a side panel. The 3D view (three.js, loaded from cdn.jsdelivr.net by the browser) shows GROUND TRUTH:
+the house and the G1 as meshes read once from the live USD stage (`isaac/ui/geometry.py`: grouped by rigid body, the robot reduced by
+vertex clustering to about 107k triangles, 1.9 MB), every link and door panel posed from PhysX at 20 Hz (`isaac/ui/view3d.py`), and
+both cameras' depth as points placed with the cameras' true poses (D435 orange, head camera blue). What the robot BELIEVES is drawn on
+top: the estimated pose (blue ring), the lidar map built with it, the trail, the goal and the path it follows.
+
+| part | content |
 |---|---|
-| Map & cameras | lidar map built with the ESTIMATED pose (4 colours by height: floor, low, body, overhead; ceiling returns are not drawn), the current scan on top, the pose trail, estimated and true pose, the goal; click the map to send a goal. Side column: D435 colour and depth, head camera colour and depth (depth colour scale shown) |
-| Semantics | the detector's masks and labels on the D435 (the camera the robot acts on) and on the head camera (display only), the detection list, and the stack's scene memory (label, colour, range, body-frame position) |
-| Language | the stack's command gateway: sentence -> understood command -> Confirm -> executes. Understanding: grammar only, grammar + Jev (fake), grammar + Jev outage (the fake times out: the robot must keep working) |
+| 3D tools | Look (orbit, pan, zoom) · Go to (click the floor: a goal) · Path (click several points, Send path: the robot walks through them) · Doors (click a door: it swings open or shut) |
+| 3D layers | camera depth, lidar map, estimated pose, trail, cut walls (walls, doors and windows cut at 0.6 m so the rooms stay visible; points above the cut are drawn faint), ceiling |
+| 3D views | Follow (keeps the robot centred), Top (the whole house), Chase (behind the robot, looking where it walks), Free |
+| Drive | Arm, Disarm, Reset robot, HOLD TO RUN, teleop pad (W A S D Q E), robot state including what the obstacle stage is doing (clear, slowed, holding) |
+| Tell | the stack's command gateway: sentence -> understood command -> Confirm -> executes. Understanding: grammar only, grammar + Jev (fake), grammar + Jev outage |
+| See | D435 and head camera colour and depth, the detector's masks on the D435, the stack's scene memory |
+| World | the door tool as a list, the grasping status, what is real and what is a stand-in |
+| Tests | fault injection (depth dropout, stale camera, pose lost, state link lost, controller exits) |
+
+The door tool is a SIMULATION tool: it sets the hinge angle directly (kinematically, 1.2 rad/s, to 90 % of the hinge range), the way
+a person would open the door. The robot has no door-opening skill. Grasping is not offered: the scenes have no graspable objects yet.
 
 Operating: Arm (the two-step arm with the heartbeat check is done for you), then HOLD TO RUN (button, or W/A/S/D/Q/E: velocity teleop). The
 runtime's deadman stays in force: no heartbeat or no HOLD means no motion; STOP (button, Esc, Space) needs no token; Disarm and Reset
@@ -26,5 +40,5 @@ interface, the pose is simulator truth plus noise (DLIO is not run), Jev is a fa
 
 Design notes: the simulator's main thread owns Kit; HTTP threads only read the newest snapshot and queue requests, except the
 operator heartbeat and the command gateway, which are the robot's own thread-safe entry points. The heartbeat doubles as the state
-feed (10 Hz). Images are JPEGs encoded on demand, one request in flight per image; the lidar map is sent once a second, the scan
-at 4 Hz.
+feed (10 Hz). Images are JPEGs encoded on demand, one request in flight per image; the lidar map is sent once a second. The meshes are
+sent once (`/api/geometry.bin`), the body poses at 20 Hz (`/api/poses`), the camera points at 4 Hz (`/api/points.bin`, int16 mm).
