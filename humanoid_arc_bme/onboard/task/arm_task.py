@@ -13,7 +13,9 @@ the hand should be closed; this module supplies the geometry and the sensing aro
   taken from the commands the task itself issued.
 
 The pelvis frame is taken equal to the body frame used by perception (calibrated camera extrinsics map into it).
-Waist joints and the other arm are held at their measured values.
+Waist joints, the other arm and the other hand are held at the values measured when the motion began (not re-read every tick:
+re-commanding the measured value lets a joint that sags under load keep sagging; in simulation the waist pitched 12 degrees
+during one reach that way).
 """
 
 from __future__ import annotations
@@ -114,6 +116,7 @@ class ArmPickPlace:
         self._tool_prev: np.ndarray | None = None
         self._speed = math.inf
         self._closure_prev = math.nan
+        self._held: dict | None = None      # upper-body joints and the other hand, fixed when the motion begins
         self._still_since: float | None = None
         self._close_since: float | None = None
         self._grasp_z = math.nan
@@ -209,6 +212,7 @@ class ArmPickPlace:
 
     def _begin(self, q: Mapping[str, float], keep_rest: bool = False) -> None:
         s = self.side
+        self._held = {n: float(q[n]) for n in UPPER_BODY_JOINTS + LEFT_HAND_JOINTS + RIGHT_HAND_JOINTS}
         qa = self._arm_q(s, q)
         tool = self.kin[s].fk(qa)
         if not keep_rest:
@@ -374,12 +378,13 @@ class ArmPickPlace:
         return WorldFacts({**f, **nums}, now)
 
     def _targets(self, q: Mapping[str, float], q_arm: np.ndarray, qh_cmd: np.ndarray) -> ArmTargets:
-        body = {n: float(q[n]) for n in UPPER_BODY_JOINTS}           # everything not being moved stays where it is
+        held = self._held if self._held is not None else {n: float(q[n]) for n in UPPER_BODY_JOINTS + LEFT_HAND_JOINTS + RIGHT_HAND_JOINTS}
+        body = {n: held[n] for n in UPPER_BODY_JOINTS}               # everything not being moved stays where it was when the motion began
         arm_names = LEFT_ARM_JOINTS if self.side == "left" else RIGHT_ARM_JOINTS
         for n, v in zip(arm_names, q_arm):
             body[n] = float(v)
-        left = [float(q[n]) for n in LEFT_HAND_JOINTS]
-        right = [float(q[n]) for n in RIGHT_HAND_JOINTS]
+        left = [held[n] for n in LEFT_HAND_JOINTS]
+        right = [held[n] for n in RIGHT_HAND_JOINTS]
         if self.side == "left":
             left = [float(v) for v in qh_cmd]
         else:
