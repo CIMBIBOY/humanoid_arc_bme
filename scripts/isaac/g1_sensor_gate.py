@@ -138,7 +138,7 @@ def main() -> dict:
         res["lidar"] = {"pass": False, "error": "no frame"}
     else:
         pts, times, t_end = raw
-        pl, Rl = rig.frame_world_pose(rig.lidar["prim"])
+        pl, Rl = rig.lidar_scan_pose() or rig.frame_world_pose(rig.lidar["prim"])     # the pose the scan was traced from, not the current one
         pw = pts @ Rl.T + pl
         near_body = np.linalg.norm(pw[:, :2] - np.array(truth["pos"][:2]), axis=1) < 0.45
         known = on_known_surface(pw)

@@ -8,10 +8,14 @@ and its IMU. Needs Kit.
     sim = G1Sim(world, robot, controller=..., rig=rig)    # sim.step() = one lidar slice: physics steps, IMU samples, one render
     rig.depth("d435") / rig.rgb("head_rgbd") / rig.lidar_frame() / rig.lidar_raw() / rig.imu_samples()
 
-Time base. Isaac's RTX lidar advances by the app's rendering period at every render and returns the returns fired in that period with a
-per-point time offset. A frame (10 Hz) is therefore rendered in `subframes` slices: the sensor is where the robot is at each slice, so a
-walking robot distorts the scan as on the real unit, and each point keeps its own time. The cameras are read on the last slice only.
-The lidar pattern is an approximation of the Mid-360 (isaac/lidar_profiles); the depth error model is the stack's own `DepthNoise`.
+Time base. The app renders every `slice_dt` (a frame in `subframes` slices); the cameras are read on the last slice only. The lidar
+(Isaac 6: an OmniLidar prim built from the JSON profile, `isaac/lidar_omni.py`) accumulates whole scans: every render returns the newest
+COMPLETE scan, so a new scan arrives every `subframes` renders and is taken once, by its timestamp. Each point keeps its own time
+(scan start + its offset). Measured on 6.0.1 (2026-11-22, house3-001208): with accumulateOutputs off the per-render output covered only
+50 or 250 of the scan's 500 ticks per 100 ms (the model skips ticks between renders), so partial scans are not used. Consequence: the
+points of one scan are traced from the pose at one render, not from the pose at their own fire time (at 0.2 m/s at most 2 cm of the
+real unit's motion distortion is missing). The pattern approximates the Mid-360 (isaac/lidar_profiles); the depth error model is the
+stack's own `DepthNoise`.
 """
 
 from __future__ import annotations
@@ -49,7 +53,6 @@ class SensorRig:
     def __init__(self, robot_prim_path: str, mounts: MT.Mounts, world, seed: int = 0, cameras: tuple = ("d435", "head_rgbd"), lidar: bool = True,
                  segmentation: bool = False):
         lidar = lidar and os.environ.get("HUMANOID_ARC_SIM_LIDAR", "1") != "0"   # 0 = no lidar (Isaac 6 port pending)
-        import omni.kit.commands
         import omni.replicator.core as rep
         import omni.usd
         from pxr import Gf, UsdGeom
@@ -109,15 +112,21 @@ class SensorRig:
             UsdGeom.Imageable(shell).MakeInvisible()
         self.lidar = None
         if lidar:
+            from isaacsim.sensors.experimental.rtx import Lidar, LidarSensor
+
+            from humanoid_arc_bme.isaac.lidar_omni import apply_to_prim, load_profile, omnilidar_attributes
+
             lf = mounts.frame("mid360")
-            parent = f"{robot_prim_path}/{lf['parent']}/{lf['asset_frame']}"
-            _, prim = omni.kit.commands.execute("IsaacSensorCreateRtxLidar", path="/lidar", parent=parent, config=lc["profile"], force_camera_prim=True)
-            xf = UsdGeom.Xformable(prim)                               # identity in the asset's lidar frame (x forward, z up)
-            xf.ClearXformOpOrder()
-            rp = rep.create.render_product(str(prim.GetPath()), (1, 1))
-            gmo = rep.AnnotatorRegistry.get_annotator("GenericModelOutput")
-            gmo.attach([rp])
-            self.lidar = {"prim": str(prim.GetPath()), "rp": rp, "gmo": gmo, "cfg": lc, "pose": mounts.lidar_pose("sim"), "slices": [], "frame": None,
+            path = f"{robot_prim_path}/{lf['parent']}/{lf['asset_frame']}/lidar"
+            profile = load_profile(lc["profile"])
+            attrs, schemas = omnilidar_attributes(profile)
+            scan_hz = float(profile["profile"]["scanRateBaseHz"])
+            lid = Lidar(path, accumulate_outputs=True, aux_output_level="BASIC", tick_rate=scan_hz)    # tickRate must equal the scan rate
+            prim = stage.GetPrimAtPath(path)
+            apply_to_prim(prim, attrs, schemas)
+            UsdGeom.Xformable(prim).ClearXformOpOrder()               # identity in the asset's lidar frame (x forward, z up)
+            sensor = LidarSensor(lid, annotators=["generic-model-output"])
+            self.lidar = {"prim": path, "sensor": sensor, "cfg": lc, "pose": mounts.lidar_pose("sim"), "scan_s": 1.0 / scan_hz, "frame": None, "poses": [], "scan_pose": None,
                           "raw": None, "stamp": -math.inf, "render_time_ns": []}
         ic = mounts.raw["imu"]
         self.imu_cfg = ic
@@ -193,13 +202,12 @@ class SensorRig:
         The cameras render on every slice (switching a render product off and on stalls Kit for about 100 ms: measured) and are
         read on the last one."""
         if self.lidar is not None:
-            self._read_lidar_slice(t)
+            self.lidar["poses"] = (self.lidar["poses"] + [(t, self.frame_world_pose(self.lidar["prim"]))])[-8:]
+            self._read_lidar()
         if self._slice % self.nsub:
             return False
         for name, c in self.cam.items():
             self._read_camera(name, c, t)
-        if self.lidar is not None:
-            self._finish_lidar_frame(t)
         return True
 
     # ------------------------------------------------------------------ cameras
@@ -253,39 +261,42 @@ class SensorRig:
         return self.cam[name]["rgb"]
 
     # ------------------------------------------------------------------ lidar
-    def _read_lidar_slice(self, t: float) -> None:
-        from isaacsim.sensors.rtx import get_gmo_data
+    def _read_lidar(self) -> None:
+        """Take the newest complete scan once (a scan is returned by every render until the next one completes)."""
+        from isaacsim.sensors.experimental.rtx import parse_generic_model_output_data
 
         L = self.lidar
-        buf = L["gmo"].get_data()                                      # keep `buf` alive: the parsed struct points into it
+        buf, _ = L["sensor"].get_data("generic-model-output")         # keep `buf` alive: the parsed struct points into it
         if buf is None or getattr(buf, "size", 0) == 0:
             return
-        g = get_gmo_data(buf)
-        n = int(g.numElements)
-        L["render_time_ns"] = (L["render_time_ns"] + [int(g.timestampNs)])[-8:]
-        if n == 0 or L["render_time_ns"][-1] == (L["render_time_ns"][-2] if len(L["render_time_ns"]) > 1 else None):
-            return                                                     # nothing fired, or the same slice again (never with synchronous rendering)
+        g = parse_generic_model_output_data(buf)
+        n, ts = int(g.numElements), int(g.timestampNs)
+        if n == 0 or not g.scanComplete or (L["render_time_ns"] and ts == L["render_time_ns"][-1]):
+            return                                                     # nothing yet, or the scan already taken
+        L["render_time_ns"] = (L["render_time_ns"] + [ts])[-8:]
+        if self.faults.get("lidar_off"):
+            return
         az, el, dist = np.array(g.x[:n], float), np.array(g.y[:n], float), np.array(g.z[:n], float)
-        off = np.array(g.timeOffSetNs[:n], float) * 1e-9
+        off = np.array(g.timeOffsetNs[:n], float) * 1e-9
         ok = (dist >= L["cfg"]["min_range_m"]) & (dist <= L["cfg"]["max_range_m"])
         dist = dist + self.rng.normal(0.0, L["cfg"]["range_noise_m"], n)
-        pts = spherical_to_xyz(az[ok], el[ok], dist[ok])
-        L["slices"].append((pts, (t - self.slice_dt) + off[ok]))       # the slice covers the period that ends at this render
-
-    def _finish_lidar_frame(self, t: float) -> None:
-        L = self.lidar
-        slices, L["slices"] = L["slices"], []
-        if self.faults.get("lidar_off") or not slices:
-            return
-        pts = np.concatenate([s[0] for s in slices])
-        times = np.concatenate([s[1] for s in slices])
-        L["raw"] = (pts, times, t)                                     # sensor frame, per-point time: what a driver hands to DLIO
+        pts, times = spherical_to_xyz(az[ok], el[ok], dist[ok]), ts * 1e-9 + off[ok]
+        t_end = ts * 1e-9 + L["scan_s"]
+        mid = ts * 1e-9 + L["scan_s"] / 2                              # the scan was traced around its middle: the TRUE sensor pose then
+        L["scan_pose"] = min(L["poses"], key=lambda tp: abs(tp[0] - mid))[1] if L["poses"] else None     # (for checks, never for the stack)
+        L["raw"] = (pts, times, t_end)                                 # sensor frame, per-point time: what a driver hands to DLIO
         pose = L["pose"]
-        L["frame"] = LidarFrame(t, pts @ quat_to_matrix(pose.quat).T + np.asarray(pose.position))   # body frame with the nominal mount, no deskew
-        L["stamp"] = t
+        L["frame"] = LidarFrame(t_end, pts @ quat_to_matrix(pose.quat).T + np.asarray(pose.position))   # body frame with the nominal mount, no deskew
+        L["stamp"] = t_end
 
     def lidar_frame(self) -> LidarFrame | None:
         return None if self.lidar is None else self.lidar["frame"]
+
+    def lidar_scan_pose(self):
+        """(position, rotation matrix) of the lidar in the world when the newest scan was traced (ground truth, for checks only). A scan
+        is delivered after it completes, so the sensor has moved since: comparing it with the CURRENT pose tilts it (measured: a
+        standing robot's sway put far floor returns 4 cm off)."""
+        return None if self.lidar is None else self.lidar["scan_pose"]
 
     def lidar_raw(self):
         """(points (N, 3) in the lidar frame, per-point times (N,), frame end time) of the newest frame, or None."""

@@ -18,7 +18,10 @@ def make_app(name: str = "kit", headless: bool = True, extra: tuple = (), lidar:
         # repeated frame; for a sensor that must be stamped with simulation time that is a wrong measurement (measured: lidar slices
         # arrived twice or not at all).
         extra = (*extra, f'--/app/sensors/nv/lidar/profileBaseFolder=["{Path(__file__).resolve().parent / "lidar_profiles"}/"]',
-                 "--/app/asyncRendering=false", "--/app/asyncRenderingLowLatency=false", "--/app/hydraEngine/waitIdle=true")
+                 "--/app/asyncRendering=false", "--/app/asyncRenderingLowLatency=false", "--/app/hydraEngine/waitIdle=true",
+                 # Isaac 6: the RTX lidar traces against the motion BVH (what SimulationApp's enable_motion_bvh switches on)
+                 "--/renderer/raytracingMotion/enabled=true", "--/renderer/raytracingMotion/enableHydraEngineMasking=true",
+                 "--/renderer/raytracingMotion/enabledForHydraEngines='0'")
     from isaacsim import SimulationApp
 
     logs = Path(os.environ.get("HUMANOID_ARC_KIT_LOGS", Path.home() / ".cache" / "humanoid_arc_bme" / "kit_logs"))
