@@ -73,8 +73,15 @@
   const env = () => (status && status.limits) || { vx_min: 0, vx_max: 0, vy_max: 0, wz_max: 0 };
   const scale = () => Math.min(1, Math.max(0, Number($("scale").value) / 100));
   const tscale = () => Math.min(1, Math.max(0, Number($("tscale").value) / 100));
+  const MIN_WALK = 0.3;   // the robot does not step below this (dead band); the slider label shows the real speed
+  function scaleLabels() {
+    const e = env(), v = scale() * e.vx_max, w = tscale() * e.wz_max;
+    $("scaleval").textContent = $("scale").value + "% = " + v.toFixed(2) + " m/s" + (v < MIN_WALK ? " (too slow: robot will not step)" : "");
+    $("scaleval").style.color = v < MIN_WALK ? "#f87171" : "";
+    $("tscaleval").textContent = $("tscale").value + "% = " + w.toFixed(2) + " rad/s (" + Math.round(w * 57.3) + " deg/s)";
+  }
   for (const id of ["scale", "tscale", "cv", "ck"]) {
-    $(id).oninput = () => { $(id + "val").textContent = (id === "scale" || id === "tscale") ? $(id).value + "%" : (id === "ck" ? (Number($(id).value) / 100).toFixed(2) : $(id).value); };
+    $(id).oninput = () => { if (id === "scale" || id === "tscale") { scaleLabels(); return; } $(id + "val").textContent = (id === "scale" || id === "tscale") ? $(id).value + "%" : (id === "ck" ? (Number($(id).value) / 100).toFixed(2) : $(id).value); };
   }
   const clampv = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
@@ -201,6 +208,7 @@
     b.textContent = noLoop ? "NO CONTROL LOOP" : s.fault ? "FAULT: " + s.fault : armed ? (needNeutral ? "ARMED: release input" : sup.held ? "ARMED: MOVING" : "ARMED") : sup.stop_latched ? "STOP LATCHED" : "DISARMED";
     b.className = "badge " + (noLoop || s.fault ? "lost" : armed ? "armed" : sup.stop_latched ? "latched" : "disarmed");
     $("ctl").textContent = s.controller; $("age").textContent = s.state_age_ms === null ? "none" : fmt(s.state_age_ms, 0) + " ms";
+    scaleLabels(); { const c = s.cmd || [0, 0, 0]; $("sent").textContent = fmt(c[0], 2) + " m/s, " + fmt(c[1], 2) + " side, " + fmt(c[2], 2) + " rad/s" + (Math.hypot(c[0], c[1]) > 0.01 && Math.hypot(c[0], c[1]) < MIN_WALK ? " (below 0.3: idle)" : ""); }
     $("loophz").textContent = fmt(s.loop_hz, 0) + " Hz"; $("hbhz").textContent = fmt(sup.heartbeat_hz, 0) + " Hz";
     $("cmdtxt").textContent = s.cmd.map((x) => fmt(x)).join(" ");
     const sel = $("ctlsel");

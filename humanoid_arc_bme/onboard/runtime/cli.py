@@ -238,7 +238,9 @@ def build_operator(args, clock=time.monotonic):
 
     rt.resources = ResourceMonitor()
     rt.mapview = rt.mapsvc = None
-    if src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
+    if os.environ.get("G1_NO_MAP") == "1":      # the map is advisory; this frees CPU for the 50 Hz control loop
+        pass
+    elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
         rt.mapview = MapView()
         rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock)
     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
