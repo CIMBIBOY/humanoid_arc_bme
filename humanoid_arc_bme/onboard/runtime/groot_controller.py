@@ -186,12 +186,12 @@ class GrootPlannerController(Controller):
     def _planner_msg(self) -> bytes:
         vx, vy, _wz = self._cmd
         v = math.hypot(vx, vy)
-        if v <= self.move_eps:  # idle: facing may still turn in place
+        if v <= self.move_eps or v < self.min_walk_speed:  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
             return build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
         ux, uy = vx / v, vy / v
         c, s = math.cos(self.yaw), math.sin(self.yaw)  # body-frame direction -> heading-reference frame
         movement = (c * ux - s * uy, s * ux + c * uy, 0.0)
-        return build_planner_message(self.walk_mode, movement, self._facing(), max(v, self.min_walk_speed), -1.0, **self._optional())
+        return build_planner_message(self.walk_mode, movement, self._facing(), v, -1.0, **self._optional())
 
     def _send_idle(self) -> None:
         self.tx.send(build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0))

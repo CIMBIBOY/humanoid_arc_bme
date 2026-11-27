@@ -185,7 +185,8 @@ def build_operator(args, clock=time.monotonic):
         controllers["groot"] = lambda: GrootPlannerController(FakeTransport() if args.io == "fake" else ZmqPubTransport(endpoint),
                                                               enabled=True, limits=limits,
                                                               start_control=bool(gcfg.get("start_control", False)),
-                                                              walk_mode=int(gcfg.get("walk_mode", 1)))
+                                                              walk_mode=int(gcfg.get("walk_mode", 1)),
+                                                              min_walk_speed=float(gcfg.get("min_walk_speed", 0.0)))
     height = float(rcfg.get("policy_height", 0.78))
     for d in (list_policies(args.models) if args.models else []):
         controllers[f"policy:{d.name}"] = (lambda d=d: PolicyController(d, io, safety, height=height))

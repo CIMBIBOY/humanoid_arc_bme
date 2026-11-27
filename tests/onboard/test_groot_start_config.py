@@ -52,3 +52,19 @@ def test_groot_flag_makes_groot_the_default_controller_and_vendor_stays_the_defa
         assert rt.controller_name != "groot"
     finally:
         rt.close()
+
+
+def test_below_min_walk_speed_is_idle_and_above_is_sent_as_is():
+    import struct
+
+    from humanoid_arc_bme.onboard.runtime.groot_controller import FakeTransport, GrootPlannerController
+
+    def mode_and_speed(cmd):
+        c = GrootPlannerController(FakeTransport(), enabled=True, walk_mode=1, min_walk_speed=0.3, threaded=False)
+        c._cmd = cmd
+        msg = c._planner_msg()
+        return msg
+    low, high = mode_and_speed((0.2, 0.0, 0.0)), mode_and_speed((0.5, 0.0, 0.0))
+    assert low != high and len(low) == len(high)       # idle message vs a walking message
+    assert (0.5).hex() != "" and struct.pack("<f", 0.5) in high and struct.pack("<f", 0.3) not in high
+    assert struct.pack("<i", 0) in low and struct.pack("<i", 1) in high   # planner mode idle vs slow walk

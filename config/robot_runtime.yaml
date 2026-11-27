@@ -22,7 +22,8 @@ nav_module: humanoid_arc_bme.onboard.nav.runtime_hook   # waypoint panel (humano
 
 groot:                        # GR00T planner controller (serve --groot): the deploy runs with --input-type zmq_manager
   endpoint: tcp://127.0.0.1:5556
-  walk_mode: 2                # planner locomotion mode while moving: 1 = slow walk (very slow), 2 = walk (2026-11-13: slow walk was too slow)
+  walk_mode: 1                # planner mode while moving: 1 = slow walk (0.1-0.8 m/s), 2 = walk (0.8-2.5 m/s: below 0.8 it does not move, 2026-11-13)
+  min_walk_speed: 0.3         # m/s: the robot does not step below this (measured by the operator), so a command under it is sent as idle; the ramp passes it in ~0.6 s
   start_control: true         # true = ARM also sends the deploy's "start control" command, so the policy takes over the motors at the
                               # typed-code ARM. With false, ARM only selects planner mode and the control loop must already be started.
                               # Robot on the gantry, someone on the remote and O in the deploy terminal, before turning this on.
