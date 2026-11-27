@@ -168,6 +168,8 @@ class GrootPlannerController(Controller):
         self._last_send = -math.inf
         self._last_step = -math.inf
         self.sent = 0
+        self.last_planner: dict | None = None    # what the last planner message said (logged in cmd.jsonl)
+        self.last_command: dict | None = None    # the last start/stop/planner command message (sent on ARM)
         self._fault: str | None = None
         self._stop_evt = threading.Event()
         self._thread = None
@@ -185,12 +187,16 @@ class GrootPlannerController(Controller):
 
     def _planner_msg(self) -> bytes:
         vx, vy, _wz = self._cmd
+        # Never pure sideways (operator's rule 2026-11-13): sideways speed only together with forward speed, at most diagonal (45 deg).
+        vy = max(-vx, min(vx, vy)) if vx > 0 else 0.0
         v = math.hypot(vx, vy)
         if v <= self.move_eps or v < self.min_walk_speed:  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
+            self.last_planner = {"mode": MODE_IDLE, "movement": [0.0, 0.0, 0.0], "speed": -1.0}
             return build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
         ux, uy = vx / v, vy / v
         c, s = math.cos(self.yaw), math.sin(self.yaw)  # body-frame direction -> heading-reference frame
         movement = (c * ux - s * uy, s * ux + c * uy, 0.0)
+        self.last_planner = {"mode": self.walk_mode, "movement": [round(m, 3) for m in movement], "speed": round(v, 3)}
         return build_planner_message(self.walk_mode, movement, self._facing(), v, -1.0, **self._optional())
 
     def _send_idle(self) -> None:
@@ -280,6 +286,7 @@ class GrootPlannerController(Controller):
             self.yaw = 0.0  # matches a freshly initialised deploy heading (facing (1,0,0)); drift is a known gap
             if self.select_planner or self.start_control:
                 self.tx.send(build_command_message(self.start_control, False, True))
+                self.last_command = {"start": bool(self.start_control), "stop": False, "planner": True}
             self._streaming = True
 
     def step(self, now, dt, state, cmd):
@@ -294,7 +301,7 @@ class GrootPlannerController(Controller):
                 self._advance_upper_body(state, dt)
         if self._thread is None:
             self.pump(now)
-        return {"sent": self.sent, "yaw": self.yaw}
+        return {"sent": self.sent, "yaw": self.yaw, "planner": self.last_planner, "command_msg": self.last_command}
 
     def on_disarm(self, now, reason):
         with self._lock:

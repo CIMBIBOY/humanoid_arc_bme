@@ -21,7 +21,7 @@ done
 echo
 [ "${OK:-0}" = 1 ] || { docker logs g1_slam 2>&1 | grep livox_ros_driver2 | tail -5; echo "no lidar data after ~2 min (a just-powered Livox needs up to ~1 min to spin up): check the lidar power/cable (192.168.123.120). Not starting the runtime (guard would stop the robot anyway)." >&2; exit 1; }
 echo "lidar OK. Starting the runtime (guard ON)."
-docker run --rm -it --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
+docker run --rm $([ -t 0 ] && echo -it || echo -i) --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
     -e LD_LIBRARY_PATH=/home/unitree/cyclonedds/install/lib -e CYCLONEDDS_HOME=/home/unitree/cyclonedds/install -v "$REPO:/work" -w /work -e PYTHONPATH=/work \
     g1_slam:latest bash -lc '.venv/bin/python -m humanoid_arc_bme.onboard.runtime serve --io unitree --iface enP8p1s0 --camera none --groot \
-    --sensors config/autonomy_lidar.yaml --limits g1_limits_operator.yaml --bind tailscale "$@"' bash "$@"
+    --sensors config/autonomy_lidar.yaml --limits g1_limits_today.yaml --bind tailscale "$@"' bash "$@"

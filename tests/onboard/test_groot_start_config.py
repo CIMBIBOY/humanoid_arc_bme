@@ -68,3 +68,30 @@ def test_below_min_walk_speed_is_idle_and_above_is_sent_as_is():
     assert low != high and len(low) == len(high)       # idle message vs a walking message
     assert (0.5).hex() != "" and struct.pack("<f", 0.5) in high and struct.pack("<f", 0.3) not in high
     assert struct.pack("<i", 0) in low and struct.pack("<i", 1) in high   # planner mode idle vs slow walk
+
+
+def test_never_pure_sideways_and_at_most_diagonal():
+    import struct
+
+    from humanoid_arc_bme.onboard.runtime.groot_controller import FakeTransport, GrootPlannerController
+
+    def msg(cmd):
+        c = GrootPlannerController(FakeTransport(), enabled=True, walk_mode=1, min_walk_speed=0.3, threaded=False)
+        c._cmd = cmd
+        return c._planner_msg()
+    idle = msg((0.0, 0.0, 0.0))
+    assert msg((0.0, 0.6, 0.0)) == idle and msg((0.0, -0.6, 0.0)) == idle      # sideways alone: no motion
+    assert msg((-0.1, 0.6, 0.0)) == idle                                       # not with reverse either
+    assert msg((0.5, 0.0, 0.0)) != idle                                        # forward walks
+    assert msg((0.5, 0.5, 0.0)) == msg((0.5, 5.0, 0.0))                       # sideways is capped at the diagonal
+    assert msg((0.5, 0.5, 0.0)) != msg((0.5, -0.5, 0.0))                      # left and right diagonals differ
+
+
+def test_step_info_reports_the_planner_message_and_the_start_command():
+    from humanoid_arc_bme.onboard.runtime.groot_controller import FakeTransport, GrootPlannerController
+
+    c = GrootPlannerController(FakeTransport(), enabled=True, walk_mode=1, min_walk_speed=0.3, start_control=True, threaded=False)
+    c.on_arm(0.0, None)
+    assert c.last_command == {"start": True, "stop": False, "planner": True}
+    info = c.step(0.1, 0.02, None, (0.4, 0.0, 0.0))
+    assert info["planner"]["mode"] == 1 and info["planner"]["speed"] == 0.4 and info["command_msg"]["start"] is True
