@@ -27,6 +27,12 @@ ap.add_argument("--yolo", default=None, help="YOLO-seg ONNX file; without it the
 ap.add_argument("--guard", default="fitted", choices=("stock", "fitted"))
 ap.add_argument("--seconds", type=float, default=3600.0)
 ap.add_argument("--run-dir", default=None)
+ap.add_argument("--controller", default="standin", choices=("standin", "sonic"),
+                help="standin: the in-process AGILE stand-in (default). sonic: NVIDIA's real gear_sonic_deploy as a child process over loopback DDS + ZMQ")
+ap.add_argument("--physics-link", default=None, help="two-process mode: the link file of a running sim_physics.py; this process draws the sensors and runs the stack and the UI, the robot is posed from the physics process (implies --controller sonic)")
+ap.add_argument("--sensor-hz", type=float, default=None, help="camera and lidar frame rate (one lidar slice per frame); default: the config's 10 Hz, or 2 Hz with one-process --controller sonic")
+ap.add_argument("--deploy-dir", default=None, help="--controller sonic: the gear_sonic_deploy folder (binary in target/release, models in policy/ and planner/)")
+ap.add_argument("--deploy-ld", default=os.environ.get("LD_LIBRARY_PATH", ""), help="--controller sonic: LD_LIBRARY_PATH for the deploy process only (TensorRT, CUDA, ONNX Runtime)")
 args, _ = ap.parse_known_args()
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +45,7 @@ app = make_app("sim_ui", lidar=True)
 
 
 def main() -> None:
+    global bench
     import socket
     from humanoid_arc_bme.isaac.scenarios import Bench
     from humanoid_arc_bme.isaac.ui.live import LiveSim, RecordingSemantics
@@ -54,15 +61,28 @@ def main() -> None:
     else:
         det = RecordingSemantics(None, "simulator segmentation (stand-in, no YOLO weights)")
     run_dir = args.run_dir or f"/tmp/sim_ui_{os.getpid()}"
-    bench = Bench(args.scene, run_dir, guard=args.guard, semantics=det if args.yolo else None, realtime=True)
+    if args.physics_link:
+        args.controller = "sonic"
+    if args.controller == "sonic" and not args.deploy_dir and not args.physics_link:
+        raise SystemExit("--controller sonic needs --deploy-dir")
+    bench = Bench(args.scene, run_dir, guard=args.guard, semantics=det if args.yolo else None, realtime=True,
+                  controller=args.controller, deploy_dir=args.deploy_dir, deploy_ld=args.deploy_ld, defer_boot=True,
+                  role="render" if args.physics_link else "full", link_file=args.physics_link, sensor_hz=args.sensor_hz)
     if not args.yolo:                                                # wrap the stand-in the bench built, so the page can show its masks
         det.inner = bench.ses.stack.semantics
         bench.ses.stack.semantics = det
         bench.ses.stack.runner.semantics = det
     live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode))
     token = args.token or secrets.token_urlsafe(12)
-    bench.ses.run(2.0)                                               # sensors deliver, the robot settles (DISARMED)
-    live.after_step()
+    def settle() -> None:
+        bench.start_controller()                                     # sonic: the real deploy starts only now (it gives up on a silent rt/lowstate)
+        if args.controller == "sonic":
+            print("SIM_UI_SONIC", bench.boot_info, flush=True)
+        bench.ses.run(2.0)                                           # sensors deliver, the robot settles (DISARMED)
+        live.after_step()
+
+    if args.controller != "sonic":
+        settle()
     port = args.port
     if not port:
         import socket
@@ -74,6 +94,8 @@ def main() -> None:
     with socket.socket() as probe:                                   # the server thread logs a bind error and dies: check it listens
         if probe.connect_ex((args.host, port)) != 0:
             raise RuntimeError(f"the UI server is not listening on {args.host}:{port}")
+    if args.controller == "sonic":                                   # the web server is up first: the deploy is stopped by 0.5 s without stepping
+        settle()
     print(f"SIM_UI_READY http://{args.host}:{port}/#token={token}", flush=True)
     t_end = time.time() + args.seconds
     while time.time() < t_end:
@@ -89,6 +111,11 @@ except Exception:
     print("SIM_UI_TRACEBACK", traceback.format_exc(), flush=True)
     FAILED = True
 finally:
+    try:
+        if "bench" in globals() and hasattr(bench.deploy, "close"):
+            bench.deploy.close()
+    except Exception:  # noqa: BLE001
+        pass
     app.close()
 if FAILED:
     sys.exit(1)

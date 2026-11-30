@@ -14,7 +14,7 @@ from pathlib import Path
 STATIC = Path(__file__).resolve().parent / "static"
 
 
-def create_ui_app(live, token: str):
+def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 0.0, 0.0)):
     from fastapi import Depends, FastAPI, HTTPException, Request
     from fastapi.responses import HTMLResponse, JSONResponse, Response
     from pydantic import BaseModel
@@ -155,17 +155,20 @@ def create_ui_app(live, token: str):
 
     # the stack's own gateway (text -> parse -> confirm -> execute), exactly as on the robot
     app.mount("/gw", create_app(StackCommandService(ses.stack, lambda: ses.loop.latest, ses.loop.lock), token, clock=lambda: live.sim.t))
+    if nav_planner is not None:                                      # click-to-go (navmap): /nav/* on the same token, T_gmap_odom identity in the sim (S-1)
+        from humanoid_arc_bme.navmap.sim_glue import attach_nav
+        live.nav = attach_nav(app, live, token, nav_planner, t_gmap_odom)
     return app
 
 
-def serve(live, token: str, host: str, port: int) -> threading.Thread:
+def serve(live, token: str, host: str, port: int, nav_planner=None) -> threading.Thread:
     """Run the app with uvicorn in a daemon thread. `host` must be loopback or a Tailscale address."""
     import uvicorn
 
     from humanoid_arc_bme.onboard.runtime.command_gateway import check_bind_host
 
     check_bind_host(host)
-    server = uvicorn.Server(uvicorn.Config(create_ui_app(live, token), host=host, port=port, log_level="warning", access_log=False))
+    server = uvicorn.Server(uvicorn.Config(create_ui_app(live, token, nav_planner), host=host, port=port, log_level="warning", access_log=False))
     th = threading.Thread(target=server.run, name="ui-server", daemon=True)
     th.start()
     return th

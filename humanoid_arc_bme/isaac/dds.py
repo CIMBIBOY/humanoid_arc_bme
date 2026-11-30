@@ -11,7 +11,9 @@ a test can assert that all of them are 127.0.0.1 (scripts/isaac/dds_loopback_che
 ever sent to such a host, and a participant without the tag is ignored. The lease is long (300 s) and discovery is re-announced every
 second: a process stopped for a while by a job guard (it happened: 40 s) must not lose its peer for the rest of the run.
 
-Needs `cyclonedds` and `unitree_sdk2py` (not installed with the package). If they live outside site-packages, list their folders in
+Needs `cyclonedds` 0.10.x and `unitree_sdk2py` (not installed with the package). The real GR00T/SONIC deploy contains CycloneDDS 0.10.2: a
+Python `cyclonedds` 11.x on this side makes the deploy segfault in its type lookup when it discovers a reader, so use 0.10.x (point
+$HUMANOID_ARC_DDS_LIB at its libddsc.so.0). If they live outside site-packages, list their folders in
 $HUMANOID_ARC_DDS_PATHS (os.pathsep separated).
 """
 
@@ -54,9 +56,15 @@ def pick_domain(candidates=CANDIDATE_DOMAINS) -> int:
     raise RuntimeError("no free DDS domain among the candidates")
 
 
+_k = 0
 for _p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep)):       # also where pyzmq may live (Isaac's Python)
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+    if _p not in sys.path:                                  # the order of the variable is the search order (the first folder wins)
+        sys.path.insert(_k, _p)
+        _k += 1
+
+if os.environ.get("HUMANOID_ARC_DDS_LIB"):                  # libddsc.so.0 that the Python binding must use (the deploy's CycloneDDS is 0.10.x;
+    import ctypes                                           # a 11.x library or binding crashes the deploy's type lookup)
+    ctypes.CDLL(os.environ["HUMANOID_ARC_DDS_LIB"], mode=ctypes.RTLD_GLOBAL)
 
 
 def _imports():
@@ -66,9 +74,36 @@ def _imports():
     from cyclonedds.topic import Topic
     from unitree_sdk2py.idl import default as D
     from unitree_sdk2py.idl.std_msgs.msg.dds_ import String_
-    from unitree_sdk2py.idl.unitree_hg.msg.dds_ import HandCmd_, HandState_, LowCmd_, LowState_
+    from unitree_sdk2py.idl.unitree_hg.msg.dds_ import HandCmd_, HandState_, IMUState_, LowCmd_, LowState_
     from unitree_sdk2py.utils.crc import CRC
     return locals()
+
+
+def _quat_mul(a, b):
+    w1, x1, y1, z1 = a
+    w2, x2, y2, z2 = b
+    return np.array([w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+                     w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2])
+
+
+def _axis_quat(axis: int, angle: float):
+    q = np.zeros(4)
+    q[0], q[1 + axis] = np.cos(angle / 2), np.sin(angle / 2)
+    return q
+
+
+def torso_imu(state: LowState):
+    """The torso IMU (rt/secondary_imu, which the GR00T deploy reads) from the pelvis IMU and the three waist joints (motors 12 yaw,
+    13 roll, 14 pitch): torso = pelvis * Rz(yaw) * Rx(roll) * Ry(pitch). The gyro and accelerometer are the pelvis ones turned into the
+    torso frame; the waist's own rotation rate is ignored (APPROXIMATION: a few tenths of rad/s at most while the waist moves)."""
+    qz, qx, qy = _axis_quat(2, float(state.q[12])), _axis_quat(0, float(state.q[13])), _axis_quat(1, float(state.q[14]))
+    q_pt = _quat_mul(_quat_mul(qz, qx), qy)                               # pelvis -> torso
+    q_t = _quat_mul(np.asarray(state.quat, float), q_pt)
+    w, x, y, z = q_pt
+    r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                  [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                  [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    return q_t, r.T @ np.asarray(state.gyro, float), r.T @ np.asarray(state.accel, float)
 
 
 class DdsLink:
@@ -87,8 +122,9 @@ class DdsLink:
         self.side, self.crc, self.crc_errors = side, m["CRC"](), 0
         types = {"rt/lowstate": m["LowState_"], "rt/lowcmd": m["LowCmd_"], "rt/sim_state": m["String_"],
                  "rt/dex3/left/cmd": m["HandCmd_"], "rt/dex3/right/cmd": m["HandCmd_"],
-                 "rt/dex3/left/state": m["HandState_"], "rt/dex3/right/state": m["HandState_"]}
-        out = [t for t in types if (t.endswith("state")) == (side == "sim")]
+                 "rt/dex3/left/state": m["HandState_"], "rt/dex3/right/state": m["HandState_"],
+                 "rt/secondary_imu": m["IMUState_"]}
+        out = [t for t in types if (t.endswith("state") or t == "rt/secondary_imu") == (side == "sim")]
         self._topics = {t: m["Topic"](self._dp, t, ty) for t, ty in types.items()}
         self._w = {t: m["DataWriter"](self._dp, self._topics[t]) for t in out}
         self._r = {t: m["DataReader"](self._dp, self._topics[t]) for t in types if t not in out}
@@ -154,6 +190,10 @@ class DdsLink:
         m.imu_state.accelerometer = [float(v) for v in state.accel]
         m.crc = self.crc.Crc(m)
         self._w["rt/lowstate"].write(m)
+        qt, gt, at = torso_imu(state)
+        t = self._m["D"].unitree_hg_msg_dds__IMUState_()
+        t.quaternion, t.gyroscope, t.accelerometer = [float(v) for v in qt], [float(v) for v in gt], [float(v) for v in at]
+        self._w["rt/secondary_imu"].write(t)
         for side, q in zip(("left", "right"), state.hands_q):
             h = self._m["D"].unitree_hg_msg_dds__HandState_()
             for i in range(N_HAND):

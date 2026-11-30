@@ -36,14 +36,30 @@ class G1Sim:
         self.on_frame = None                   # called with (self) after each complete 10 Hz sensor frame
         world.add_physics_callback("g1sim", self._before_physics)
 
+    render_paused = False
+    cmd_filter = None                          # callable(LowCmd) -> LowCmd applied to each new rt/lowcmd before the motors (sim experiments only)
+    _filtered = None
+
     def every(self, seconds: float, fn) -> None:
         """Call `fn(self)` every `seconds` of simulated time, in the physics callback (exact timing whatever the render cadence)."""
         self._every.append((max(1, round(seconds / self.dt)), fn))
 
+    def prof_snapshot(self) -> dict:
+        """Cumulative wall-time accounting (s): callbacks by name, the pacing sleep, the outer steps, the worst lag behind the wall clock."""
+        p = self.__dict__.setdefault("prof", {"cb": {}, "sleep": 0.0, "outer": 0.0, "outer_n": 0, "phys_n": 0, "lag_max": 0.0, "render_outer": 0.0, "render_n": 0})
+        return {"cb": dict(p["cb"]), **{k: v for k, v in p.items() if k != "cb"}}
+
     def _before_physics(self, _step_size) -> None:
+        prof = self.__dict__.setdefault("prof", {"cb": {}, "sleep": 0.0, "outer": 0.0, "outer_n": 0, "phys_n": 0, "lag_max": 0.0, "render_outer": 0.0, "render_n": 0})
+        cb = prof["cb"]
+        _pc = time.perf_counter
         for k, fn in self._every:
             if self.n % k == 0:
+                _a = _pc()
                 fn(self)
+                nm = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", "fn")
+                cb[nm] = cb.get(nm, 0.0) + (_pc() - _a)
+        _a = _pc()
         if self.n % self.decim == 0:
             self.state, self.sim_state = self.robot.state(self.t, self.dt * self.decim)
             self.link.write_state(self.state, self.sim_state)
@@ -54,28 +70,48 @@ class G1Sim:
         cmd = self.link.read_cmd()
         fresh = cmd is not None and cmd is not self._last_cmd
         self._last_cmd = cmd
+        if cmd is not None and self.cmd_filter is not None:              # e.g. SonicDeploy arm override (X3): applied once per new command
+            if fresh or self._filtered is None:
+                self._filtered = self.cmd_filter(cmd)
+            cmd = self._filtered
         self.robot.apply(cmd, self.t, fresh)
         if self.rig is not None:
             self.rig.sample_imu(self.t, self.dt)
+        cb["link+controller+imu"] = cb.get("link+controller+imu", 0.0) + (_pc() - _a)
+        prof["phys_n"] += 1
         self.n += 1
         self.t = self.n * self.dt
         if self.realtime:
             self._wall0 = self._wall0 or (time.perf_counter() - self.t)
             lag = self.t - (time.perf_counter() - self._wall0)
             if lag > 0:
+                _a = _pc()
                 time.sleep(lag)
+                prof["sleep"] += _pc() - _a
+            else:
+                prof["lag_max"] = max(prof["lag_max"], -lag)
+                if -lag > 0.05:
+                    prof["lag_gt50ms"] = prof.get("lag_gt50ms", 0) + 1
+                if -lag > 0.1:
+                    prof["lag_gt100ms"] = prof.get("lag_gt100ms", 0) + 1
 
     def step(self) -> None:
         """One outer step: a physics step (no sensors), or one lidar slice = several physics steps and a render (with sensors)."""
         a = time.perf_counter()
-        if self.rig is None:
-            self.world.step(render=False)
+        if self.rig is None or self.render_paused:                      # render_paused: no sensor frames (no ~80 ms render stall) - Bench sets it
+            self.world.step(render=False)                                 # around the SONIC hold release, where a stall can tip the starting robot
         else:
             self.rig.before_render()
             self.world.step(render=True)
             if self.rig.after_render(self.t) and self.on_frame is not None:
                 self.on_frame(self)
         self.step_times.append(time.perf_counter() - a)
+        prof = self.__dict__.setdefault("prof", {"cb": {}, "sleep": 0.0, "outer": 0.0, "outer_n": 0, "phys_n": 0, "lag_max": 0.0, "render_outer": 0.0, "render_n": 0})
+        prof["outer"] += self.step_times[-1]
+        prof["outer_n"] += 1
+        if self.rig is not None and not self.render_paused:
+            prof["render_outer"] += self.step_times[-1]
+            prof["render_n"] += 1
 
     def rtf(self) -> float:
         """Real-time factor from the MEDIAN outer-step time: a job the machine guard pauses, or a busy machine, stretches single

@@ -12,6 +12,7 @@ simulation clock from G1Sim's physics callback: the runtime at 50 Hz, the heartb
 from __future__ import annotations
 
 import math
+import os
 import time
 
 import numpy as np
@@ -24,6 +25,15 @@ from humanoid_arc_bme.onboard.paths import DEFAULT_LIMITS
 from humanoid_arc_bme.onboard.pipeline.interfaces import LocalizerEstimate, yaw_pose
 from humanoid_arc_bme.onboard.runtime.io.base import CommandRefused, RobotIO
 from humanoid_arc_bme.onboard.runtime.types import StateMeta
+
+
+def _sim_op_limits(lim):
+    """SIM EXPERIMENT ONLY (2026-11-29, operator request): HAB_SIM_MAX_TILT_DEG loosens the pelvis tilt trip; never the shipped limit."""
+    mt = os.environ.get("HAB_SIM_MAX_TILT_DEG")
+    if not mt:
+        return lim
+    import dataclasses as _dc
+    return _dc.replace(lim, max_tilt_deg=float(mt))
 
 
 class SimRobotIO(RobotIO):
@@ -55,18 +65,28 @@ class TruthLocalizer:
     """Ground-truth pose with white noise: the stand-in for a lidar-inertial odometry when none runs. `faults['lost']` makes it report
     an unhealthy estimate, `faults['silent']` makes it stop answering (both are how a real localizer fails)."""
 
-    def __init__(self, robot, noise_m: float = 0.005, noise_rad: float = 0.003, seed: int = 0):
+    def __init__(self, robot, noise_m: float = 0.005, noise_rad: float = 0.003, seed: int = 0, drift_m_per_sqrt_s: float = 0.0, drift_rad_per_sqrt_s: float = 0.0):
+        """`drift_*` (default 0 = the old behaviour): a random-walk bias added to the truth, sigma growing with sqrt(time) - a stand-in for
+        odometry drift so the stack can be run without perfect localisation (sim parity switch; NOT a measured DLIO error model)."""
         self.robot, self.noise_m, self.noise_rad = robot, noise_m, noise_rad
+        self.drift_m, self.drift_rad = drift_m_per_sqrt_s, drift_rad_per_sqrt_s
         self.rng = np.random.default_rng(seed)
         self.faults: dict = {}
+        self._b, self._byaw, self._t = np.zeros(2), 0.0, None
 
     def estimate(self, stamp: float):
         if self.faults.get("silent"):
             return None
         tr = self.robot.truth()
-        n = self.rng.normal(0.0, self.noise_m, 2)
-        pose = yaw_pose(tr["pos"][0] + n[0], tr["pos"][1] + n[1], 0.0, tr["yaw"] + self.rng.normal(0.0, self.noise_rad))
-        return LocalizerEstimate(stamp, pose, (self.noise_m ** 2,) * 3 + (self.noise_rad ** 2,) * 3, not self.faults.get("lost"), "sim_truth")
+        if (self.drift_m or self.drift_rad) and self._t is not None and stamp > self._t:
+            dt = stamp - self._t
+            self._b += self.rng.normal(0.0, self.drift_m * dt ** 0.5, 2)
+            self._byaw += float(self.rng.normal(0.0, self.drift_rad * dt ** 0.5))
+        self._t = stamp if self._t is None or stamp > self._t else self._t
+        n = self.rng.normal(0.0, self.noise_m, 2) + self._b
+        pose = yaw_pose(tr["pos"][0] + n[0], tr["pos"][1] + n[1], 0.0, tr["yaw"] + self._byaw + self.rng.normal(0.0, self.noise_rad))
+        return LocalizerEstimate(stamp, pose, (self.noise_m ** 2,) * 3 + (self.noise_rad ** 2,) * 3, not self.faults.get("lost"),
+                                 "sim_truth+drift" if (self.drift_m or self.drift_rad) else "sim_truth")
 
 
 class DeployTransport:
@@ -85,9 +105,11 @@ class DeployTransport:
 
 class RobotSession:
     def __init__(self, sim, robot, rig, deploy_transport, run_dir, mounts, semantics, localizer=None, lidar: bool = True, arm_tasks: bool = True,
-                 autonomy_yaml=None, obstacle=None):
+                 autonomy_yaml=None, obstacle=None, ctrl_kwargs=None, ctrl_cls=None):
         lidar = lidar and rig.lidar is not None   # a rig without lidar gives an autonomy loop without one
-        from humanoid_arc_bme.onboard.nav.obstacle_stage import ObstacleStage
+        from humanoid_arc_bme.onboard.nav.obstacle_stage import (RECOMMENDED_CAP_FLIP_S, RECOMMENDED_CAP_FLIP_TICKS, RECOMMENDED_CONFIRM_FRAMES,
+                                                                       RECOMMENDED_CONFIRM_S, RECOMMENDED_WALK_HOLD_S, ObstacleStage)
+        from humanoid_arc_bme.onboard.pipeline.runner import RunnerClearance
         from humanoid_arc_bme.onboard.runtime.autonomy_main import build_arm, build_autonomy, load_config
         from humanoid_arc_bme.onboard.runtime.groot_controller import GrootPlannerController
         from humanoid_arc_bme.onboard.runtime.operator import load_operator_limits
@@ -102,19 +124,40 @@ class RobotSession:
         limits = load_limits(DEFAULT_LIMITS)
         self.io = SimRobotIO(sim)
         self.transport = deploy_transport
-        self.ctrl = GrootPlannerController(deploy_transport, enabled=True, threaded=False, clock=clock, limits=limits)
+        kw = dict(ctrl_kwargs or {})
+        # 2026-11-28 command audit: the sim controller uses the SAME walk dead band / hysteresis as the robot (config/robot_runtime.yaml groot:
+        # min_walk_speed 0.3, walk_hysteresis 0.3 / 0.1, hold 1.5 s); it used min_walk_speed 0 (every 0.03 m/s ramp tick was sent as a walk).
+        # A caller (a scenario that needs the old behaviour) passes min_walk_speed / walk_hysteresis in ctrl_kwargs explicitly.
+        import yaml
+        gcfg = (yaml.safe_load((CONFIG_DIR / "robot_runtime.yaml").read_text()) or {}).get("groot") or {}
+        kw.setdefault("min_walk_speed", float(gcfg.get("min_walk_speed", 0.3)))
+        if gcfg.get("walk_hysteresis"):
+            kw.setdefault("walk_hysteresis", gcfg["walk_hysteresis"])
+        # facing_resync follows the robot config (groot.facing_resync, shipped true); a caller overrides it with ctrl_kwargs={"facing_resync": False}.
+        # (It only acts with yaw0 known, i.e. a controller built with facing_state_path.)
+        kw.setdefault("facing_resync", bool(gcfg.get("facing_resync", False)))
+        if ctrl_cls is None:                                               # plain controller = the stand-in / WBC receivers: STACK order (the onboard
+            kw.setdefault("upper_body_order", "ours")                      # class default became "sonic" on 2026-11-26; SONIC passes its own subclass)
+        self.ctrl = (ctrl_cls or GrootPlannerController)(deploy_transport, enabled=True, threaded=False, clock=clock, limits=limits, **kw)
         # Manual driving (UI teleop, waypoints) passes the runtime's obstacle stage, which needs a distance source: the pipeline runner's own
         # clearance ahead (camera + lidar + memory). Without it the stage reports NO SENSOR and walks the robot into a wall at the S1 speed.
         # No rear sensor: reversing is refused. `self.stack` is set below; the callable reads it lazily.
         self.obstacle = obstacle if obstacle is not None else ObstacleStage(
-            distance=lambda d: self.stack.runner.clearance_ahead(sim.t) if d > 0 else None, no_sensor_speed=float(limits.base_vel_max[0]))
+            distance=RunnerClearance(lambda: self.stack.runner, clock=lambda: sim.t), no_sensor_speed=float(limits.base_vel_max[0]),
+            memory_confirm_frames=RECOMMENDED_CONFIRM_FRAMES, memory_confirm_s=RECOMMENDED_CONFIRM_S,
+            cap_flip_ticks=RECOMMENDED_CAP_FLIP_TICKS, cap_flip_s=RECOMMENDED_CAP_FLIP_S, walk_hold_s=RECOMMENDED_WALK_HOLD_S)
         nav, self.nav_why = load_nav("humanoid_arc_bme.onboard.nav.runtime_hook", {}, clock)
-        self.rt = OperatorRuntime(self.io, {"groot": self.ctrl}, load_operator_limits(DEFAULT_LIMITS, limits.base_vel_max), SafetyLayer(limits, Watchdog(0.1)),
+        self.rt = OperatorRuntime(self.io, {"groot": self.ctrl}, _sim_op_limits(load_operator_limits(DEFAULT_LIMITS, limits.base_vel_max)), SafetyLayer(limits, Watchdog(0.1)),
                                   RunLog(run_dir, wall=lambda: wall0 + sim.t), cfg=RuntimeConfig(), nav=nav, default_controller="groot",
                                   clock=clock, wall=lambda: wall0 + sim.t, sleep=lambda s: None, disk_free=lambda p: 1e12, obstacle=self.obstacle)
+        ramp_start = self.ctrl.wh_start if self.ctrl.wh_enabled else float(self.ctrl.min_walk_speed or 0.0)
+        if gcfg.get("walk_start_floor", True) and ramp_start > 0.0:      # walk start without the 0.03 m/s ramp (same rule as the robot's cli)
+            self.rt.sup.ramp.start_floor = ramp_start
+        if hasattr(self.rt.obstacle, "walk_min_mps") and ramp_start > 0.0:
+            self.rt.obstacle.walk_min_mps = max(0.3, ramp_start)
         self.localizer = localizer if localizer is not None else TruthLocalizer(robot)
-        cfg = load_config(autonomy_yaml or (CONFIG_DIR / "autonomy.yaml"))
-        over = mounts.autonomy_overrides("sim")                         # geometry comes from the one mounts file, never from autonomy.yaml
+        cfg = load_config(autonomy_yaml or os.environ.get("HAB_SIM_AUTONOMY_YAML") or (CONFIG_DIR / "autonomy.yaml"))   # the env var: sim experiments on a config COPY only
+        over = mounts.autonomy_overrides("sim_sonic" if ctrl_cls is not None else "sim")       # ctrl_cls is only passed for the SONIC deploy                         # geometry comes from the one mounts file, never from autonomy.yaml
         cfg.update({"pelvis_height_m": over["pelvis_height_m"], "camera": {**cfg["camera"], **over["camera"]}, "lidar": {**cfg.get("lidar", {}), **over["lidar"]}})
         if not lidar:
             cfg["lidar"]["enabled"] = False                            # else build_autonomy falls back to the robot's ROS LivoxSource

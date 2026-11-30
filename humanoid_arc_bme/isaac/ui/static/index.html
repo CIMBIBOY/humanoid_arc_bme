@@ -171,10 +171,18 @@ select{background:#10141a;border:1px solid var(--line2);border-radius:8px;paddin
         <svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 17c5-1 3-9 10-10"/></svg>Path</button>
       <button data-tool="door" title="Click a door to open or close it (simulation tool)">
         <svg viewBox="0 0 24 24"><path d="M5 21V3h11v18"/><path d="M16 5l3 1v15h-3"/><circle cx="13" cy="12" r=".8"/></svg>Doors</button>
+      <button data-tool="navgoal" title="Click where the robot can stand: it plans on the saved map and walks there after you press Go">
+        <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><path d="M9 9l2 2 4-4"/></svg>Go to (map)</button>
+      <button data-tool="navpose" title="Tell the robot where it is on the saved map: click its position, drag toward its heading">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>Set pose</button>
     </div>
     <div class="glass" id="toolhint"></div>
     <div class="glass" id="pathbar"><span class="hint num" id="pathcount" style="padding:0 6px">0 points</span>
       <button class="btn small" id="pathundo">Undo</button><button class="btn small" id="pathclear">Clear</button><button class="btn small primary" id="pathsend">Send path</button></div>
+    <div class="glass" id="navbar" style="display:none;padding:10px 12px;max-width:380px;flex-direction:column;gap:8px">
+      <div id="navinfo" class="hint"></div>
+      <div class="row"><button class="btn small primary" id="navgo">Go</button><button class="btn small" id="navcancel">Cancel</button><span class="hint num" id="navstate"></span></div>
+    </div>
   </div>
 
   <div class="overlay" id="layers">
@@ -186,6 +194,8 @@ select{background:#10141a;border:1px solid var(--line2);border-radius:8px;paddin
       <button data-layer="trail" class="on">Trail</button>
       <button data-layer="walls" class="on">Cut walls</button>
       <button data-layer="ceiling">Ceiling</button>
+      <button data-layer="trav" class="on" title="Where the planner may walk: green seen floor, grey floor never seen (allowed, costs more), yellow ramp, red refused">Traversable</button>
+      <button data-layer="gpath" class="on">Planned route</button>
     </div>
   </div>
 
@@ -347,6 +357,26 @@ const hold = $("hold");
 const holdOn = e => { e.preventDefault(); holdBtn = true; hold.classList.add("on"); }, holdOff = () => { holdBtn = false; hold.classList.remove("on"); };
 hold.addEventListener("pointerdown", holdOn); addEventListener("pointerup", holdOff); addEventListener("pointercancel", holdOff);
 addEventListener("blur", () => { holdOff(); keys.clear(); });
+// A goal or a path is a task, not driving: once it is accepted the robot arms (if needed) and runs on its own until the navigation ends. STOP, Esc and Space still stop it
+// at once (stop() clears the latch). Driving with HOLD or W A S D is unchanged.
+let autoRun = null;
+async function runToGoal() {
+  const m = $("armmsg");
+  if (!(S && S.armed)) {
+    const r = await api("/api/arm", {});
+    if (!(r.j && r.j.ok)) { m.className = "msg bad"; m.textContent = "Goal sent, but the robot is not armed: " + ((r.j && (r.j.reason || r.j.error)) || "no answer") + ". Fix that, then Arm."; return false; }
+  }
+  m.className = "msg"; m.textContent = "Running to the goal on its own. STOP, Esc or Space stop it.";
+  $("latch").checked = true; autoRun = { t0: Date.now() }; return true;
+}
+function endAutoRun(s) {                       // the navigation has finished: back to hold-to-run
+  if (!autoRun || Date.now() - autoRun.t0 < 2500) return;
+  const st = s.nav && s.nav.state;
+  if (["SUCCEEDED", "FAILED", "STOPPED", "IDLE", undefined, null].includes(st)) {
+    $("latch").checked = false; autoRun = null;
+    $("armmsg").className = "msg"; $("armmsg").textContent = st === "SUCCEEDED" ? "Arrived. Hold to drive again." : "Navigation ended (" + (st || "idle") + "). Hold to drive again.";
+  }
+}
 document.querySelectorAll("#pad button").forEach(b => {
   b.addEventListener("pointerdown", e => { e.preventDefault(); padKey = b.dataset.k; b.classList.add("on"); });
   const up = () => { padKey = null; b.classList.remove("on"); }; b.addEventListener("pointerup", up); b.addEventListener("pointerleave", up);
@@ -385,6 +415,7 @@ function obstacleText(o) {
 }
 function render() {
   const s = S; if (!s || !s.ready) return;
+  endAutoRun(s);
   chip("c-arm", s.fault ? "FAULT " + s.fault : s.armed ? (s.held ? "Armed · running" : "Armed · hold to run") : s.stop_latched ? "Stopped" : "Disarmed",
        s.fault ? "bad" : s.armed ? (s.held ? "ok" : "warn") : "");
   const lv = s.safety.level;
@@ -681,8 +712,8 @@ setInterval(pullTrail, 1000);
 // =================================================================== tools: look, go to, path, doors
 const TOOLHINT = {
   look: "<b>Look</b> · drag to orbit, right-drag to pan, scroll to zoom.",
-  goal: "<b>Go to</b> · click the floor. Then arm and hold to run: the robot walks there.",
-  path: "<b>Path</b> · click the floor for each point, then Send path. The robot walks through them in order.",
+  goal: "<b>Go to</b> · click the floor: the robot arms and walks there by itself. STOP, Esc or Space stop it.",
+  path: "<b>Path</b> · click the floor for each point, then Send path. The robot arms and walks through them in order. STOP, Esc or Space stop it.",
   door: "<b>Doors</b> · click a door to open or close it. Simulation tool: the robot does not open doors itself yet.",
 };
 function setTool(t) {
@@ -707,7 +738,7 @@ $("pathclear").onclick = clearPath;
 $("pathsend").onclick = async () => {
   if (!draft.length) { toast("Click the floor to add points first."); return; }
   mode = "waypoints"; const r = await api("/api/waypoints", { points: draft });
-  if (r.j && r.j.ok) { toast("Path sent. Arm, then hold to run."); clearPath(); } else { mode = "ros"; toast("Path refused: " + ((r.j && r.j.error) || "no answer"), 4500); }
+  if (r.j && r.j.ok) { toast(await runToGoal() ? "Path sent: the robot is walking it. STOP, Esc or Space stop it." : "Path sent. Arm, then hold to run.", 4500); clearPath(); } else { mode = "ros"; toast("Path refused: " + ((r.j && r.j.error) || "no answer"), 4500); }
 };
 
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), floorPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
@@ -745,7 +776,7 @@ canvas.addEventListener("pointerup", async e => {
   const p = floorPoint(); if (!p) return;
   if (tool === "goal") {
     mode = "waypoints"; const a = await api("/api/goal", { x: p.x, y: p.y });
-    if (a.j && a.j.ok) toast("Goal sent. Arm, then hold to run."); else { mode = "ros"; toast("Goal refused: " + ((a.j && a.j.error) || "no answer"), 4500); }
+    if (a.j && a.j.ok) { toast(await runToGoal() ? "Goal sent: the robot is walking there. STOP, Esc or Space stop it." : "Goal sent. Arm, then hold to run.", 4500); } else { mode = "ros"; toast("Goal refused: " + ((a.j && a.j.error) || "no answer"), 4500); }
   } else if (tool === "path") { draft.push([+p.x.toFixed(3), +p.y.toFixed(3)]); drawDraft(); }
 });
 
@@ -794,6 +825,89 @@ renderer.setAnimationLoop(() => {
   applyPoses(1 - Math.exp(-dt * 18));
   followStep(); controls.update(); renderer.render(scene, camera);
   if (tool === "path" && draft.length && S && S.pose) drawDraft.lastPose !== S.t && (drawDraft.lastPose = S.t, drawDraft());
+});
+
+// navmap glue (click-to-go): see navmap/glue/index_html_insertions.md
+// =================================================================== click-to-go on the saved map (navmap glue; INSERTION ONLY)
+// INSERT AS ONE BLOCK just before the line "// =================================================================== start" (inside the main <script type="module">:
+// the module-scoped names scene, canvas, pick, floorPoint, layers, TOOLHINT, tool, mode, lineObj, setLine, api, toast, down, controls are NOT globals).
+// Nothing above is changed: the 3D rendering code, the "goal"/"path" tools and endAutoRun stay as they are.
+layers.trav = true; layers.gpath = true;
+TOOLHINT.navgoal = "<b>Go to (map)</b> · click where the robot can stand on the saved map; the route is drawn, then press <b>Go</b>. It re-plans a few times by itself if blocked. STOP, Esc or Space stop it.";
+TOOLHINT.navpose = "<b>Set pose</b> · press on the robot's position on the map and drag toward the way it faces, then release.";
+const NAV = { run: false, plan: null, seenRunning: false, lay: null, poseDown: null };
+const NAV_COL = { floor: 0x3ecf8e, carved: 0x8b96a5, ramp: 0xf2b441, obstacle: 0x7a3b3b, step: 0xf2555a, stair: 0xf2555a, drop: 0xf2555a, steep: 0xf2555a, raised: 0xf2555a };
+const NAV_PRI = ["drop", "stair", "step", "steep", "raised", "obstacle", "ramp", "carved", "floor"];            // worst class wins when cells are merged
+const travMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.1, 0.1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false }), 60000);
+travMesh.count = 0; travMesh.frustumCulled = false; travMesh.renderOrder = 1; scene.add(travMesh);
+const gpathLine = lineObj(0x3ecf8e, 0.95, 0.06);
+function navDecode(rle) { const out = []; for (let i = 0; i < rle.length; i += 2) for (let k = 0; k < rle[i + 1]; k++) out.push(rle[i]); return out; }
+async function navPullLayers() {
+  const r = await api("/nav/layers", undefined, 4000); if (!r.ok || !r.j || !r.j.loaded) return;
+  const j = r.j, w = j.w, h = j.h, cls = navDecode(j.cls_rle), fz = j.floor_z_mm_rle ? navDecode(j.floor_z_mm_rle) : null;
+  const names = j.legend, rank = {}; NAV_PRI.forEach((n, i) => rank[n] = i);
+  const stride = Math.max(1, Math.round(0.1 / j.res)), m = new THREE.Matrix4(), col = new THREE.Color(); let n = 0;
+  for (let y0 = 0; y0 < h && n < 60000; y0 += stride) for (let x0 = 0; x0 < w && n < 60000; x0 += stride) {
+    let best = null, z = 0;
+    for (let dy = 0; dy < stride && y0 + dy < h; dy++) for (let dx = 0; dx < stride && x0 + dx < w; dx++) {
+      const i = (y0 + dy) * w + x0 + dx, nm = names[cls[i]]; if (!(nm in rank)) continue;       // unknown (never seen by a ray) is not drawn
+      if (best === null || rank[nm] < rank[best]) best = nm; if (fz && fz[i] > -32768) z = fz[i] / 1000;
+    }
+    if (best === null) continue;
+    m.makeTranslation(j.origin[0] + (x0 + stride / 2) * j.res, j.origin[1] + (y0 + stride / 2) * j.res, z + 0.012);
+    travMesh.setMatrixAt(n, m); travMesh.setColorAt(n, col.setHex(NAV_COL[best])); n++;
+  }
+  travMesh.count = n; travMesh.instanceMatrix.needsUpdate = true; if (travMesh.instanceColor) travMesh.instanceColor.needsUpdate = true; NAV.lay = j;
+}
+setInterval(() => { if (layers.trav && !NAV.lay) navPullLayers(); }, 2000);
+setInterval(() => { if (layers.trav) navPullLayers(); }, 20000);                                                    // the map is static while the robot stands; refresh slowly
+function navBar(html, showButtons) { $("navbar").style.display = html ? "flex" : "none"; $("navinfo").innerHTML = html || ""; $("navgo").style.display = showButtons ? "" : "none"; }
+function navEnd(st) {
+  if (!NAV.run) return; NAV.run = false; $("latch").checked = false;                                           // our own latch: endAutoRun never sees this run (autoRun stays null)
+  const ok = st.state === "SUCCEEDED"; $("armmsg").className = "msg" + (ok ? "" : " bad");
+  $("armmsg").textContent = ok ? "Arrived. Hold to drive again." : "Go-to ended: " + st.state + (st.reason ? " (" + st.reason + ")" : "") + ". Hold to drive again."; toast($("armmsg").textContent, 5000);
+}
+async function navPoll() {
+  travMesh.visible = layers.trav; gpathLine.visible = layers.gpath;
+  const r = await api("/nav/state", undefined, 1500); if (!r.ok || !r.j) return; const st = r.j;
+  if (st.path && st.path.length && ["PLANNED", "RUNNING"].includes(st.state)) setLine(gpathLine, st.path, 0.035); else if (!NAV.plan) setLine(gpathLine, [], 0.035);
+  $("navstate").textContent = st.state === "RUNNING" ? `${st.state} · leg ${st.leg}/${st.legs} · replans ${st.replans}/${(st.limits || {}).max_replans}` : (st.state || "");
+  if (st.state === "RUNNING") NAV.seenRunning = true;
+  if (["SUCCEEDED", "FAILED", "STOPPED"].includes(st.state)) { if (NAV.seenRunning || NAV.run) { NAV.seenRunning = false; navEnd(st); navBar(`${st.state}${st.reason ? ": " + esc(st.reason) : ""}`, false); NAV.plan = null; setTimeout(() => { if (!NAV.run && !NAV.plan) navBar("", false); }, 8000); } }
+}
+setInterval(navPoll, 500);
+$("navcancel").onclick = async () => { NAV.plan = null; NAV.run = false; $("latch").checked = false; await api("/nav/cancel", {}); navBar("", false); };
+$("navgo").onclick = async () => {
+  if (!NAV.plan) return; const p = NAV.plan;
+  if (!(S && S.armed)) { const a = await api("/api/arm", {}); if (!(a.j && a.j.ok)) { toast("Not armed: " + ((a.j && (a.j.reason || a.j.error)) || "no answer"), 4500); return; } }
+  mode = "ros";                                                                                                   // the gateway path: the executor Route, not the runtime follower
+  const c = await api("/nav/confirm", { id: p.id, accept_relaxations: (p.relaxations || []).length > 0 }, 5000);
+  if (c.j && c.j.started) { NAV.run = true; NAV.plan = null; $("latch").checked = true; navBar("Running on its own. STOP, Esc or Space stop it.", false);
+    $("armmsg").className = "msg"; $("armmsg").textContent = "Running to the goal on its own (map route). STOP, Esc or Space stop it."; }
+  else { toast("Not started: " + ((c.j && (c.j.reason || c.j.detail)) || "no answer"), 5000); }
+};
+function navTarget() {                                                                                           // the clicked point: our trav tiles first (gives the floor height), else the floor plane
+  const hit = ray.intersectObject(travMesh, false)[0]; if (hit) return { x: hit.point.x, y: hit.point.y, z: Math.max(0, hit.point.z - 0.012) };
+  const p = floorPoint(); return p ? { x: p.x, y: p.y, z: 0 } : null;
+}
+canvas.addEventListener("pointerdown", e => {                                                                      // a second listener: the existing one only records `down`
+  if (tool !== "navpose" || e.button !== 0) return; pick(e); const p = navTarget(); if (p) { NAV.poseDown = p; controls.enabled = false; }
+});
+canvas.addEventListener("pointerup", async e => {                                                                  // a second listener: the existing one ignores unknown tools
+  if (tool !== "navgoal" && tool !== "navpose") return; if (e.button !== 0) return;
+  if (tool === "navpose") {
+    controls.enabled = true; const a = NAV.poseDown; NAV.poseDown = null; if (!a) return; pick(e); const b = navTarget(); if (!b) return;
+    const yaw = Math.hypot(b.x - a.x, b.y - a.y) < 0.15 ? 0 : Math.atan2(b.y - a.y, b.x - a.x);
+    const r = await api("/nav/reloc", { x: a.x, y: a.y, yaw }, 8000); toast(r.j && r.j.accepted !== false ? "Pose set on the map." : "Pose refused: " + ((r.j && (r.j.reason || r.j.detail)) || "no answer"), 5000); return;
+  }
+  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5 || !geomLoaded || NAV.run) return;          // a drag orbits, it does not click
+  pick(e); const p = navTarget(); if (!p) return;
+  const r = await api("/nav/goal", { x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3) }, 6000), j = r.j;
+  if (!j || !j.accepted) { NAV.plan = null; navBar(""); toast("Goal refused: " + ((j && (j.reason || j.detail)) || "no answer"), 5000); return; }
+  NAV.plan = j; setLine(gpathLine, j.path, 0.035);
+  navBar(`Route ${j.length_m.toFixed(1)} m, ${j.legs} legs · goal tolerance ${j.goal_tolerance_m} m · <b>${Math.round(j.unseen_frac * 100)} %</b> of it over floor the robot never saw`
+    + (j.relaxations.length ? "<br>" + j.relaxations.map(esc).join("<br>") + "<br>Pressing Go accepts this." : "")
+    + `<br>Up to ${j.limits.max_replans} automatic re-plans toward this same goal, at most ${j.limits.distance_cap_m} m walked and ${j.limits.deadline_s} s, all under this one Go.`, true);
 });
 
 // =================================================================== start

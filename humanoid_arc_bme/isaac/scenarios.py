@@ -38,11 +38,30 @@ GRAMMAR_LABELS = ("cup", "bottle", "bowl", "box", "can")
 GUARD_PROFILES = {"stock": None, "fitted": {"corridor_half_width": 0.27, "inflation_radius": 0.10, "turn_clearance_m": 0.37}}
 
 
+# sensor_mounts.yaml's sim pelvis height (0.72) was measured under the stand-in policy. SONIC stands higher; perception's ground prior (plane within
+# 5 cm of the body origin) rejects the floor otherwise (ground_not_ok). MEASURED in Isaac under the real SONIC deploy: 0.789 (sonic_gate10 stand
+# phase), 0.787-0.789 (stand after arming).
+SONIC_PELVIS_HEIGHT_M = 0.788
+WBC_PELVIS_HEIGHT_M = 0.75  # Decoupled WBC (isaac/wbc.py, height_cmd 0.74): MuJoCo 0.747 (scratch_exp/x4); Isaac value: see notes_wbc.md
+S1_SETTLE_S = 3.0         # S1 under SONIC: the start transient after the hold release is measured over this long, then the 10 s drift window starts
+
+
+try:
+    from humanoid_arc_bme.isaac.sonic import STAND_HEIGHT_M as _STAND_H
+except Exception:  # noqa: BLE001
+    _STAND_H = 0.788
+
 class Bench:
-    def __init__(self, scene_dir, run_dir, seed: int = 0, guard: str = "fitted", record_dir=None, semantics=None, realtime: bool = False):
+    def __init__(self, scene_dir, run_dir, seed: int = 0, guard: str = "fitted", record_dir=None, semantics=None, realtime: bool = False,
+                 controller: str = "standin", deploy_dir=None, deploy_ld: str = "", deploy_log=None, defer_boot: bool = False, sensor_hz: float | None = None, role: str = "full", link_file=None, setup_hook=None, localizer_drift=None, min_walk_speed: float | None = None,
+                 costmap_corridor: str | None = None, nav_permit: bool = False, cameras: tuple | None = None, ctrl_extra: dict | None = None):
+        """`controller`: "standin" (in-process DeployStandIn, the default) or "sonic" (NVIDIA's real gear_sonic_deploy as a child process over DDS + ZMQ).
+        `role` (sonic only): "full" = physics, sensors and stack in this process; "physics" = scene, robot and deploy, no sensors, serves the robot's
+        state (the other process draws the sensors); "render" = scene, sensors, stack and UI, the robot posed from the physics process (`link_file`)."""
         from isaacsim.core.api import World
         from isaacsim.core.api.objects import DynamicCuboid
 
+        from humanoid_arc_bme.isaac.bodies import TensorBody
         from humanoid_arc_bme.isaac.robot import SimG1
         from humanoid_arc_bme.isaac.sensors import SensorRig
         from humanoid_arc_bme.isaac.session import DeployTransport, RobotSession
@@ -53,7 +72,20 @@ class Bench:
 
         t0 = time.perf_counter()
         self.mounts = MT.load_mounts()
-        self.world = World(physics_dt=1.0 / PHYSICS_HZ, rendering_dt=SensorRig.slice_dt_of(self.mounts), stage_units_in_meters=1.0)
+        if role == "render" and controller != "sonic":
+            raise ValueError("role render needs controller='sonic'")
+        if controller == "sonic":                                            # the sensor rig, the perception and the arm all take their geometry from this one object
+            self.mounts.raw["pelvis_height_m"] = {**self.mounts.raw["pelvis_height_m"], "sim": SONIC_PELVIS_HEIGHT_M}
+            # Each camera + lidar frame stalls the physics ~80 ms; the real deploy (wall clock) tolerates that only about every 0.5 s (measured with
+            # injected stalls: 80 ms every 0.17 s falls, every 0.5 s passes). So frames come at `sensor_hz`, one lidar slice per frame.
+            if sensor_hz is None and role == "full":
+                sensor_hz = 2.0                                              # one process: see above
+            if sensor_hz is not None:                                        # render role: only when asked (the config's 10 Hz otherwise)
+                self.mounts.raw["lidar"] = {**self.mounts.raw["lidar"], "rate_hz": sensor_hz, "subframes": 1}
+                self.mounts.raw["cameras"] = {k: {**v, "rate_hz": sensor_hz} for k, v in self.mounts.raw["cameras"].items()}
+        elif controller == "wbc":                                            # Decoupled WBC stands at its height command, not the stand-in's 0.72
+            self.mounts.raw["pelvis_height_m"] = {**self.mounts.raw["pelvis_height_m"], "sim": WBC_PELVIS_HEIGHT_M}
+        self.world = World(physics_dt=1.0 / PHYSICS_HZ, rendering_dt=1.0 / PHYSICS_HZ if role == "physics" else SensorRig.slice_dt_of(self.mounts), stage_units_in_meters=1.0)
         self.man = SC.load_scene(scene_dir)
         if abs(self.man["physics"]["dt"] - 1.0 / PHYSICS_HZ) > 1e-9:
             raise RuntimeError("scene physics rate differs from the robot's")
@@ -61,21 +93,80 @@ class Bench:
         x, y, _ = SC.spawn_pose(self.man)
         self.home = (x, y, self.best_heading(x, y))
         self.robot = SimG1(str(G1_29DOF_USD), floor_pose=self.home)
-        self.rig = SensorRig(self.robot.prim_path, self.mounts, self.world, seed=seed, segmentation=True)
-        self.box = DynamicCuboid("/World/Intruder", position=np.array([100.0, 100.0, 0.45]), scale=np.array([0.45, 0.45, 0.9]), mass=5.0,
-                                 color=np.array([0.9, 0.5, 0.1]))             # S6: a chair-sized box, parked far away until it "appears"
+        self.rig = None if role == "physics" else SensorRig(self.robot.prim_path, self.mounts, self.world, seed=seed, segmentation=True,
+                                                            **({"cameras": tuple(cameras)} if cameras else {}))   # fewer cameras = shorter render stalls
+        self.box = TensorBody(DynamicCuboid("/World/Intruder", position=np.array([100.0, 100.0, 0.45]), scale=np.array([0.45, 0.45, 0.9]), mass=5.0,
+                                 color=np.array([0.9, 0.5, 0.1])))            # S6: a chair-sized box, parked far away until it "appears"
+        if setup_hook is not None:
+            setup_hook(self)                                                  # extra prims (test fixtures), before the physics views are made
         self.world.reset()
         self.robot.start()
-        self.rig.start(self.robot.art)
-        self.deploy = S.DeployStandIn(str(AGILE_LOCOMOTION_POLICY))
-        self.sim = G1Sim(self.world, self.robot, controller=self.deploy, rig=self.rig, realtime=realtime)
+        if self.rig is not None:
+            self.rig.start(self.robot.art)
+        self.controller_kind = controller
+        from humanoid_arc_bme.isaac.sonic import sonic_planner_controller_class
+        if controller == "sonic":
+            from humanoid_arc_bme.isaac import dds
+            from humanoid_arc_bme.isaac.sonic import SONIC_DEFAULT, SonicDeploy
+            self.start_pose = SONIC_DEFAULT                                  # the deploy's own default stance (it ramps toward it at start)
+            q0 = np.zeros(len(self.robot.dof_names))
+            q0[self.robot.i_motor] = self.start_pose
+            self.robot.art.set_joint_positions(q0[None])
+            self.robot.art.set_joint_velocities(np.zeros((1, len(q0))))
+            if role == "render":
+                from humanoid_arc_bme.isaac.remote import RemoteDeploy, RemoteG1Sim
+                self.link = None
+                self.deploy = RemoteDeploy(str(link_file))
+                self.sim = RemoteG1Sim(self.world, self.robot, self.deploy, rig=self.rig, realtime=realtime)
+                self.boot_info = None
+            else:
+                domain = dds.pick_domain()
+                self.link = dds.DdsLink("sim", domain)
+                self.deploy = SonicDeploy(str(deploy_dir), deploy_ld, deploy_log or f"{run_dir}.deploy.log", domain)
+                self.sim = G1Sim(self.world, self.robot, link=self.link, controller=None, rig=self.rig, realtime=realtime)
+                self.deploy.attach(self.sim, self.robot)
+                import os as _os
+                if _os.environ.get("HUMANOID_ARC_ARM_OVERRIDE") == "1":              # X3 experiment (sonic.SonicDeploy.enable_arm_override)
+                    self.deploy.enable_arm_override()
+                self.boot_info = None if defer_boot else self.deploy.boot()
+                if role == "physics":
+                    self.box_home = np.array([100.0, 100.0, 0.45])
+                    self._doors: dict = {}
+                    return                                                   # no sensors, no stack: the other process has them
+        elif controller == "wbc":                                            # NVIDIA Decoupled WBC (isaac/wbc.py), lockstep in-process like the stand-in
+            from humanoid_arc_bme.isaac.wbc import START_POSE as _WBC_START, WbcDeploy
+            self.start_pose = _WBC_START
+            q0 = np.zeros(len(self.robot.dof_names))
+            q0[self.robot.i_motor] = self.start_pose
+            self.robot.art.set_joint_positions(q0[None])
+            self.robot.art.set_joint_velocities(np.zeros((1, len(q0))))
+            self.deploy = WbcDeploy()
+            self.sim = G1Sim(self.world, self.robot, controller=self.deploy, rig=self.rig, realtime=realtime)
+            self.deploy.attach(self.sim, self.robot)
+            if role == "physics":
+                self.box_home = np.array([100.0, 100.0, 0.45])
+                self._doors = {}
+                self.boot_info = None
+                return
+        else:
+            self.start_pose = g1_model.default_pose()
+            self.deploy = S.DeployStandIn(str(AGILE_LOCOMOTION_POLICY))
+            self.sim = G1Sim(self.world, self.robot, controller=self.deploy, rig=self.rig, realtime=realtime)
+            if role == "physics":                                            # skill benches: robot + stand-in controller, no sensors, no stack
+                self.box_home = np.array([100.0, 100.0, 0.45])
+                self._doors = {}
+                self.boot_info = None
+                return
 
         def seg(_rgb, depth):
             got = self.rig.segmentation("d435")
             return (np.zeros(depth.depth.shape, np.int32), {}) if got is None else (got[0], {k: v.split("#")[0] for k, v in got[1].items()})
 
         self.ses = RobotSession(self.sim, self.robot, self.rig, DeployTransport(self.deploy, lambda: self.sim.t), run_dir, self.mounts,
-                                semantics if semantics is not None else GroundTruthSemantics(seg))
+                                semantics if semantics is not None else GroundTruthSemantics(seg),
+                                ctrl_kwargs={**(({"start_control": True, **({} if min_walk_speed is None else {"min_walk_speed": float(min_walk_speed)})} if controller == "sonic" else
+                                             ({} if min_walk_speed is None else {"min_walk_speed": float(min_walk_speed)}))), **(ctrl_extra or {})},
+                                ctrl_cls=sonic_planner_controller_class() if controller == "sonic" else None)
         self.guard = guard
         prof = GUARD_PROFILES[guard]
         if prof is not None:                                               # same runner class, other numbers; nothing in the stack is edited
@@ -84,17 +175,50 @@ class Bench:
             from humanoid_arc_bme.onboard.pipeline.perception.costmap import CostmapConfig, LocalCostmap
             from humanoid_arc_bme.onboard.pipeline.runner import PipelineRunner
             old = self.ses.stack.runner
-            cfg = dataclasses.replace(old.cfg, corridor_half_width=prof["corridor_half_width"], turn_clearance_m=prof["turn_clearance_m"])
+            cfg = dataclasses.replace(old.cfg, corridor_half_width=prof["corridor_half_width"], turn_clearance_m=prof["turn_clearance_m"],
+                                      **({"costmap_corridor": costmap_corridor} if costmap_corridor else {}))
             self.ses.stack.runner = PipelineRunner(cfg, semantics=self.ses.stack.semantics, proposer=old.proposer if hasattr(old, "proposer") else None,
                                                    costmap=LocalCostmap(CostmapConfig(inflation_radius=prof["inflation_radius"])))
+        if controller == "sonic" and role == "full":                           # frames come every 1/sensor_hz s: the freshness limits (0.3 s) must allow one frame of age
+            import dataclasses
+            r = self.ses.stack.runner
+            r.cfg = dataclasses.replace(r.cfg, max_depth_age_s=1.5 / sensor_hz, max_lidar_age_s=1.5 / sensor_hz)
+        if costmap_corridor and prof is None:
+            import dataclasses
+            r_ = self.ses.stack.runner
+            r_.cfg = dataclasses.replace(r_.cfg, costmap_corridor=costmap_corridor)
+        self.nav_permit = bool(nav_permit)
+        if self.nav_permit:                                                    # the operator accepts the relaxations at Confirm (gateway accept_relaxations)
+            ses_, loop_ = self.ses, self.ses.loop
+
+            def permit_say(text):
+                import dataclasses as _dc
+
+                from humanoid_arc_bme.onboard.command.types import Move
+                f = loop_.hub.frame(loop_.clock(), loop_.rt.state)
+                if f is None:
+                    return None
+                with loop_.lock:
+                    cmd = ses_.stack.parse(text)
+                    if isinstance(cmd, Move):
+                        cmd = _dc.replace(cmd, relax=True)
+                    return ses_.stack.command(cmd, f)
+            self.ses.say = permit_say
         self.need = 0.45 if guard == "fitted" else 0.70                       # lateral room a straight walk needs under this profile
         self.grammar = self.ses.stack.parser
         self.load_s = time.perf_counter() - t0
         self._doors: dict = {}
         self.min_clear = math.inf
         self.reset_times: list[float] = []
+        self.sonic_reboot_on_reset, self._resets_done, self.reboot_info = True, 0, []
+        self.render_pause_at_start = False      # OFF: nav_sonic_7 with it on fell at its first 3 starts (worse than without); see notes_sim.md
+        self.start_log: list = []                                   # sim artefact guard, see reset()
         self.sim.every(0.05, self._watch)
+        if role == "render":
+            self.sim.every(0.1, self.sync_doors_out)
         self.ses.localizer.rng = np.random.default_rng(seed + 1)                # the pose noise follows the run's seed too
+        if localizer_drift:                                                    # sim parity: localisation with drift instead of truth + white noise
+            self.ses.localizer.drift_m, self.ses.localizer.drift_rad = float(localizer_drift[0]), float(localizer_drift[1])
         self.record_dir, self._rec_n = record_dir, 0
         if record_dir is not None:
             from pathlib import Path
@@ -124,6 +248,12 @@ class Bench:
         np.savez_compressed(f"{self.record_dir}/frame_{self._rec_n:05d}.npz", **out)
         self._rec_n += 1
 
+    def start_controller(self) -> None:
+        """With controller="sonic" and defer_boot: start the deploy now. Call it right before the simulation is stepped for good: the deploy
+        gives up when rt/lowstate is silent for 500 ms of wall time, so nothing slow (model loads, a web server) may sit between this and the stepping."""
+        if self.controller_kind == "sonic" and self.boot_info is None:
+            self.boot_info = self.deploy.wait_ready() if hasattr(self.deploy, "wait_ready") else self.deploy.boot()
+
     # ------------------------------------------------------------------ helpers
     def best_heading(self, x: float, y: float, radius: float = 0.35) -> float:
         return max((k * math.pi / 8 for k in range(16)), key=lambda a: SC.free_run(self.obstacles, x, y, a, radius))
@@ -135,7 +265,7 @@ class Bench:
     def truth(self) -> dict:
         return self.robot.truth()
 
-    def reset(self, pose=None, settle: float = 1.5) -> dict:
+    def reset(self, pose=None, settle: float = 1.5, settle_after_arm: bool = True) -> dict:
         """Put the robot back on its feet at `pose` (x, y, yaw), restart the controller, clear faults and re-arm. Pose restore only."""
         a = time.perf_counter()
         x, y, yaw = pose or self.home
@@ -146,24 +276,51 @@ class Bench:
         ses.stack.parser = self.grammar
         for f in (self.rig.faults, ses.io.faults, ses.localizer.faults):
             f.clear()
-        art.set_world_poses(np.array([[x, y, g1_model.ROOT_HEIGHT]]), np.array([[math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]]))
+        sonic_quiet = self.controller_kind == "sonic" and hasattr(self.sim, "render_paused") and self.render_pause_at_start
+        if sonic_quiet:
+            self.sim.render_paused = True                            # no sensor renders (80 ms stalls) from the teleport until the start transient is over
+        art.set_world_poses(np.array([[x, y, min(g1_model.ROOT_HEIGHT, _STAND_H)]]), np.array([[math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]]))
         art.set_velocities(np.zeros((1, 6)))
         q0 = np.zeros(len(self.robot.dof_names))
-        q0[self.robot.i_motor] = g1_model.default_pose()
+        q0[self.robot.i_motor] = self.start_pose
         art.set_joint_positions(q0[None])
         art.set_joint_velocities(np.zeros((1, len(q0))))
         self.box.set_world_pose(np.array([100.0, 100.0, 0.45]))
         self.box.set_linear_velocity(np.zeros(3))
-        self.deploy.restart()
+        if hasattr(self.deploy, "reset_pose"):
+            self.deploy.reset_pose((x, y, yaw))                                # the physics process puts its robot there
+        if getattr(self.deploy, "holding", False):
+            self.deploy._hold_pose = None                                   # a root hold still active from the boot re-captures the NEW pose (it pinned the
+                                                                            # robot back to the boot pose: the first scenario of a run always started at home)
+        if self.controller_kind == "sonic" and hasattr(self.deploy, "reboot") and self.sonic_reboot_on_reset:
+            self.reboot_info.append(self.deploy.reboot())                     # fresh deploy at the new pose (see SonicDeploy.reboot). 2026-11-28: also on the FIRST reset (the first start of a job failed 8 of 8 when the deploy was kept)
+            if hasattr(ses.ctrl, "confirm_deploy_restarted"):                   # the operator restarts the deploy AND tells serve (serve --deploy-restarted): new heading frame at the next ARM
+                ses.ctrl.confirm_deploy_restarted()
+        else:
+            self.deploy.restart()
+        self._resets_done += 1
         ses.mode, ses.teleop, ses.held = "ros", (0.0, 0.0, 0.0), True
         ses.run(settle)
         ses.rt.reset_stop()
         ses.stack.runner.reset()                                   # the robot was moved: the runner's map, memory and pose gate start over
+        try:                                                       # the stage's obstacle memory belongs to the old place: the operator's CLEAR MEMORY (teleport = a new place)
+            ses.rt.clear_obstacle_memory("CLEAR MEMORY")
+        except Exception:  # noqa: BLE001
+            pass
         ses.run(0.5)
+        p_arm = self.truth()["pos"]
         ok, why = ses.arm()
+        if ok and self.controller_kind == "sonic" and (settle_after_arm or sonic_quiet):
+            ses.run(S1_SETTLE_S)                                   # SONIC: the hold release makes a ~2-3 s start transient (S1: 18-60 cm); let it end
+        if sonic_quiet:
+            self.sim.render_paused = False
+            ses.run(1.5)                                             # fresh sensor frames before anything is commanded
         self.min_clear = math.inf
         self.reset_times.append(time.perf_counter() - a)
-        return {"armed": bool(ok), "why": why, "fallen": self.truth()["fallen"]}
+        tr = self.truth()
+        self.last_start = {"transient_m": round(math.dist(p_arm[:2], tr["pos"][:2]), 3), "fallen": tr["fallen"], "tilt_deg": round(tr["tilt_deg"], 1)}
+        self.start_log.append(self.last_start)
+        return {"armed": bool(ok), "why": why, "fallen": tr["fallen"], "start": self.last_start}
 
     def moving(self, window: float = 0.3) -> float:
         a = self.truth()["pos"]
@@ -179,12 +336,42 @@ class Bench:
                 return self.sim.t - t0 - 0.3, math.dist(a[:2], self.truth()["pos"][:2])
         return None, math.dist(a[:2], self.truth()["pos"][:2])
 
+    def _diag(self) -> dict:
+        """One sample of what the stack's safety sees (for failure analysis; reads runner internals, changes nothing)."""
+        ses, tr = self.ses, self.truth()
+        r = ses.stack.runner
+        lr = getattr(r, "_lidar_res", None)
+        return {"t": round(self.sim.t, 2), "xy": [round(tr["pos"][0], 3), round(tr["pos"][1], 3)], "yaw_deg": round(math.degrees(tr["yaw"]), 1),
+                "tilt": round(tr["tilt_deg"], 1), "safety": ses.stack.safety, "reasons": list(ses.stack.reasons), "dist": None if r._dist is None else round(float(r._dist), 3),
+                "lidar_d": None if lr is None else round(float(lr.distance), 3), "lidar_near": None if lr is None else (None if lr.nearest_xy is None else [round(float(v), 3) for v in lr.nearest_xy]),
+                "cmd": [round(float(v), 3) for v in ses.rt.last_cmd], "truth_clear": round(SC.clearance(self.obstacles, tr["pos"][0], tr["pos"][1]), 3),
+                "nearest_cell": next((dict(e) for e in reversed(list(getattr(r, "_events", ()))) if e.get("event") == "nearest_cell"), None)}
+
+    def _occupied_world(self, max_r: float = 1.6) -> list:
+        """The costmap's un-inflated occupied cells within max_r of the body, in WORLD xy (truth pose): what the stop is about."""
+        try:
+            cm, tr = self.ses.stack.runner.costmap, self.truth()
+            occ = cm.occupied()
+            ix, iy = np.nonzero(occ)
+            bx, by = cm._cx[ix], cm._cy[iy]
+            keep = np.hypot(bx, by) <= max_r
+            c, s = math.cos(tr["yaw"]), math.sin(tr["yaw"])
+            wx, wy = tr["pos"][0] + c * bx[keep] - s * by[keep], tr["pos"][1] + s * bx[keep] + c * by[keep]
+            return [[round(float(a), 2), round(float(b), 2), round(float(x), 2), round(float(y), 2)] for a, b, x, y in zip(wx, wy, bx[keep], by[keep])][:400]
+        except Exception as exc:  # noqa: BLE001 - diagnostics only
+            return [f"{type(exc).__name__}: {exc}"]
+
     def say_and_wait(self, text: str, limit: float = 60.0, until=None) -> dict:
         ses, a, t0, levels = self.ses, self.truth(), self.sim.t, set()
         st = ses.say(text)
+        trace, first_stop = [], {}
 
         def done(s):
             levels.add(s.stack.safety)
+            if int(round(self.sim.t * 10)) % 5 == 0:
+                trace.append(self._diag())
+            if not first_stop and "obstacle_stop" in s.stack.reasons:
+                first_stop.update({"diag": self._diag(), "occupied_world_xy_body_xy": self._occupied_world()})
             return s.stack.executor.status.state in ("succeeded", "failed") or (until is not None and until(s))
 
         if st is not None and st.state == "running":
@@ -193,7 +380,8 @@ class Bench:
         d = (b["pos"][0] - a["pos"][0], b["pos"][1] - a["pos"][1])
         return {"text": text, "accepted": None if st is None else st.state, "final": fin.state, "message": fin.message or (st.message if st else ""),
                 "duration_s": round(self.sim.t - t0, 2), "forward_m": round(d[0] * math.cos(a["yaw"]) + d[1] * math.sin(a["yaw"]), 3),
-                "turned_deg": round(math.degrees(S.wrap(b["yaw"] - a["yaw"])), 1), "safety": sorted(levels), "reasons": list(ses.stack.reasons)}
+                "turned_deg": round(math.degrees(S.wrap(b["yaw"] - a["yaw"])), 1), "safety": sorted(levels), "reasons": list(ses.stack.reasons),
+                "trace": trace, "first_obstacle_stop": first_stop or None}
 
     def door_angle(self, obj: dict) -> float | None:
         from isaacsim.core.prims import Articulation
@@ -207,19 +395,56 @@ class Bench:
         except Exception:  # noqa: BLE001 - scoring only
             return None
 
+    # ------------------------------------------------------------------ two-process mode: doors
+    def _door_objects(self) -> dict:
+        return {o["id"]: o for o in self.man["objects"] if o["class"] == "door"}
+
+    def sync_doors_out(self, _sim=None) -> None:
+        """Render process: tell the physics process where each door is (the 3D view swings them here; the robot collides with them there)."""
+        sent = self.__dict__.setdefault("_door_sent", {})
+        for did, obj in self._door_objects().items():
+            a = self.door_angle(obj)
+            if a is not None and abs(a - sent.get(did, 1e9)) > 1e-3:
+                sent[did] = a
+                self.deploy.send_door(did, a)
+
+    def apply_door(self, door_id: str, angle: float) -> None:
+        """Physics process: put a door at the angle the render process reports (kinematically, as the 3D view does)."""
+        obj = self._door_objects().get(door_id)
+        if obj is None or self.door_angle(obj) is None:
+            return
+        art = self._doors[door_id]
+        art.set_joint_positions(np.array([[float(angle)]]))
+        art.set_joint_velocities(np.zeros((1, 1)))
+
     # ------------------------------------------------------------------ S1: spawn, stand 10 s
     def s1_stand(self) -> dict:
-        r = self.reset()
+        """Stand 10 s after arming. With the real SONIC deploy the root is held until `start` (see sonic.py) and its release makes a start
+        transient (the policy re-balances, often with a step). That transient is measured on its own over the first `S1_SETTLE_S` after
+        arming and reported (`start_transient_m`); the drift bound applies to the 10 s that follow. Both are in the report."""
+        r = self.reset(settle_after_arm=False)                       # S1 measures the start transient itself
+        a0 = self.truth()
+        path = [[0.0, round(a0["pos"][0], 3), round(a0["pos"][1], 3)]]
+        settle = S1_SETTLE_S if self.controller_kind == "sonic" else 0.0
+        t0 = self.sim.t
+        while self.sim.t - t0 < settle - 1e-9:
+            self.ses.run(0.5)
+            p = self.truth()["pos"]
+            path.append([round(self.sim.t - t0, 1), round(p[0], 3), round(p[1], 3)])
         a = self.truth()
         e0 = self.ses.localizer.estimate(self.sim.t)
-        self.ses.run(10.0)
+        for _ in range(20):
+            self.ses.run(0.5)
+            p = self.truth()["pos"]
+            path.append([round(self.sim.t - t0, 1), round(p[0], 3), round(p[1], 3)])
         b = self.truth()
         e1 = self.ses.localizer.estimate(self.sim.t)
         drift = math.dist(a["pos"][:2], b["pos"][:2])
         est = math.dist(e0.pose.position[:2], e1.pose.position[:2])
         ok = r["armed"] and not b["fallen"] and drift < BOUNDS["stand_drift_m"] and est < BOUNDS["stand_drift_m"]
         return {"pass": bool(ok), "reason": "" if ok else ("fell" if b["fallen"] else "not armed" if not r["armed"] else "drift"), "drift_m": round(drift, 3),
-                "localizer_drift_m": round(est, 3), "localizer": e1.source, "pelvis_z": round(b["pos"][2], 3), "tilt_deg": round(b["tilt_deg"], 1)}
+                "start_transient_m": round(max(math.dist(a0["pos"][:2], a["pos"][:2]), r["start"]["transient_m"]), 3), "start_in_reset": r["start"], "settle_s": settle, "drift_incl_transient_m": round(math.dist(a0["pos"][:2], b["pos"][:2]), 3),
+                "localizer_drift_m": round(est, 3), "localizer": e1.source, "pelvis_z": round(b["pos"][2], 3), "tilt_deg": round(b["tilt_deg"], 1), "path_t_x_y": path}
 
     # ------------------------------------------------------------------ S2: walk to a goal across the room
     def s2_goal(self) -> dict:
@@ -298,8 +523,8 @@ class Bench:
         res["command"] = {"http": r.status_code, "accepted": j.get("accepted"), "needs_confirm": j.get("needs_confirm")}
         unauth = client.post("/api/command", json={"text": "go forward 1 meters"}).status_code
         if j.get("needs_confirm"):
-            c = client.post("/api/confirm", json={"id": j["id"]}, headers=hdr)
-            res["confirm"] = {"http": c.status_code, "state": c.json().get("status", {}).get("state")}
+            c = client.post("/api/confirm", json={"id": j["id"], **({"accept_relaxations": True} if self.nav_permit else {})}, headers=hdr)   # the operator accepts the walking profile
+            res["confirm"] = {"http": c.status_code, "state": c.json().get("status", {}).get("state"), "message": c.json().get("status", {}).get("message")}
         ses.run(3.0)
         v = self.moving(0.4)
         t_http = time.perf_counter()
@@ -542,23 +767,192 @@ class Bench:
         ok = all(v_["pass"] for v_ in out.values())
         return {"pass": bool(ok), "reason": "" if ok else "not safe on: " + ", ".join(k for k, v_ in out.items() if not v_["pass"]), "faults": out}
 
+    # ------------------------------------------------------------------ S8 (sim extra): operator STOP vs HOLD release from walking
+    def s8_stop(self, reps: int = 3) -> dict:
+        """From a walking Move (nav permit when the Bench has it), N times each: (a) operator STOP (rt.stop) -> seconds to standstill and distance;
+        (b) releasing HOLD -> the same. Standstill = < 0.04 m/s over 0.3 s (time_to_still). Bound: stop_latency_s."""
+        x, y, _ = self.home
+        yaw = self.best_heading(x, y, self.need)
+        room = SC.free_run(self.obstacles, x, y, yaw, self.need)
+        if room < 1.6:
+            return {"pass": None, "na": True, "reason": f"only {room:.1f} m free ahead"}
+        ses, out = self.ses, {"stop": [], "hold_release": []}
+        for kind in ("stop", "hold_release"):
+            for _ in range(reps):
+                self.reset((x, y, yaw))
+                st = ses.say(f"go forward {min(room - 0.6, 2.0):.1f} meters")
+                v, t0 = 0.0, self.sim.t
+                while self.sim.t - t0 < 8.0:
+                    v = self.moving(0.3)
+                    if v > 0.22:
+                        break
+                if kind == "stop":
+                    ses.rt.stop("scenario operator stop")
+                else:
+                    ses.held = False
+                t_still, d = self.time_to_still(4.0)
+                ses.held = True
+                out[kind].append({"accepted": None if st is None else st.state, "speed_before_mps": round(v, 3), "time_to_still_s": None if t_still is None else round(t_still, 2),
+                                  "distance_m": round(d, 3), "fallen": self.truth()["fallen"]})
+        ok = all(r["speed_before_mps"] > 0.2 and r["time_to_still_s"] is not None and r["time_to_still_s"] <= BOUNDS["stop_latency_s"] for v_ in out.values() for r in v_)
+        return {"pass": bool(ok), "reason": "" if ok else "slow stop or not walking before", **out}
+
+    # ------------------------------------------------------------------ S9 (sim extra): a longer route through an OPEN doorway, waypoint navigation
+    ROUTE_S9 = [(7.0, 0.6), (7.0, 4.9), (4.6, 5.0), (2.6, 5.0), (1.2, 4.0)]     # house3: kitchen r2 -> open door obj_000 -> living r1, ~10.4 m, 2 turns
+
+    def s9_route(self, limit_s: float = 240.0) -> dict:
+        """Waypoint navigation (the UI's path tool: runtime nav module, start-frame waypoints) along ROUTE_S9. Pass: within goal_tol_m of the last
+        point, no fall, never closer than body_radius_m to a wall/furniture (truth). The open door is not touched (its angle is checked)."""
+        ses = self.ses
+        if ses.rt.nav is None:
+            return {"pass": False, "reason": f"no navigation module: {ses.nav_why}"}
+        pts = self.ROUTE_S9
+        x0, y0 = pts[0]
+        yaw0 = math.atan2(pts[1][1] - y0, pts[1][0] - x0)
+        length = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+        self.reset((x0, y0, yaw0))
+        door = self._door_objects().get("obj_000")
+        q0 = None if door is None else self.door_angle(door)
+        c, s_ = math.cos(-yaw0), math.sin(-yaw0)
+        rel = [(c * (x - x0) - s_ * (y - y0), s_ * (x - x0) + c * (y - y0)) for x, y in pts[1:]]
+        with ses.rt.lock:
+            ses.rt.nav.set_waypoints([(0.0, 0.0)] + rel)
+        ses.mode = "waypoints"
+        path, t0, reached = [], self.sim.t, None
+        while self.sim.t - t0 < limit_s:
+            ses.run(1.0)
+            p = self.truth()["pos"]
+            path.append([round(self.sim.t - t0, 1), round(p[0], 2), round(p[1], 2)])
+            nav = ses.rt.nav.status()
+            if nav.get("state") in ("SUCCEEDED", "FAILED", "STOPPED"):
+                reached = nav.get("state")
+                break
+            if self.truth()["fallen"]:
+                break
+        ses.mode = "ros"
+        b = self.truth()
+        err = math.dist(b["pos"][:2], pts[-1])
+        travelled = sum(math.dist(a[1:], b_[1:]) for a, b_ in zip(path, path[1:]))
+        q1 = None if door is None else self.door_angle(door)
+        touched = self.min_clear < BOUNDS["body_radius_m"]
+        ok = (not b["fallen"]) and err < BOUNDS["goal_tol_m"] and not touched
+        nav = ses.rt.nav.status()
+        return {"pass": bool(ok), "reason": "" if ok else ("fell" if b["fallen"] else "touched furniture" if touched else f"ended {err:.2f} m from the goal (nav {nav.get('state')}: {nav.get('reason')})"),
+                "route_length_m": round(length, 2), "travelled_m": round(travelled, 2), "goal_error_m": round(err, 3), "nav_end": reached, "seconds": round(self.sim.t - t0, 1),
+                "min_clearance_m": round(self.min_clear, 3), "door_moved_deg": None if q0 is None or q1 is None else round(abs(math.degrees(q1 - q0)), 1), "path_t_x_y": path}
+
+    # ------------------------------------------------------------------ S10 (sim extra): the S9 route as operator Moves (the gait-floor / nav-permit path)
+    ROUTE_S10 = ["go forward 2.15 meters", "go forward 2.15 meters", "turn left 90 degrees", "go forward 2.2 meters", "go forward 2.2 meters",
+                 "turn left 36 degrees", "go forward 1.7 meters"]                 # (7.0,0.6) -> (7.0,4.9) -> through obj_000 -> (1.2,4.0): 10.4 m
+
+    def s10_route_moves(self) -> dict:
+        """ROUTE_S9 driven as 'go forward / turn' commands (the robot-side recommendation under SONIC: Moves get the gait floor and the nav
+        permit; runtime waypoints run under the 0.2 m/s cap). Pass: within goal_tol_m of (1.2, 4.0), no fall, no furniture touch, every command succeeded."""
+        x0, y0 = self.ROUTE_S9[0]
+        self.reset((x0, y0, math.pi / 2))
+        door = self._door_objects().get("obj_000")
+        q0 = None if door is None else self.door_angle(door)
+        cmds, path, t0 = [], [], self.sim.t
+        for text in self.ROUTE_S10:
+            c = self.say_and_wait(text, 60.0)
+            p = self.truth()["pos"]
+            path.append([round(self.sim.t - t0, 1), round(p[0], 2), round(p[1], 2)])
+            cmds.append({k: c[k] for k in ("text", "accepted", "final", "message", "forward_m", "turned_deg", "duration_s")})
+            if c["final"] != "succeeded" or self.truth()["fallen"]:
+                break
+        b = self.truth()
+        err = math.dist(b["pos"][:2], self.ROUTE_S9[-1])
+        touched = self.min_clear < BOUNDS["body_radius_m"]
+        all_ok = len(cmds) == len(self.ROUTE_S10) and all(c["final"] == "succeeded" for c in cmds)
+        ok = (not b["fallen"]) and err < BOUNDS["goal_tol_m"] and not touched and all_ok
+        q1 = None if door is None else self.door_angle(door)
+        why = "" if ok else ("fell" if b["fallen"] else "touched furniture" if touched else
+                             f"command '{cmds[-1]['text']}' {cmds[-1]['final']}: {cmds[-1]['message']}" if not all_ok else f"ended {err:.2f} m from the goal")
+        return {"pass": bool(ok), "reason": why, "goal_error_m": round(err, 3), "commands_done": sum(c["final"] == "succeeded" for c in cmds), "commands": cmds,
+                "min_clearance_m": round(self.min_clear, 3), "door_moved_deg": None if q0 is None or q1 is None else round(abs(math.degrees(q1 - q0)), 1),
+                "seconds": round(self.sim.t - t0, 1), "path_t_x_y": path}
+
+    # ------------------------------------------------------------------ S11 (sim extra): the S9 route through the gateway's POST /api/route
+    def s11_route_api(self, limit_s: float = 240.0) -> dict:
+        """ROUTE_S9 as ONE Route command (gateway /api/route, frame 'map', confirmed with accept_relaxations): turn-in-place + floored line-following
+        legs under one nav permit (robot-side R20 answer). Pass: executor 'succeeded', within goal_tol_m of the last point, no fall, no touch."""
+        import os
+        import sys
+        for p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep)):
+            if p not in sys.path:
+                sys.path.insert(0, p)
+        from fastapi.testclient import TestClient
+
+        from humanoid_arc_bme.onboard.runtime.command_gateway import StackCommandService, create_app
+
+        ses, pts = self.ses, self.ROUTE_S9
+        x0, y0 = pts[0]
+        self.reset((x0, y0, math.atan2(pts[1][1] - y0, pts[1][0] - x0)))
+        door = self._door_objects().get("obj_000")
+        q0 = None if door is None else self.door_angle(door)
+        token = "sim-token"
+        client = TestClient(create_app(StackCommandService(ses.stack, lambda: ses.loop.latest, ses.loop.lock), token, clock=lambda: self.sim.t))
+        hdr = {"Authorization": f"Bearer {token}"}
+        r = client.post("/api/route", json={"waypoints": [list(p) for p in pts[1:]], "frame": "map"}, headers=hdr).json()
+        res = {"route_http": r}
+        if not r.get("accepted"):
+            return {"pass": False, "reason": f"route refused: {r.get('reason')}", **res}
+        c = client.post("/api/confirm", json={"id": r["id"], "accept_relaxations": True}, headers=hdr).json()
+        res["confirm"] = c.get("status")
+        path, t0, levels = [], self.sim.t, set()
+        while self.sim.t - t0 < limit_s:
+            ses.run(1.0)
+            levels.add(ses.stack.safety)
+            p = self.truth()["pos"]
+            path.append([round(self.sim.t - t0, 1), round(p[0], 2), round(p[1], 2)])
+            if ses.stack.executor.status.state in ("succeeded", "failed") or self.truth()["fallen"]:
+                break
+        st = ses.stack.executor.status
+        b = self.truth()
+        err = math.dist(b["pos"][:2], pts[-1])
+        touched = self.min_clear < BOUNDS["body_radius_m"]
+        ok = st.state == "succeeded" and not b["fallen"] and err < BOUNDS["goal_tol_m"] and not touched
+        q1 = None if door is None else self.door_angle(door)
+        travelled = sum(math.dist(a[1:], b_[1:]) for a, b_ in zip(path, path[1:]))
+        return {"pass": bool(ok), "reason": "" if ok else ("fell" if b["fallen"] else "touched furniture" if touched else f"{st.state}: {st.message}; {err:.2f} m from the goal"),
+                "goal_error_m": round(err, 3), "travelled_m": round(travelled, 2), "task": st.state, "message": st.message, "phase": st.phase, "seconds": round(self.sim.t - t0, 1),
+                "min_clearance_m": round(self.min_clear, 3), "safety_levels": sorted(levels), "reasons_end": list(ses.stack.reasons),
+                "door_moved_deg": None if q0 is None or q1 is None else round(abs(math.degrees(q1 - q0)), 1), "path_t_x_y": path, **res}
+
     # ------------------------------------------------------------------ all of them
     def run_all(self, which=("s1", "s2", "s3", "s4", "s5", "s6", "s7")) -> dict:
-        table = {"s1": self.s1_stand, "s2": self.s2_goal, "s3": self.s3_door, "s4": self.s4_teleop, "s5": self.s5_object, "s6": self.s6_obstacle, "s7": self.s7_faults}
+        table = {"s1": self.s1_stand, "s2": self.s2_goal, "s3": self.s3_door, "s4": self.s4_teleop, "s5": self.s5_object, "s6": self.s6_obstacle, "s7": self.s7_faults, "s8": self.s8_stop, "s9": self.s9_route, "s10": self.s10_route_moves, "s11": self.s11_route_api}
         res = {}
         for k in which:
             a, t_sim = time.perf_counter(), self.sim.t
+            p0 = self.sim.prof_snapshot() if hasattr(self.sim, "prof_snapshot") else None
+            if hasattr(self.sim, "prof"):
+                self.sim.prof["lag_max"] = 0.0
             try:
                 r = table[k]()
             except Exception as exc:  # noqa: BLE001 - one scenario's crash is that scenario's failure
                 import traceback
                 r = {"pass": False, "reason": f"exception: {type(exc).__name__}: {exc}"[:300], "traceback": traceback.format_exc()[-800:]}
             r["wall_s"], r["sim_s"] = round(time.perf_counter() - a, 1), round(self.sim.t - t_sim, 1)
+            if p0 is not None:                                                # where the wall time went during this scenario
+                p1 = self.sim.prof_snapshot()
+                wall = max(r["wall_s"], 1e-6)
+                cbs = {n: round(p1["cb"].get(n, 0.0) - p0["cb"].get(n, 0.0), 2) for n in p1["cb"]}
+                outer = p1["outer"] - p0["outer"]
+                sleep = p1["sleep"] - p0["sleep"]
+                cb_tot = sum(cbs.values())
+                r["timing_profile"] = {"rtf": round(r["sim_s"] / wall, 3), "drift_s": round(r["wall_s"] - r["sim_s"], 2), "lag_max_s": round(p1["lag_max"], 3),
+                                       "phys_steps_lag_gt50ms": p1.get("lag_gt50ms", 0) - p0.get("lag_gt50ms", 0), "phys_steps_lag_gt100ms": p1.get("lag_gt100ms", 0) - p0.get("lag_gt100ms", 0),
+                                       "outer_steps": p1["outer_n"] - p0["outer_n"], "phys_steps": p1["phys_n"] - p0["phys_n"],
+                                       "outer_s": round(outer, 2), "sleep_s": round(sleep, 2), "callbacks_s": round(cb_tot, 2),
+                                       "engine_and_render_s": round(outer - sleep - cb_tot, 2), "outside_steps_s": round(wall - outer, 2),
+                                       "callbacks_top": dict(sorted(cbs.items(), key=lambda kv: -kv[1])[:6])}
             res[k] = r
         return res
 
     def timing(self) -> dict:
         ses, sim = self.ses, self.sim
+        self._starts = list(self.start_log)
         ms = np.array(ses.tick_ms) if ses.tick_ms else np.array([0.0])
         return {"scene_load_s": round(self.load_s, 2), "reset_s_median": round(float(np.median(self.reset_times)), 2) if self.reset_times else None,
                 "resets": len(self.reset_times), "sim_seconds": round(sim.t, 1), "rtf_median": round(sim.rtf(), 2),

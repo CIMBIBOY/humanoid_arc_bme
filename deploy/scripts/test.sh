@@ -6,7 +6,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 G1_HOME="${G1_HOME:-$HOME/g1_deps}"
 set +u; [ -f "$G1_HOME/env.sh" ] && source "$G1_HOME/env.sh"; set -u
 cd "$REPO"
-exec python3 -m pytest -q -p no:cacheprovider tests/runtime/test_operator.py tests/runtime/test_operator_runtime.py tests/runtime/test_controllers.py \
-  tests/runtime/test_runlog.py tests/runtime/test_web.py tests/runtime/test_ros_wrapper.py tests/runtime/test_runtime.py \
-  tests/runtime/test_runtime_failsafe.py tests/runtime/test_policies.py tests/runtime/test_obs_builders.py tests/runtime/test_robot_scripts.py \
-  tests/core/test_safety.py tests/core/test_contract.py "$@"
+exec python3 -m pytest -q -p no:cacheprovider tests/onboard/test_operator.py tests/onboard/test_operator_runtime.py tests/onboard/test_controllers.py \
+  tests/onboard/test_runlog.py tests/onboard/test_web.py tests/onboard/test_ros_wrapper.py tests/onboard/test_runtime.py \
+  tests/onboard/test_runtime_failsafe.py tests/onboard/test_policies.py tests/onboard/test_obs_builders.py tests/onboard/test_robot_scripts.py \
+  tests/onboard/test_safety.py tests/onboard/test_contract.py "$@"

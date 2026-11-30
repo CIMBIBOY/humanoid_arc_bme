@@ -48,8 +48,8 @@ class SimSession:
         self.rng = np.random.default_rng(self.seed)
         self.mount = camera_pose_from_mount(MOUNT_POS, MOUNT_PITCH)
         self.tx = FakeTransport()
-        self.ctrl = GrootPlannerController(self.tx, enabled=True, threaded=False, clock=lambda: self.t,
-                                           limits=load_limits(DEFAULT_LIMITS))
+        self.ctrl = GrootPlannerController(self.tx, enabled=True, threaded=False, clock=lambda: self.t, upper_body_order="ours",
+                                           limits=load_limits(DEFAULT_LIMITS))   # ours: this harness decodes stack order (not the SONIC deploy)
         self.ctrl.on_arm(self.t, None)
         self._depth = self._rgb = self._ids = None
         self._cam_t = -math.inf

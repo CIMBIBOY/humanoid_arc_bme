@@ -24,7 +24,10 @@ from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True)
+ap.add_argument("--lidar-mount", default="inverted", choices=("inverted", "upright"), help="simulated Mid-360 mount (inverted = the real robot)")
 args, _ = ap.parse_known_args()
+import os  # noqa: E402
+os.environ["HUMANOID_ARC_LIDAR_MOUNT"] = args.lidar_mount
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -155,6 +158,16 @@ def main() -> dict:
                         "render_period_s": [round(float(x), 4) for x in dts], "range_m": [round(float(np.linalg.norm(pts, axis=1).min()), 2), round(float(np.linalg.norm(pts, axis=1).max()), 2)],
                         "elevation_deg": [round(float(np.degrees(np.arcsin(pts[:, 2] / np.linalg.norm(pts, axis=1))).min()), 1),
                                           round(float(np.degrees(np.arcsin(pts[:, 2] / np.linalg.norm(pts, axis=1))).max()), 1)]}
+        L = res["lidar"]
+        if len(floor):                                                 # floor coverage around the robot (horizontal distance from the lidar)
+            fr = np.linalg.norm(floor[:, :2] - pl[:2], axis=1)
+            L["mount"] = rig.lidar.get("mount")
+            L["lidar_height_m"] = round(float(pl[2]), 3)
+            L["floor_dist_m"] = {"min": round(float(fr.min()), 2), "p5": round(float(np.percentile(fr, 5)), 2), "median": round(float(np.median(fr)), 2),
+                                 "p95": round(float(np.percentile(fr, 95)), 2), "max": round(float(fr.max()), 2)}
+            L["floor_blind_radius_m"] = round(float(fr.min()), 2)             # nearest floor return = radius of the floor the lidar never sees
+            L["floor_blind_radius_p5_m"] = round(float(np.percentile(fr, 5)), 2)   # robust: 5th percentile (self-occlusion by the body widens it in places)
+            L["floor_points_by_ring_m"] = {f"{a:.1f}-{b:.1f}": int(((fr >= a) & (fr < b)).sum()) for a, b in ((0, 0.5), (0.5, 1), (1, 1.5), (1.5, 2), (2, 3), (3, 5), (5, 40))}
         L = res["lidar"]
         L["pass"] = bool(L["on_known_surface_fraction"] > 0.95 and L["wall_ahead_x_median"] is not None and abs(L["wall_ahead_x_median"] - WALL_X) < 0.05
                          and left_box > 20 and right_mirror == 0 and len(floor) > 50 and 0.07 < L["time_span_s"] <= 0.1001)

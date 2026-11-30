@@ -125,8 +125,18 @@ class SensorRig:
             prim = stage.GetPrimAtPath(path)
             apply_to_prim(prim, attrs, schemas)
             UsdGeom.Xformable(prim).ClearXformOpOrder()               # identity in the asset's lidar frame (x forward, z up)
+            # The REAL Mid-360 on our G1 is mounted INVERTED (user, 2026-11-26): upside down in the head, vertical FOV about -52..+7 deg instead of
+            # the upright -7..+52. Default "inverted" = roll 180 deg about the lidar's x axis inside mid360_link; HUMANOID_ARC_LIDAR_MOUNT=upright
+            # (or run_scenarios --lidar-mount upright) = the asset's/old geometry. lidar_raw() stays in the (rolled) sensor frame, as the real
+            # driver delivers it; lidar_frame() (the stack's body-frame points) undoes the roll first (= a correct extrinsic on the robot side).
+            mount = os.environ.get("HUMANOID_ARC_LIDAR_MOUNT", "inverted")
+            if mount not in ("inverted", "upright"):
+                raise ValueError(f"HUMANOID_ARC_LIDAR_MOUNT must be inverted|upright, not {mount!r}")
+            if mount == "inverted":
+                UsdGeom.Xformable(prim).AddRotateXOp().Set(180.0)
+            R_mount = np.diag([1.0, -1.0, -1.0]) if mount == "inverted" else np.eye(3)
             sensor = LidarSensor(lid, annotators=["generic-model-output"])
-            self.lidar = {"prim": path, "sensor": sensor, "cfg": lc, "pose": mounts.lidar_pose("sim"), "scan_s": 1.0 / scan_hz, "frame": None, "poses": [], "scan_pose": None,
+            self.lidar = {"prim": path, "sensor": sensor, "cfg": lc, "pose": mounts.lidar_pose("sim"), "scan_s": 1.0 / scan_hz, "mount": mount, "R_mount": R_mount, "frame": None, "poses": [], "scan_pose": None,
                           "raw": None, "stamp": -math.inf, "render_time_ns": []}
         ic = mounts.raw["imu"]
         self.imu_cfg = ic
@@ -252,13 +262,14 @@ class SensorRig:
         return self.cam[name]["seg"]
 
     def depth(self, name: str = "d435") -> DepthFrame | None:
-        c = self.cam[name]
-        if c["depth"] is None:
+        c = self.cam.get(name)          # a camera that this run did not create (e.g. --cameras d435 only) has no frames
+        if c is None or c["depth"] is None:
             return None
         return DepthFrame(c["stamp"], c["depth"], c["K"], c["pose"], camera="down" if name == "d435" else name)
 
     def rgb(self, name: str = "d435"):
-        return self.cam[name]["rgb"]
+        c = self.cam.get(name)
+        return None if c is None else c["rgb"]
 
     # ------------------------------------------------------------------ lidar
     def _read_lidar(self) -> None:
@@ -286,7 +297,8 @@ class SensorRig:
         L["scan_pose"] = min(L["poses"], key=lambda tp: abs(tp[0] - mid))[1] if L["poses"] else None     # (for checks, never for the stack)
         L["raw"] = (pts, times, t_end)                                 # sensor frame, per-point time: what a driver hands to DLIO
         pose = L["pose"]
-        L["frame"] = LidarFrame(t_end, pts @ quat_to_matrix(pose.quat).T + np.asarray(pose.position))   # body frame with the nominal mount, no deskew
+        pts_link = pts @ L["R_mount"].T                                # rolled sensor frame -> the asset's upright mid360_link frame
+        L["frame"] = LidarFrame(t_end, pts_link @ quat_to_matrix(pose.quat).T + np.asarray(pose.position))   # body frame with the nominal mount, no deskew
         L["stamp"] = t_end
 
     def lidar_frame(self) -> LidarFrame | None:
