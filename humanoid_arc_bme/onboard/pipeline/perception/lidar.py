@@ -6,6 +6,12 @@ the body frame; the caller gravity-aligns them (`ground.gravity_align`, same tra
 gravity-aligned frame when no plane exists; that assumes the body origin is on the floor plane, as the sim does).
 
 What this module can and cannot say
+  * MOUNT (user report 2026-11-26): the real Mid-360 is INVERTED on the head (body-frame vertical FOV about -52..+7 deg, not the
+    upright -7..+52). The code here is geometry-free (body-frame points); what changes is coverage: the floor is seen from ~0.9 m ahead
+    (upright: from ~7 m, "almost no floor"), low objects are seen from ~0.7-0.9 m out (upright: blind to them), the blind zone is now
+    OVERHEAD (above ~+7 deg: a table edge or a door frame top at head height) and below the torso within ~0.9 m; the lidar also looks
+    down onto the robot's own shoulders, arms and hands (masked by the runner: lidar_self_radius_m, lidar_arm_radius_m). The near_x
+    band must start where the floor is first seen (RunnerConfig.lidar_near_x; sensors/lidar_mount_check.floor_start_m).
   * It only ADDS detection: a positive obstacle (a return `h_min..h_max` above the ground) in the corridor gives a
     distance. It never vouches for safety by itself.
   * `ground_points_near` / `near_coverage` say whether the lidar actually OBSERVES the near field (returns on the
@@ -84,6 +90,24 @@ def self_exclusion_keep(points, plane_or_none=None, radius: float = 0.25, z_lo: 
     with np.errstate(invalid="ignore"):
         inside = (np.hypot(p[:, 0], p[:, 1]) < radius) & (h >= z_lo) & (h <= z_hi)
     return ~inside
+
+
+def self_points_keep(points, self_points, radius: float) -> np.ndarray:
+    """Boolean keep-mask (N,): False for returns within `radius` of any of `self_points` (M, 3) (the robot's arms, same frame).
+    radius <= 0 or no self points: keep everything."""
+    p = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    s = np.asarray(self_points, dtype=np.float64).reshape(-1, 3)
+    keep = np.ones(len(p), dtype=bool)
+    if radius <= 0.0 or not len(s) or not len(p):
+        return keep
+    lo, hi = s.min(axis=0) - radius, s.max(axis=0) + radius          # only points in the arms' bounding box are tested
+    cand = np.flatnonzero(np.all((p >= lo) & (p <= hi), axis=1))
+    r2 = radius * radius
+    for i0 in range(0, len(cand), 4096):
+        idx = cand[i0:i0 + 4096]
+        d2 = ((p[idx, None, :] - s[None, :, :]) ** 2).sum(axis=2)
+        keep[idx[(d2 <= r2).any(axis=1)]] = False
+    return keep
 
 
 def corridor_mask(p: np.ndarray, half_width: float, min_range: float) -> np.ndarray:

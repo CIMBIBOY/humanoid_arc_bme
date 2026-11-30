@@ -162,6 +162,47 @@ class LocalCostmap:
             return None
         return float(self._cx[rows][np.argmax(hit)])
 
+    def fresh_near_mask(self, radius: float) -> np.ndarray:
+        """(nx, ny) True where a cell is within `radius` of the body AND was not hit by the newest update (stale near-field memory)."""
+        r = np.hypot(self._cx[:, None], self._cy[None, :]) <= radius
+        stale = self._last_seen < (self._latest if self._latest is not None else np.inf)
+        return r & stale
+
+    def nearest_raw(self, half_width: float, max_range: float, now: float | None = None, ignore=None) -> float | None:
+        """Like nearest_obstacle but on the UN-inflated occupied cells: the nearest occupied cell centre ahead with |y| <= half_width
+        (the robot's swept footprint) and 0 < x <= max_range; None if clear; 0.0 when never updated (fail closed)."""
+        if not (math.isfinite(half_width) and half_width >= 0 and math.isfinite(max_range) and max_range > 0):
+            raise ValueError("half width must be >= 0 and max_range > 0")
+        if self._latest is None:
+            return 0.0
+        g = self.occupied(now)
+        if ignore is not None:
+            g = g & ~ignore
+        rows = (self._cx > 0) & (self._cx <= max_range)
+        cols = np.abs(self._cy) <= half_width
+        hit = g[np.ix_(rows, cols)].any(axis=1)
+        if not hit.any():
+            return None
+        return float(self._cx[rows][np.argmax(hit)])
+
+    def gap_ahead(self, x_range=(0.3, 1.3), max_half_width: float = 0.75, min_gap: float = 0.55) -> float | None:
+        """Lateral offset (body y, m) of the centre of a free gap ahead between obstacles on BOTH sides (a doorway), or None. For each
+        row in x_range the nearest occupied cell on the left (y > 0) and on the right (y < 0) within max_half_width; rows with both and
+        a gap of at least min_gap vote; the median centre is returned (None with fewer than 3 rows or when never updated)."""
+        if self._latest is None:
+            return None
+        occ = self.occupied()
+        rows = np.nonzero((self._cx >= x_range[0]) & (self._cx <= x_range[1]))[0]
+        centres = []
+        for i in rows:
+            ys = self._cy[occ[i] & (np.abs(self._cy) <= max_half_width)]
+            left, right = ys[ys > 0], ys[ys < 0]
+            if len(left) and len(right):
+                yl, yr = float(left.min()), float(right.max())
+                if yl - yr >= min_gap:
+                    centres.append((yl + yr) / 2.0)
+        return float(np.median(centres)) if len(centres) >= 3 else None
+
     def sector_min_distance(self, direction: int, half_width: float = 0.35, max_range: float = 3.0,
                             min_range: float = 0.15, now: float | None = None) -> float:
         """Same contract as nav.obstacle.sector_min_distance (inf when nothing; direction +1 ahead / -1 behind;

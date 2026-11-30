@@ -140,7 +140,10 @@ def test_arm_flow_typed_confirmation_and_owner(server):
     code, body, _ = req(base + "/api/heartbeat", {"mode": "teleop", "vx": rt.lim.vx_max, "vy": 0, "wz": 0})  # not held
     assert code == 200 and json.loads(body)["target"] == [0.0, 0.0, 0.0]  # heartbeat alone never authorises motion (UI-03)
     time.sleep(0.6)  # no more heartbeats: deadman
-    assert not rt.sup.armed and rt.sup.reason == "deadman_timeout", (rt.sup.reason, rt.fault, rt.fault_detail, rt.state_age)
+    if rt.sup.deadman_action == "inhibit":            # the day-1 package (robot_runtime.yaml deadman_action: inhibit): armed, motion inhibited
+        assert rt.sup.armed and rt.sup.inhibited and rt.last_cmd == (0.0, 0.0, 0.0), (rt.sup.reason, rt.fault)
+    else:
+        assert not rt.sup.armed and rt.sup.reason == "deadman_timeout", (rt.sup.reason, rt.fault, rt.fault_detail, rt.state_age)
 
 
 def test_bad_json_and_unknown_mode_are_400(server):

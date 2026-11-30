@@ -646,3 +646,16 @@ def test_require_lidar_with_stale_lidar_is_a_hard_stop_lidar_stale():
     stale = LidarFrame(t - 1.0, np.zeros((0, 3)))
     o = r.tick(tick_in(t, fwd_frame(t, seed=3), cmd=(VX, 0.0, 0.3), lidar=stale))
     assert "lidar_stale" in o.safety.reasons and o.command_out == (0.0, 0.0, 0.0)
+
+
+def test_missed_floor_fit_does_not_stop_the_lidar_only_runner_but_still_stops_with_camera_obstacles():
+    """2026-11-28 sim p6: with camera_obstacles False (shipped default) a camera floor-fit miss is not a stop reason (it flapped and every flap
+    stopped the walk); with camera_obstacles True (old fusion) it still fails closed."""
+    import dataclasses as _dc
+    for cam, expect_stop in ((False, False), (True, True)):
+        r = PipelineRunner(_dc.replace(RunnerConfig(max_stamp_jump_s=10.0), camera_obstacles=cam))
+        _, t = warm(r)
+        t += 1.0
+        bad = np.full((240, 320), np.nan, np.float32)
+        out = r.tick(tick_in(t, DepthFrame(t, bad, K, MOUNT)))
+        assert ("ground_not_ok" in " ".join(out.safety.reasons)) is expect_stop, (cam, out.safety)

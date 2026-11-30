@@ -1,4 +1,8 @@
 # Settings of the on-robot operator runtime (python -m humanoid_arc_bme.onboard.runtime serve). Not safety limits: those are in g1_limits.yaml.
+deadman_action: inhibit       # UI heartbeat lost > deadman_timeout_s (limits file, 0.3 s): inhibit = stay ARMED and standing, command zero + IDLE now,
+                              # motion again only after a released (held=false) heartbeat; disarm = the old behaviour. STOP / tilt / faults still disarm.
+min_loop_hz: 30.0             # preflight loop_rate and the UI "No control loop" threshold (operator decision; the real loop runs 44-49 Hz,
+                              # dt p99 37 ms); heartbeats are refused only for a STALLED loop (tick age > tick_deadline_s 0.2 s)
 control_hz: 50.0              # runtime loop rate (the policy's control_dt is 0.02 s)
 state_log_hz: 10.0            # robot state rows written to state.jsonl / telemetry.mcap
 camera_hz: 2.0                # camera frames read for the UI and the MCAP
@@ -18,4 +22,51 @@ lowcmd:                       # 'policy' controller on the real robot (rt/lowcmd
   hold_kd: [1, 1, 1, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
   # hold_kp / hold_kd: gains for joints the policy does not command (waist, arms), held at their pose at arming.
   # Values are the unitree_sdk2_python G1 low-level example's Kp/Kd (OPENED 2026-10-30), not tuned for this robot.
+groot:                        # serve --groot: the GR00T / SONIC planner controller
+  endpoint: tcp://127.0.0.1:5556
+  upper_body_order: sonic     # sonic = the deploy's slot order (policy_parameters.hpp upper_body_joint_isaaclab_order_in_mujoco_index);
+                              # ours = waist, left arm, right arm (only for the simulator's stand-in / WBC receivers). NEVER ours on the robot.
+  walk_mode: 1                # SONIC planner speed ranges (localmotion_kplanner.hpp): 1 SLOW_WALK 0.1-0.8 m/s, 2 WALK 0.8-2.5, 3 RUN 2.5-7.5.
+                              # 1 needs vx cap <= 0.8, 2 needs vx cap >= 0.8 (refused at start otherwise); auto = 1/2 by speed (hysteresis)
+  min_walk_speed: 0.3         # m/s: the robot does not step below this (measured by the operator), so a command under it is sent as idle (dead band,
+                              # never raised: the obstacle guard's lower caps stay respected); the 1.5 m/s^2 ramp passes it in ~0.2 s
+  walk_hysteresis:            # DEFAULT ON since 2026-11-28 (SONIC command audit). From standing the speed must reach start_speed; once walking it
+    enabled: true             # follows the command down to continue_speed, below that IDLE; after IDLE start_speed again. Replaces the
+    start_speed: 0.3          # min_walk_speed dead band while enabled. Isaac: walking at 0.2 still moved (~0.10 m/s), <= 0.15 stood.
+    continue_speed: 0.1       # CAVEAT: on the real robot SONIC did NOT step below 0.3 m/s (Jetson session): the gantry step (checklist 6) on
+                              # Monday must confirm that 0.1-0.3 m/s keeps walking; if not, set continue_speed 0.3 (= the old dead band).
+    hold_s: 1.5               # minimum walk hold: for this long after a walk starts, a request that sags below continue_speed (but is not zero
+                              # and was not limited by the obstacle guard) keeps walking at continue_speed. Zero is never held. 0 = off.
+  walk_start_floor: true      # the supervisor's acceleration ramp starts a walk AT start_speed (0.3) instead of at 0.03 m/s (the ramp shapes only the
+                              # speed above it). Request below 0.3: starts at 0.3, then slows to the request. false = the old ramp from zero.
+  deploy_identity: proc        # P4 BLOCKER-A: bind the facing frame to the running deploy (pid + start time from /proc; the runtime container runs
+                              # with --pid host). A different / missing deploy refuses ARM. none = no check (NOT for the robot)
+  facing_state_path: ~/g1_runs/facing_state.json   # BLOCKER-1: the deploy's facing frame (IMU yaw at the policy's first start) across serve
+                              # restarts. Missing (first use, or the deploy was restarted): serve --groot --deploy-restarted after restarting the deploy
+  facing_resync: false        # OFF 2026-11-28 (sim p8: its budget fault tripped in normal walking and latched stand hold; to be fixed, then on again. Was: DEFAULT ON (user 2026-11-28; false = off-switch, the old open-loop hold). With it on: with no turn command (0.3 s after the last one, 3 s after ARM) the facing target approaches the
+                              # MEASURED heading (<= 1 rad/s) so SONIC no longer turns the standing robot toward a stale facing (sim gates p3). A leaky
+                              # budget faults to stand hold if the corrections keep going (wrong frame). Needs the IMU + facing_state_path.
+  stand_on_disarm: stream     # STAND HOLD: after STOP / disarm / fault the IDLE planner message is streamed at 20 Hz until re-arm (the robot keeps
+                              # standing under SONIC). burst = the old 1 s of IDLE, then silence (the deploy itself returns to IDLE after 1 s)
 nav_module: humanoid_arc_bme.onboard.nav.runtime_hook   # waypoint panel (humanoid_arc_bme/onboard/runtime/path_follow.py); null disables it
+obstacle_stage:               # command shaping from the 2026-11-28 SONIC command audit (the guard MODE stays ramp unless you add mode: stopdist;
+                              # config/obstacle_stopdist_example.yaml). SOFT cuts of a walk are held, HARD ones act at once: see docs/onboard.md
+  # STEER PASS (2026-11-29, stopdist mode only; NOT yet run on the robot / Isaac; default OFF). With true, a stop distance that is crossed by a cell
+  # the commanded walk direction no longer points at is not a stop: the swept body (steer_swept_half_m) along the commanded direction must have
+  # a free run >= d_stop + steer_extra_run_m, and a remembered point nearer than d_stop must be out of the swept body by the MEASURED turn
+  # (|rem*sin(turn + heading)| > memory_clear_lateral_m). The hard floor / brake distance stay HARD; the memory is never dropped.
+  steer_pass: false
+  steer_swept_half_m: 0.40
+  steer_extra_run_m: 0.25
+  walk_hold_s: 1.5            # no IDLE from a SOFT obstacle cause for this long after a walk started (0 = off)
+  cap_flip_ticks: 3           # a soft cap flip open -> 0 and 0 -> open must persist this many control ticks ...
+  cap_flip_s: 0.15            # ... and this long (HARD causes are never delayed)
+  hard_floor_m: 0.30          # HARD obstacle: nearest reading < max(this, brake distance + reaction travel at the speed + hard_margin_m)
+  hard_margin_m: 0.05
+  turn_memory_floor_m: 0.25   # slow turn with a remembered point 0.25-0.40 m ahead (live front clear): allowed for turn_memory_close_s in total
+  turn_memory_close_s: 15.0   # (deadlock fix 2026-11-28: remembered 0.3993 m vs the 0.40 m rule). 0 = the old rule: blocked below 0.40 m
+  memory_release_s: 3.0       # 2026-11-28 nav review: a remembered point is released when the LIVE reading stayed > memory_release_margin_m beyond it for
+  memory_release_margin_m: 0.15   # this long (0 = off) ...
+  memory_release_min_m: 0.40  # ... but ONLY if it is >= this far (camera blind_until ~0.38 m + 0.02): nearer, the camera cannot see a low box and the
+                              # lidar is blind inside ~1 m, so only the measured-turn release / back-away / operator CLEAR MEMORY frees it
+  memory_travel_gain: 0.75    # travel AWAY from / 'moved' for the release rules counts this share of the SENT command (SONIC walks ~0.77x)

@@ -119,16 +119,26 @@ def ros_subscribe(node: Any, type_name: str, topic: str, callback: Callable[[Any
     return node
 
 
+def lidar_pose_from_mount(xyz, roll_deg: float = 0.0, pitch_down_deg: float = 0.0, yaw_deg: float = 0.0) -> Pose:
+    """lidar -> body from a mount position and rotation (= sensors.mounts.lidar_pose_from_mount, re-exported here)."""
+    from humanoid_arc_bme.onboard.sensors.mounts import lidar_pose_from_mount as f
+
+    return f(xyz, roll_deg, pitch_down_deg, yaw_deg)
+
+
 class LivoxSource:
     """Newest Livox scan, converted to the body frame and randomly subsampled to at most `max_points` on arrival.
     The subscription callback runs on the ROS thread and `latest()` on the control loop; a lock guards the handoff.
     A malformed message is counted in `dropped` and the previous scan is kept (it ages out via `age`)."""
 
     def __init__(self, lidar_to_body: Pose, topic: str = "/livox/lidar", node: Any = None,
-                 clock: Callable[[], float] = time.monotonic, max_points: int = 20000, seed: int = 0):
+                 clock: Callable[[], float] = time.monotonic, max_points: int = 20000, seed: int = 0, mount_gate: Any = None):
+        """`lidar_to_body`: the full extrinsic (sensors/mounts.lidar_pose_from_mount; roll 180 for the inverted Mid-360). `mount_gate`
+        (sensors/lidar_mount_check.MountGate): scans are withheld until the standing-scan floor check passed (latest() stays None)."""
         if type(max_points) is not int or max_points < 1:
             raise ValueError("max_points: must be an int >= 1")
         self._pose = lidar_to_body
+        self.mount_gate = mount_gate
         self._clock = clock
         self._max_points = max_points
         self._rng = np.random.default_rng(seed)     # used only from the subscription callback (serial per node)
@@ -143,6 +153,8 @@ class LivoxSource:
         except ValueError:
             self.dropped += 1
             return
+        if self.mount_gate is not None and not self.mount_gate.offer(xyz):
+            return                                    # extrinsic not confirmed by the floor (yet): the lidar is not used
         if len(xyz) > self._max_points:
             keep = np.sort(self._rng.choice(len(xyz), self._max_points, replace=False))
             xyz = xyz[keep]

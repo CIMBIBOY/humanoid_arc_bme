@@ -65,15 +65,23 @@ def test_rear_without_rear_sensor_zero_even_when_front_is_fresh():
 
 
 def test_cap_scales_curve_together_and_blocks_inside_margin():
-    st = ObstacleStage(lambda d: 0.5 + 0.1 / 2 * 0.3 * 0 + 0.0, a_stop=0.3, d_margin=0.5)
+    st = ObstacleStage(lambda d: 0.5 + 0.1 / 2 * 0.3 * 0 + 0.0, a_stop=0.3, d_margin=0.5, turn_wz_max=0.0)   # the old rule
     assert st.apply((0.2, 0.0, 0.2)).cmd == (0.0, 0.0, 0.0) and st.last.reason == "blocked"
+    st = ObstacleStage(lambda d: 0.5, a_stop=0.3, d_margin=0.5)                  # 2026-11-27: translation stops, the turn is kept
+    assert st.apply((0.2, 0.0, 0.2)).cmd == (0.0, 0.0, 0.2) and st.last.reason == "turn_only" and st.last.scale == 0.0
+    st = ObstacleStage(lambda d: 0.42, a_stop=0.3, d_margin=0.5)                 # closer than the turn clearance: everything zero
+    assert st.apply((0.2, 0.0, 0.2)).cmd == (0.0, 0.0, 0.0) and st.last.reason == "blocked"
+    st = ObstacleStage(lambda d: 0.48, a_stop=0.3, d_margin=0.5)
+    assert st.apply((0.2, 0.0, 0.6)).cmd == (0.0, 0.0, 0.25)                    # turn capped at turn_wz_max
     st = ObstacleStage(lambda d: 0.5 + 0.0225 / 0.6 * 1, a_stop=0.3, d_margin=0.5)  # cap = sqrt(2*.3*.0375)=0.15
     res = st.apply((0.2, 0.0, 0.2))
     assert res.cmd[0] == pytest.approx(0.15) and res.cmd[2] == pytest.approx(0.15) and res.reason == "capped"
 
 
 def test_pure_turn_passes_with_healthy_sensor_blocked_with_dead_sensor():
-    assert ObstacleStage(lambda d: 0.0).apply((0, 0, 0.3)).cmd == (0, 0, 0.3)  # turn away from an adjacent obstacle
+    assert ObstacleStage(lambda d: 0.0, pure_turn_clearance=False).apply((0, 0, 0.3)).cmd == (0, 0, 0.3)  # the old rule
+    assert ObstacleStage(lambda d: 0.0).apply((0, 0, 0.3)).cmd == (0, 0, 0)    # review MEDIUM-3: something within 0.45 m: no turn
+    assert ObstacleStage(lambda d: 0.6).apply((0, 0, 0.3)).cmd == (0, 0, 0.3)  # clear of the turn sweep
     assert ObstacleStage(lambda d: None).apply((0, 0, 0.3)).cmd == (0, 0, 0)
 
 
@@ -91,7 +99,7 @@ def test_idempotent_with_second_application():
     r = random.Random(3)
     st = ObstacleStage(lambda d: r.choice([0.6, 0.8, 1.5, math.inf]))
     d = {1: 0.52, -1: 0.52}
-    st = ObstacleStage(lambda dr: d.get(dr))
+    st = ObstacleStage(lambda dr: d.get(dr), memory_s=0.0)    # the memory makes the stage stateful across calls (tested separately)
     for _ in range(200):
         c = rnd_cmd(r)
         once = st.apply(c).cmd

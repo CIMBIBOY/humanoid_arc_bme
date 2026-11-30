@@ -35,13 +35,28 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from humanoid_arc_bme.onboard.command.grammar import MAX_CHARS
-from humanoid_arc_bme.onboard.command.types import Command, Reject, Status, Stop, intent_of
+from humanoid_arc_bme.onboard.command.types import Command, Move, OpenDoor, Pick, Reject, Route, Status, Stop, intent_of
 from humanoid_arc_bme.onboard.stack import RobotStack, SensorFrame
 from humanoid_arc_bme.onboard.task.executor import FAILED, TaskStatus
 
 log = logging.getLogger(__name__)
 
 FAILED_AUTH_PER_S = 5
+def door_relaxations() -> list[str]:
+    """What a confirmed door task relaxes, read from the profile files themselves (never hard-coded)."""
+    try:
+        from humanoid_arc_bme.onboard.api.safety import load_limits
+        from humanoid_arc_bme.onboard.paths import CONFIG_DIR
+        from humanoid_arc_bme.onboard.skills.door import load_door_skill_config
+
+        vx, vy, wz = load_limits(CONFIG_DIR / "g1_limits_door.yaml").base_vel_max
+        mw = load_door_skill_config(CONFIG_DIR / "door_skill.yaml").min_walk_mps
+        speed = (f"base speed profile config/g1_limits_door.yaml (vx {vx:g}, vy {vy:g} m/s, wz {wz:g} rad/s; walk commands 0 or >= "
+                 f"{mw:g} m/s) for this task only")
+    except Exception as exc:  # noqa: BLE001 - shown to the operator: say what is unknown instead of guessing
+        speed = f"door speed profile (could not read it: {type(exc).__name__}; the task will refuse without it)"
+    return [speed, "the obstacle guard ignores the door leaf and the jamb edges (the door task's geometry) for this task only; "
+                   "anything else, including a person beside the frame, still stops the robot"]
 ID_MAX_CHARS = 64
 TAILSCALE_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 SECURITY_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -88,6 +103,18 @@ class StackCommandService:
                 return TaskStatus(state=FAILED, message="no sensor data: command not applied", command=intent_of(cmd))
             return self._stack.command(cmd, frame)
 
+    def update_route(self, cmd: Command, why: str = "", anchor=None) -> tuple[bool, str]:
+        """Seamless route swap (goal service replans): (True, "") or (False, reason); on False nothing changed and the caller stops + submits."""
+        with self._lock:
+            frame = self._frame_provider()
+            if frame is None:
+                return False, "no sensor data"
+            return self._stack.update_route(cmd, frame, why, anchor)
+
+    def can_swap_route(self) -> str:
+        with self._lock:
+            return self._stack.can_swap_route()
+
     def stop(self, why: str) -> None:
         with self._lock:
             self._stack.stop(why)
@@ -98,7 +125,11 @@ class StackCommandService:
             # RobotStack keeps the runner's safety level private and has no accessor for it.
             safety, reasons = self._stack.safety, self._stack.reasons
             return {"state": st.state, "phase": st.phase, "message": st.message, "command": st.command,
-                    "safety": safety, "reasons": list(reasons)}
+                    "safety": safety, "reasons": list(reasons), "guard": getattr(self._stack, "stop_detail", None),
+                    "avoid": getattr(self._stack.executor, "avoid_status", None),     # local avoidance: {state, side, bias, need_m, run, boxed, boxed_s, cell, ...}
+                    "route_swap": getattr(self._stack.executor, "last_swap", None),    # seamless replan: {t, why, n, pts, len_m, head_err, avoid_released}
+                    "stage_cut": getattr(self._stack.executor, "stage_cut", None),    # the obstacle stage holds the walk at zero: {reason, cut_s, cell}
+                    "nearest_cell": (getattr(self._stack, "stop_detail", None) or {}).get("nearest_cell")}   # navmap contract
 
     def scene(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -121,9 +152,16 @@ class _TextBody(BaseModel):
     text: StrictStr = Field(max_length=MAX_CHARS)
 
 
+class _RouteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    waypoints: list[list[float]] = Field(min_length=1, max_length=20)
+    frame: StrictStr = "start"
+
+
 class _IdBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: StrictStr = Field(min_length=1, max_length=ID_MAX_CHARS)
+    accept_relaxations: bool = False     # OpenDoor only: the operator accepts the skill-scoped profile shown at /api/command
 
 
 @dataclasses.dataclass(frozen=True)
@@ -217,7 +255,9 @@ class _Gateway:
 
 def _describe(cmd: Command) -> dict[str, Any]:
     """A JSON-ready view of a command: its intent name and its fields."""
-    return {"intent": intent_of(cmd), **dataclasses.asdict(cmd)}
+    d = dataclasses.asdict(cmd)
+    d.pop("relax", None)        # set only by Confirm (accept_relaxations), never by the sentence: not part of the command view
+    return {"intent": intent_of(cmd), **d}
 
 
 def _status_view(st: TaskStatus) -> dict[str, str]:
@@ -308,13 +348,39 @@ def create_app(service: CommandService, token: str, *, confirm_ttl_s: float = 20
         if isinstance(cmd, Status):
             return {"accepted": True, "executed": True, "command": _describe(cmd), "answer": service.status()}
         pending = gateway.store(body.text, cmd)
-        return {"accepted": True, "needs_confirm": True, "id": pending.id, "command": _describe(cmd),
-                "expires_in_s": confirm_ttl_s}
+        out = {"accepted": True, "needs_confirm": True, "id": pending.id, "command": _describe(cmd), "expires_in_s": confirm_ttl_s}
+        if isinstance(cmd, OpenDoor):
+            out["relaxations"] = door_relaxations() + ([f"reverse walking up to {cmd.rear_clear_m:g} m (capped at the door arc + margin), "
+                                                       "slow; the lidar costmap still stops for tall obstacles behind; "
+                                                       "LOW obstacles behind are NOT seen: you vouch for them"] if cmd.rear_clear_m else [])
+            out["confirm_with"] = {"id": pending.id, "accept_relaxations": True}
+        elif isinstance(cmd, (Move, Pick, Route)):
+            out["relaxations"] = ["walk at SONIC's minimum walking speed (executor.min_walk_mps, above the global S1 cap) for this command "
+                                  "only; the obstacle guard and the stop are unchanged"]
+            out["confirm_with"] = {"id": pending.id, "accept_relaxations": True}
+        return out
+
+    @app.post("/api/route", dependencies=auth)
+    def post_route(body: _RouteBody) -> dict[str, Any]:
+        """A walking route (waypoints, frame "start" or "map"): stored as the pending command like a sentence; runs after Confirm."""
+        _require_ready(service)
+        try:
+            cmd = Route(tuple(tuple(p[:2]) for p in body.waypoints if len(p) >= 2), body.frame)
+        except ValueError as exc:
+            return {"accepted": False, "reason": str(exc)}
+        pending = gateway.store(f"route {len(cmd.waypoints)} waypoints ({cmd.frame})", cmd)
+        return {"accepted": True, "needs_confirm": True, "id": pending.id, "command": _describe(cmd), "expires_in_s": confirm_ttl_s,
+                "relaxations": ["walk at SONIC's minimum walking speed (executor.min_walk_mps, above the global S1 cap) for this route "
+                                "only; the obstacle guard and the stop are unchanged"],
+                "confirm_with": {"id": pending.id, "accept_relaxations": True}}
 
     @app.post("/api/confirm", dependencies=auth)
     def post_confirm(body: _IdBody) -> dict[str, Any]:
         _require_ready(service)
         cmd = gateway.take(body.id)
+        if isinstance(cmd, (OpenDoor, Move, Pick, Route)):
+            cmd = dataclasses.replace(cmd, relax=bool(body.accept_relaxations))   # off unless accepted for THIS task
+            log.warning("door task confirmed, relaxations %s", "ACCEPTED" if cmd.relax else "declined")
         return {"executed": True, "status": _status_view(service.submit(cmd))}
 
     @app.post("/api/cancel", dependencies=auth)

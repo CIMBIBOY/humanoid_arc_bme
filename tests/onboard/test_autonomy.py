@@ -101,7 +101,7 @@ def test_disarm_cancels_the_task_and_rearming_does_not_resume_it(tmp_path):
     drive(rt, clock, auto, 1.0)
     rt.disarm("test")
     drive(rt, clock, auto, 0.5)
-    assert stack.stopped == ["disarmed"]
+    assert stack.stopped == ["disarmed (test)"]                       # the cause is in the status (R22 d)
 
 
 def test_a_stack_fault_cancels_the_task_and_zeroes_the_command(tmp_path):

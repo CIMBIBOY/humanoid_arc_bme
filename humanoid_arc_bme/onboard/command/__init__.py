@@ -9,10 +9,10 @@ come from the grammar.
 from .composite import CompositeParser, IntentClassifier
 from .grammar import DEFAULT_COLORS, DEFAULT_LABELS, MAX_CHARS, LocalGrammarParser
 from .resolve import VisibleObject, resolve_pick, summarize
-from .types import INTENTS, PLACE_SIDES, Command, CommandLimits, Move, Pick, Place, Reject, Status, Stop, Turn, intent_of
+from .types import DOOR_MODES, INTENTS, PLACE_SIDES, Command, CommandLimits, Move, OpenDoor, Pick, Place, Reject, Route, Status, Stop, Turn, intent_of
 
 __all__ = [
     "Command", "CommandLimits", "CompositeParser", "IntentClassifier", "DEFAULT_COLORS", "DEFAULT_LABELS", "INTENTS", "LocalGrammarParser", "MAX_CHARS",
-    "Move", "PLACE_SIDES", "Pick", "Place", "Reject", "Status", "Stop", "Turn", "VisibleObject", "intent_of",
+    "DOOR_MODES", "Move", "OpenDoor", "PLACE_SIDES", "Route", "Pick", "Place", "Reject", "Status", "Stop", "Turn", "VisibleObject", "intent_of",
     "resolve_pick", "summarize",
 ]

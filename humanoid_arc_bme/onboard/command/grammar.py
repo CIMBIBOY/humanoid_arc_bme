@@ -7,7 +7,9 @@ grammar does not accept is a `Reject` with a reason. Numbers are read from the s
 or angle above `CommandLimits` is rejected.
 
 Accepted examples: "go forward 2 meters", "walk 50 cm back", "move two meters to the left", "turn left 90 degrees",
-"turn around", "pick up the red cup", "grab a bottle", "put it down", "place it on the left", "stop", "what do you see".
+"turn around", "pick up the red cup", "grab a bottle", "put it down", "place it on the left", "stop", "what do you see",
+"open the door", "pull the door open", "push the door open". A door sentence must name the door; push / pull, when said, must agree
+with the operator's door task (the executor checks that).
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
-from .types import PLACE_SIDES, Command, CommandLimits, Move, Pick, Place, Reject, Status, Stop, Turn, intent_of
+from .types import PLACE_SIDES, Command, CommandLimits, Move, OpenDoor, Pick, Place, Reject, Status, Stop, Turn, intent_of
 
 MAX_CHARS = 300
 STOP_SCAN_CHARS = 100_000   # bound on the text scanned for a stop word (the scan is linear)
@@ -72,7 +74,10 @@ _VERB_ACTION = MappingProxyType({
     **dict.fromkeys(("turn", "rotate", "spin", "face"), "turn"),
     **dict.fromkeys(("pick", "grab", "grasp", "take", "get", "fetch", "lift", "bring"), "pick"),
     **dict.fromkeys(("put", "place", "set", "drop", "release", "lay"), "place"),
+    **dict.fromkeys(("open", "pull", "push"), "door"),
 })
+_DOOR_MODE_WORD = MappingProxyType({"pull": "pull", "push": "push"})
+_DOOR_WORDS = frozenset({"door", "doors"})
 _FILLER = frozenset({"a", "an", "the", "to", "by", "on", "onto", "it", "up", "down", "now", "just", "some",
                      "me", "and", "please", "this", "that"})
 _POLITE_WORDS = frozenset({"please", "robot", "hey"})
@@ -242,6 +247,8 @@ class LocalGrammarParser:
             return self._pick(tokens, text)
         if action == "place":
             return self._place(tokens, text)
+        if action == "door":
+            return self._door(tokens, text)
         return self._move(tokens, text)
 
     def parse(self, text: object) -> Command:
@@ -372,6 +379,37 @@ class LocalGrammarParser:
         if unknown:
             return _unknown(raw)
         return Pick(label=labels[0], color=colors[0] if colors else None)
+
+    def _door(self, tokens: list[str], raw: str) -> Command:
+        if _NEGATION & set(tokens):
+            return Reject("negated sentences are not accepted: say what you want done")
+        if not _DOOR_WORDS & set(tokens):
+            return Reject("open what? say: open the door")
+        modes = {_DOOR_MODE_WORD[t] for t in tokens if t in _DOOR_MODE_WORD}
+        if len(modes) > 1:
+            return Reject("push or pull, not both")
+        rear = None
+        rest: list[str] = []
+        i = 0
+        while i < len(tokens):                       # "rear clear 2 meters": the operator vouches for the space behind the robot
+            if tokens[i] == "rear":
+                if tokens[i + 1:i + 2] != ["clear"] or i + 2 >= len(tokens) or not _starts_amount(tokens[i + 2]):
+                    return Reject("say: rear clear <distance>, e.g. rear clear 2 meters")
+                value, unit, i = _read_measure(tokens, i + 2)
+                if unit not in _METRES:
+                    return Reject("rear clear: say metres or centimetres")
+                if rear is not None:
+                    return Reject("one rear distance at a time")
+                rear = value * _METRES[unit]
+                if not 0.0 < rear <= 5.0:
+                    return Reject("rear clear: more than 0 and at most 5 meters")
+                continue
+            rest.append(tokens[i])
+            i += 1
+        for tok in rest:
+            if tok not in _VERB_ACTION and tok not in _FILLER and tok not in _DOOR_WORDS:
+                return _unknown(raw)
+        return OpenDoor(next(iter(modes), None), rear)
 
     def _place(self, tokens: list[str], raw: str) -> Command:
         sides: list[str] = []

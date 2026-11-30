@@ -92,6 +92,14 @@ def redact_argv(argv) -> list[str]:
     return out
 
 
+def refuse_sim_only(acfg, path) -> None:
+    """The real-robot `serve --autonomy` must never start from a simulator-only config (top-level `sim_only: true`, written by the sim yaml generator).
+    The simulator session (isaac/session.py) does not go through here and loads such files normally."""
+    if isinstance(acfg, dict) and acfg.get("sim_only"):
+        raise SystemExit(f"serve --autonomy refused to start: {path} is marked sim_only: true (simulator-only settings, unverified on the robot). "
+                         f"Use config/autonomy.yaml.")
+
+
 class LanRefused(SystemExit):
     pass
 
@@ -147,11 +155,44 @@ def build_operator(args, clock=time.monotonic):
     else:
         controllers["vendor"] = lambda: VendorLocoController(make_loco_client(float(v.get("rpc_timeout_s", 0.25))), **vkw)
     if getattr(args, "groot", False):
-        from .groot_controller import FakeTransport, GrootPlannerController, ZmqPubTransport
+        from .groot_controller import FakeTransport, GrootPlannerController, ZmqPubTransport, deploy_start, find_deploy
 
         endpoint = (rcfg.get("groot") or {}).get("endpoint", "tcp://127.0.0.1:5556")
-        controllers["groot"] = lambda: GrootPlannerController(FakeTransport() if args.io == "fake" else ZmqPubTransport(endpoint),
-                                                              enabled=True, limits=limits)
+        ub_order = str((rcfg.get("groot") or {}).get("upper_body_order", "sonic"))   # the SONIC deploy reads its own slot order
+        if ub_order not in ("sonic", "ours"):
+            raise SystemExit(f"robot_runtime.yaml groot.upper_body_order: sonic | ours, not {ub_order!r}")
+        stand = str((rcfg.get("groot") or {}).get("stand_on_disarm", "stream"))       # stream: IDLE until re-arm (the robot keeps standing)
+        wm = (rcfg.get("groot") or {}).get("walk_mode", 1)                         # 1 | 2 | auto (SONIC speed ranges: see groot_controller)
+        wm = wm if wm == "auto" else int(wm)
+        if stand not in ("stream", "burst"):
+            raise SystemExit(f"robot_runtime.yaml groot.stand_on_disarm: stream | burst, not {stand!r}")
+        gc = rcfg.get("groot") or {}
+        # BLOCKER-1: the facing reference survives serve restarts in this file (the robot only; the fake IO has no deploy)
+        fpath = None if args.io == "fake" else str(Path(gc.get("facing_state_path", "~/g1_runs/facing_state.json")).expanduser())
+        di = str(gc.get("deploy_identity", "proc"))
+        if di not in ("proc", "none"):                   # any other value would silently disable the BLOCKER-A check
+            raise SystemExit(f"robot_runtime.yaml groot.deploy_identity: proc | none, not {di!r}")
+        try:                                    # MEDIUM-5: a wrong limits / walk-mode combination stops serve here, not at every tick
+            groot = GrootPlannerController(FakeTransport() if args.io == "fake" else ZmqPubTransport(endpoint),
+                                           enabled=True, limits=limits, upper_body_order=ub_order, stand_on_disarm=stand, walk_mode=wm,
+                                           min_walk_speed=float(gc.get("min_walk_speed", 0.0)), walk_hysteresis=gc.get("walk_hysteresis"),
+                                           facing_state_path=fpath, allow_walk_mode_2=bool(gc.get("allow_walk_mode_2", False)),
+                                           deploy_identity=(find_deploy if args.io != "fake" and di == "proc" else None),
+                                           deploy_age=(deploy_start if args.io != "fake" and di == "proc" else None),
+                                           identity_off=(args.io != "fake" and di == "none"),
+                                           facing_resync=bool(gc.get("facing_resync", False)))
+        except ValueError as e:
+            raise SystemExit(f"serve --groot refused to start: {e} (limits file {limits_path})")
+        if groot.identity_off:                           # P6 LOW-3: bench only, and loud about it
+            print("WARNING: groot.deploy_identity none: the SONIC deploy identity check is OFF (bench only). A restarted deploy is NOT "
+                  "detected; never use this configuration on the robot.", file=sys.stderr, flush=True)
+        # P6 MEDIUM-2: the obstacle memory's release-by-motion counts only speeds the robot really walks at (the controller's dead band;
+        # with walk_hysteresis the START speed); travel toward a remembered obstacle counts at any speed (obstacle_stage.move_eps_mps)
+        walk_min = max(0.3, float(groot.min_walk_speed or 0.0), groot.wh_start if groot.wh_enabled else 0.0)
+        if getattr(args, "deploy_restarted", False):
+            groot.confirm_deploy_restarted()
+        controllers.pop("vendor", None)         # with --groot the vendor controller is not selectable (MEDIUM-5)
+        controllers["groot"] = groot
     height = float(rcfg.get("policy_height", 0.78))
     for d in (list_policies(args.models) if args.models else []):
         controllers[f"policy:{d.name}"] = (lambda d=d: PolicyController(d, io, safety, height=height))
@@ -164,19 +205,45 @@ def build_operator(args, clock=time.monotonic):
     runlog = RunLog(run_dir, state_log_hz=float(rcfg.get("state_log_hz", 10.0)))
     sink = FoxgloveSink(port=args.foxglove) if args.foxglove is not None else None
     rt = OperatorRuntime(io, controllers, op, safety, runlog, sink=sink, cameras=cams, cfg=RuntimeConfig.from_dict(rcfg), shadow=shadow,
-                         nav=nav, default_controller="vendor", clock=clock)
+                         nav=nav, default_controller="groot" if getattr(args, "groot", False) else "vendor", clock=clock)
     rt._log_event("startup", {"argv": redact_argv(sys.argv), "io": args.io, "lan": args.lan, "allow_lowcmd": args.allow_lowcmd,
                               "nav": nav_why, "config_dir": str(cfg_dir), "limits_file": str(limits_path),
                               "limits_sha256": hashlib.sha256(limits_path.read_bytes()).hexdigest(),
                               "limits_validated": limits.validated_on_robot})
     rt.limits_path = limits_path
+    if getattr(args, "groot", False) and hasattr(rt.obstacle, "walk_min_mps"):
+        rt.obstacle.walk_min_mps = walk_min
+    if getattr(args, "groot", False) and controllers["groot"].identity_off:
+        rt._log_event("deploy_identity_off", {"warning": "groot.deploy_identity none: bench only"})
+    if getattr(args, "groot", False):                    # walk start at the controller's start speed, not at the 0.03 m/s ramp tick (2026-11-28)
+        g = controllers["groot"]
+        start = g.wh_start if g.wh_enabled else float(g.min_walk_speed or 0.0)
+        if (rcfg.get("groot") or {}).get("walk_start_floor", True) and start > 0.0:
+            rt.sup.ramp.start_floor = start
+    if hasattr(rt.obstacle, "cap_flip_ticks"):           # command shaping (2026-11-28): defaults on here; obstacle_stage: in the yaml overrides
+        from humanoid_arc_bme.onboard.nav.obstacle_stage import RECOMMENDED_CAP_FLIP_S, RECOMMENDED_CAP_FLIP_TICKS, RECOMMENDED_WALK_HOLD_S
+        rt.obstacle.cap_flip_ticks, rt.obstacle.cap_flip_s, rt.obstacle.walk_hold_s = (
+            RECOMMENDED_CAP_FLIP_TICKS, RECOMMENDED_CAP_FLIP_S, RECOMMENDED_WALK_HOLD_S)
+    if hasattr(rt.obstacle, "memory_confirm_frames"):     # memory glitch debounce (sim c2g 2026-11-28); obstacle_stage: in the yaml overrides
+        from humanoid_arc_bme.onboard.nav.obstacle_stage import RECOMMENDED_CONFIRM_FRAMES, RECOMMENDED_CONFIRM_S
+        rt.obstacle.memory_confirm_frames, rt.obstacle.memory_confirm_s = RECOMMENDED_CONFIRM_FRAMES, RECOMMENDED_CONFIRM_S
+    if rcfg.get("obstacle_stage"):                       # guard mode / turn clearances (default: the ramp mode as before)
+        from humanoid_arc_bme.onboard.nav.obstacle_stage import configure
+        try:
+            configure(rt.obstacle, rcfg["obstacle_stage"])
+        except (ValueError, TypeError) as e:
+            raise SystemExit(f"robot_runtime.yaml obstacle_stage: {e}")
+        rt._log_event("obstacle_stage_config", {"mode": rt.obstacle.mode, **{k: v for k, v in rcfg["obstacle_stage"].items()}})
     rt.autonomy = None
     if getattr(args, "autonomy", None):
         from .autonomy_main import build_autonomy, load_config
 
         acfg = load_config(args.autonomy)
+        refuse_sim_only(acfg, args.autonomy)
         rt.autonomy = build_autonomy(rt, acfg, controller=None)
         rt.autonomy_cfg = acfg
+        if nav is not None and hasattr(nav, "require_external_pose"):
+            nav.require_external_pose = True            # the localizer feeds the follower (autonomy loop); without it: stop, not dead-reckon
     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
     host = "0.0.0.0" if args.lan else "127.0.0.1"
     app = WebApp(rt, token, host=host, port=args.port if args.port is not None else int(rcfg.get("web_port", 8080)))
@@ -194,8 +261,15 @@ def _start_gateway(rt, args) -> str:
     loop.start()
     threading.Thread(target=serve_gateway, kwargs=dict(service=service, token=token, host=gw.get("host", "127.0.0.1"),
                                                        port=int(gw.get("port", 8090))), name="command-gateway", daemon=True).start()
+    tok_file = Path(rt.runlog.dir) / "gateway_token"
+    try:                                        # review LOW-7: the token goes to a 0600 file in the run dir, not to the console
+        tok_file.write_text(token)
+        os.chmod(tok_file, 0o600)
+        hint = f"token in {tok_file}"
+    except OSError:
+        hint = f"token ...{token[-4:]} (could not write {tok_file})"
     print(f"  autonomy ON. Arm in the UI, hold the HOLD input while a task runs; commands: command gateway on "
-          f"{gw.get('host', '127.0.0.1')}:{gw.get('port', 8090)} (token {token})", flush=True)
+          f"{gw.get('host', '127.0.0.1')}:{gw.get('port', 8090)} ({hint})", flush=True)
     return token
 
 
@@ -263,6 +337,8 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--token", default=None, help="serve: fixed token (default: random, printed)")
     ap.add_argument("--groot", action="store_true", help="serve: register the GR00T planner controller (the deploy runs with --input-type zmq_manager)")
+    ap.add_argument("--deploy-restarted", action="store_true", help="serve --groot: the SONIC deploy was (re)started for this session: the next "
+                    "ARM starts the policy and fixes a new facing reference (required when ~/g1_runs/facing_state.json is missing)")
     ap.add_argument("--autonomy", default=None, metavar="YAML", help="serve: run the autonomy stack from this config (config/autonomy.yaml); needs --groot for arm tasks")
     ap.add_argument("--allow-lowcmd", action="store_true", help="serve: create the gated rt/lowcmd path for the policy controller (Hold)")
     ap.add_argument("--config-dir", default=None)

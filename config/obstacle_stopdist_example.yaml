@@ -1,0 +1,25 @@
+# EXAMPLE (not the default): the "stopdist" obstacle guard mode for robot_runtime.yaml. Copy the block below into robot_runtime.yaml
+# (top level) for the Monday test. Shipped default: no `obstacle_stage` block = ramp mode, turn clearance 0.45 (unchanged).
+#
+# stopdist: the translation passes unchanged while the corridor reading d >= d_stop(v), and stops at once (IDLE, reason "stopdist") below
+# it; turning in place stays allowed while the front reading is >= turn_clearance_m.
+#   d_stop(v) = stop_table(v) + reaction_s * v + stop_margin_m      (reading = distance from the body axis)
+#   with THIS file:  0.3 m/s -> 0.162 + 0.12 + 0.15 = 0.432 m
+#                    0.4 m/s -> 0.196 + 0.16 + 0.15 = 0.506 m
+#                    0.5 m/s -> 0.337 + 0.20 + 0.15 = 0.687 m
+#   (the current ramp rule stops 0.3 / 0.4 / 0.5 m/s at readings 0.65 / 0.77 / 0.92 m)
+# Every number below is an ISAAC number (obstacle_measured_sim.md, gates/p5_b.json N=5 per speed, p5_a2.json N=1 per cell):
+# CONFIRM ON THE REAL ROBOT MONDAY before trusting it (docs/onboard.md "Obstacle guard mode stopdist").
+# WARNING: a smaller margin does NOT improve the head lidar's low-obstacle blind zone (a low box is seen only beyond ~0.6 m); the obstacle
+# memory is what protects there, in both modes.
+obstacle_stage:
+  mode: stopdist
+  stop_table:                      # (cmd speed m/s, stop travel m): worst of 5 per speed, worst of IDLE and the guard-style ramp stop
+    - [0.30, 0.162]                # Isaac number, confirm on the real robot Monday (IDLE worst 0.151, guard-style ramp worst 0.162)
+    - [0.40, 0.196]                # Isaac number, confirm on the real robot Monday (IDLE worst 0.151, ramp worst 0.196)
+    - [0.50, 0.337]                # Isaac number, confirm on the real robot Monday (IDLE worst 0.269, ramp worst 0.337)
+  reaction_s: 0.4                  # Isaac/design number (guard staleness 0.3 + a tick), confirm on the real robot Monday (scan age)
+  stop_margin_m: 0.15              # design margin, confirm on the real robot Monday
+  turn_clearance_m: 0.50           # Isaac number, confirm on the real robot Monday: zero contact at >= 0.40 front / 0.45 side
+                                   # (180 deg side turns with pelvis drift) + 0.05 margin; toward and away did NOT differ
+  # turn_clearance_away_m: 0.30    # NOT supported by the sim (away needed the same 0.45 as toward); leave unset (= turn_clearance_m)

@@ -35,7 +35,7 @@ STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.
 CTYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 MAX_BODY = 16 * 1024
 MAX_CONCURRENT = 8  # request threads handled at once (STOP exempt)
-RATE_PER_S = 40  # requests per second per client IP (one UI tab needs ~20: heartbeat 10, status 4, plots 2, camera 2...)
+RATE_PER_S = 60  # requests per second per client IP (one UI tab needs ~20: heartbeat 10, status 4, plots 2, camera 2...)
 AUTH_FAIL_PER_S = 5  # failed-auth requests per second per client IP
 CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
 
@@ -169,6 +169,8 @@ class WebApp:
             return 404, "text/plain", b"not found"
         if path == "/api/heartbeat":
             return self._json(rt.heartbeat(p, client=client))
+        if path == "/api/obstacle/clear_memory":
+            return self._json(rt.clear_obstacle_memory(str(p.get("confirm", "")), client=client))
         if path == "/api/arm/request":
             return self._json(rt.request_arm())
         if path == "/api/arm/confirm":

@@ -43,6 +43,20 @@ class NavSessionAdapter:
         c = self.s.tick(now, state)
         return (c.vx, c.vy, c.wz)
 
+    def external_pose(self, t: float, x: float, y: float, yaw: float) -> None:
+        """The localizer pose (autonomy loop, DLIO) for the session's odometry; a session without the hook ignores it."""
+        if hasattr(self.s, "external_pose"):
+            self.s.external_pose(t, x, y, yaw)
+
+    @property
+    def require_external_pose(self) -> bool:
+        return bool(getattr(self.s, "require_external_pose", False))
+
+    @require_external_pose.setter
+    def require_external_pose(self, on: bool) -> None:
+        if hasattr(self.s, "require_external_pose"):
+            self.s.require_external_pose = bool(on)
+
     def stop(self) -> None:
         self._pending, self._active = False, False
         self.s.stop()

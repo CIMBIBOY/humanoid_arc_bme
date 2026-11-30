@@ -95,7 +95,8 @@ def test_step_deadline_sends_idle_and_latches_fault():
     assert planners(tx)[-1]["mode"] == MODE_IDLE and "silent" in c.fault()
     n = len(tx.sent)
     c.pump(0.5)
-    assert len(tx.sent) == n  # stopped streaming: the deploy's own 1 s timeout is the second layer
+    assert len(tx.sent) == n + 1 and planners(tx)[-1]["mode"] == MODE_IDLE   # STAND HOLD: IDLE keeps streaming (2026-11-27)
+    assert c.stand_hold and c.status()["stand_hold"]
 
 
 def test_stream_rate_and_nonfinite_rejected():
@@ -179,7 +180,9 @@ def test_arm_targets_stay_inside_the_joint_range():
     for i in range(1, 400):
         c.step(i * 0.05, 0.05, st, (0.0, 0.0, 0.0))
     last = [d for d in planners(tx) if "upper_body_position" in d][-1]
-    for name, v in zip(UPPER_BODY_JOINTS, last["upper_body_position"]):
+    from humanoid_arc_bme.onboard.runtime.groot_controller import from_deploy_order
+
+    for name, v in zip(UPPER_BODY_JOINTS, from_deploy_order(last["upper_body_position"], c.upper_body_order)):   # slots -> joints
         lo, hi = LIM.joint_range(name)
         assert lo - 1e-6 <= v <= hi + 1e-6, (name, v)
 

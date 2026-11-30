@@ -12,7 +12,7 @@
 # - base_height is NOT set: the policy's trained height range is not written down anywhere read (UNKNOWN), so only the
 #   finiteness check applies and the height is fixed at robot_runtime.yaml policy_height.
 # Select it explicitly: `serve --limits g1_limits_firstwalk.yaml` (the startup event logs the file and its sha256).
-validated_on_robot: false` until step B3.3 has replaced these
+# `validated_on_robot: false` stays until step B3.3 has replaced these
 # values with the real robot's own limits. Joint position limits are the URDF's
 # (humanoid_arc_bme/robots/g1/g1_29dof_with_hand_only_kinematics.urdf); the safety layer
 # keeps `pos_margin_rad` inside them. Velocity, workspace and base values are the initial
@@ -99,9 +99,10 @@ operator:
   vy_max: 0.1             # m/s, absolute (protocol cap 0.1)
   wz_max: 0.3             # rad/s, absolute (protocol cap 0.3)
   accel:                  # ramp (rate limiter) on the operator command, per axis
-    vx: 0.5               # m/s^2
-    vy: 0.5               # m/s^2
-    wz: 1.0               # rad/s^2
+    vx: 1.5               # m/s^2 (UI-LAT 3: the start ramp was pure delay; SONIC needs ~0.8 s to start anyway)
+    vy: 1.5               # m/s^2
+    wz: 3.0               # rad/s^2
+    stop_factor: 3.0      # slowing toward zero at 3x the acceleration (as g1_limits.yaml)
   deadman_timeout_s: 0.3  # no UI heartbeat for longer than this while armed: command zero and disarm
   heartbeat_min_hz: 5.0   # arming refused below this measured heartbeat rate
   state_stale_s: 0.1      # robot state older than this while armed: command zero and disarm

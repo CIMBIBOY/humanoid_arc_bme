@@ -26,6 +26,7 @@ class Box:
     y0: float
     y1: float
     z1: float  # top height above ground (bottom is the floor)
+    z0: float = 0.0  # bottom height (0 = on the floor; > 0 = a floating box, e.g. the robot's own hand)
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,7 @@ def render(cfg, boxes=(), holes=(), pitch_j=0.0, roll_j=0.0, z_off=0.0, body_rot
             tw = (h.x1 - ox) / dx                           # far wall of the hole
             t = np.where(inside, np.where(floor_ok, tb, tw), t)
         for b in boxes:
-            lo = np.array([b.x0 - ox, b.y0 - oy, 0.0 - oz])
+            lo = np.array([b.x0 - ox, b.y0 - oy, b.z0 - oz])
             hi = np.array([b.x1 - ox, b.y1 - oy, b.z1 - oz])
             d = np.stack([dx, dy, dz])
             t0, t1 = np.zeros(xn.shape), np.full(xn.shape, np.inf)

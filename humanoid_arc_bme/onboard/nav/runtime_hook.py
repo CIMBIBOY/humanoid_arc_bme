@@ -86,6 +86,12 @@ class NavSession:
         self._plan = None
         self.last_cmd = BaseVelocity(0.0, 0.0, 0.0)
         self.external_fixes = 0
+        # Fail safe: with a localizer configured the follower must not run (or succeed) on dead reckoning of its own commands: under
+        # SONIC (which steps in place below ~0.3 m/s) it "arrived" after 0.25-0.34 m of a 1.0 m goal (Isaac S4). Set by the runtime
+        # when the autonomy stack (DLIO) is configured.
+        self.require_external_pose = False
+        self.fix_max_age_s = 0.5
+        self._last_fix_t = None
 
     # ---------------------------------------------------------------- operator API (JSON in)
     def load(self, spec: dict) -> dict:
@@ -116,11 +122,17 @@ class NavSession:
         """A pose in the odom frame from LiDAR odometry / the vendor / a marker fix."""
         self.odom.fix(t, Pose2D(x, y, yaw))
         self.external_fixes += 1
+        self._last_fix_t = t
 
     # ---------------------------------------------------------------- loop
     def tick(self, now: float, state=None) -> BaseVelocity:
         if state is not None and self.use_imu_yaw:
             self.dr.set_yaw(yaw_from_quat(state.imu.quat))
+        if self.require_external_pose and self.follower.state not in ("IDLE", "SUCCEEDED", "FAILED", "STOPPED") and (
+                self._last_fix_t is None or not (0.0 <= now - self._last_fix_t <= self.fix_max_age_s)):
+            self.follower._fail("no_external_pose")      # localizer silent / unhealthy: stop, never dead-reckon to "SUCCEEDED"
+            self.last_cmd = BaseVelocity(0.0, 0.0, 0.0)
+            return self.last_cmd
         self.last_cmd = self.follower.step(now)
         return self.last_cmd
 

@@ -61,6 +61,14 @@ class SensorHub:
             self._prev = (est.stamp, x, y)
         return self._speed
 
+    @staticmethod
+    def _yaw_rate(state) -> float | None:
+        try:
+            g = float(state.imu.gyro[2])
+            return g if math.isfinite(g) else None
+        except Exception:  # noqa: BLE001 - no IMU rate: the settle gate falls back to the localizer
+            return None
+
     def frame(self, now: float, state, safe: bool = True) -> SensorFrame | None:
         """The newest consistent frame at `now`, or None when the camera or the state is missing."""
         rgb, depth = self.camera.latest()
@@ -69,4 +77,5 @@ class SensorHub:
         est = self.localizer.estimate(now) if self.localizer is not None else None
         roll, pitch = roll_pitch(state.imu.quat)
         lidar = self.lidar.latest() if self.lidar is not None else None
-        return SensorFrame(now, depth, rgb, lidar, est, roll, pitch, self._joints(state), self._measure_speed(est), safe)
+        return SensorFrame(now, depth, rgb, lidar, est, roll, pitch, self._joints(state), self._measure_speed(est), safe,
+                           joints_stamp=float(state.stamp), yaw_rate=self._yaw_rate(state))   # NB same clock as `now` assumed (checked in stack._camera_in_body)

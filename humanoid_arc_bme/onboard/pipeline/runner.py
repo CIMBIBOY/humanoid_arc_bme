@@ -79,7 +79,8 @@ import numpy as np
 from humanoid_arc_bme.onboard.nav.obstacle import SpeedSeparationGuard
 from humanoid_arc_bme.onboard.pipeline.perception.costmap import CostmapConfig, LocalCostmap
 from humanoid_arc_bme.onboard.pipeline.perception.ground import analyze_corridor, fit_ground, gravity_align
-from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame, lidar_clearance, self_exclusion_keep
+from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame, lidar_clearance, self_exclusion_keep, self_points_keep
+from humanoid_arc_bme.onboard.pipeline.perception.skill_exemption import exempt_mask, rear_stop_distance
 from humanoid_arc_bme.onboard.pipeline.interfaces import DepthFrame, GraspCandidate
 from humanoid_arc_bme.onboard.validation import is_num as _is_num
 from humanoid_arc_bme.onboard.pipeline.perception.pose_gate import PoseGate
@@ -127,19 +128,109 @@ class PipelineRunner:
         self._stamp_fault = False               # latched by a bad finite stamp; cleared only by reset()
         self._ev: list[dict] = []               # events of the tick in progress
         self._lidar_res = None
+        self._exempt = None
+        self._exempt_pose = None
+        self._exempt_removed, self._rear_ok, self._rear_d = 0, False, None
 
     def _make_guard(self):
         return SpeedSeparationGuard(lambda d: self._dist if d > 0 else None, a_stop=self.cfg.a_stop,
                                     d_margin=self.cfg.d_margin, require_sensor=True)
 
+    # tick reasons that do NOT make the distance itself invalid (the distance was measured; these are about the command)
+    _MEASURED_OK = frozenset({"speed_capped", "obstacle_stop", "turn_only", "hold", "rear_blocked", "reverse_unsensed", "bad_command",
+                              "scheduler_failed"})
+
     def clearance_ahead(self, now: float, max_age_s: float = 0.5) -> float | None:
         """Distance (m) to the nearest obstacle ahead as of the last accepted tick, for a consumer outside the runner (the runtime's
-        obstacle stage on manual driving). inf = nothing in range; 0.0 = a fail-closed condition (no ground, no pose, bad frame);
-        None = no reading: the runner has not ticked yet, its stamps are faulted, or the last tick is older than `max_age_s` at `now`."""
-        last = self._last_stamp
-        if last is None or self._stamp_fault or not (0.0 <= now - last <= max_age_s):
+        obstacle stage on manual driving). inf = nothing in range; 0.0 = a MEASURED obstacle at the body (costmap/inflation, camera).
+        None = no valid reading (fail closed; `clearance_why(now)` says why): not ticked yet, faulted stamps, the last tick older than
+        `max_age_s`, or the last tick's distance was a fail-closed value (no depth, stale depth, no ground, costmap unhealthy, no pose, ...).
+        2026-11-28 (sim c2g f1/f2): those fail-closed ticks used to return 0.0 as if measured; the runtime stage's obstacle memory then
+        latched 0.0 (it only re-arms with a nearer reading and expires only after walking), so forward motion stayed blocked with the
+        stack 'ok' and no reason."""
+        return None if self.clearance_why(now, max_age_s) else self._dist
+
+    def local_cells(self, max_x: float = 1.6, max_y: float = 1.5, fresh: bool = True):
+        """Occupied (un-inflated) cost-map cell centres ahead as (N, 2) body-frame xy for the local avoidance (0 < x <= max_x, |y| <= max_y),
+        the same cells the guard's footprint corridor reads (stale near-field cells excluded as there). None = no healthy map (never
+        updated or the newest update is older than the map's max age): the caller must not steer on it AND must not treat it as free.
+        fresh=True (default, the steering view of LocalAvoid) applies avoid_fresh_s; fresh=False is the UNFILTERED view (every occupied cell of the
+        map memory) that the obstacle stage's swept_run needs: a stale but real cell must still count for a stop distance."""
+        cm = self.costmap
+        stamp = self._last_stamp
+        if stamp is None or cm._latest is None or not cm.healthy(stamp):
             return None
-        return self._dist
+        key = (cm._latest, max_x, max_y, self.cfg.avoid_fresh_s if fresh else 0.0)
+        cache = getattr(self, "_cells_cache", None)
+        if cache is not None and cache[0] == key:
+            return cache[1]
+        occ = cm.occupied()
+        if fresh and self.cfg.avoid_fresh_s > 0.0:
+            occ = occ & ((cm._latest - cm._last_seen) <= self.cfg.avoid_fresh_s)       # only cells seen lately: the memory smears while the robot moves
+        if self.cfg.near_fresh_radius_m > 0.0:
+            occ = occ & ~cm.fresh_near_mask(self.cfg.near_fresh_radius_m)
+        rows = np.nonzero((cm._cx > 0) & (cm._cx <= max_x))[0]
+        cols = np.nonzero(np.abs(cm._cy) <= max_y)[0]
+        ii, jj = np.nonzero(occ[np.ix_(rows, cols)])
+        out = np.stack([cm._cx[rows[ii]], cm._cy[cols[jj]]], axis=1) if len(ii) else np.zeros((0, 2))
+        self._cells_cache = (key, out)
+        return out
+
+    def set_carry(self, on: bool) -> None:
+        """An object is held (True) / not (False): the footprint corridor grows by cfg.carry_extra_half_width_m (footprint mode)."""
+        self._carry = bool(on)
+
+    def footprint_half_width(self) -> float:
+        return self.cfg.footprint_half_width_m + (self.cfg.carry_extra_half_width_m if getattr(self, "_carry", False) else 0.0)
+
+    def nearest_y(self):
+        """Body y (m) of the nearest occupied cell inside the footprint corridor (mean of the cells of that row), None if there is none /
+        no healthy map. Lets the obstacle stage remember WHERE a latched reading was (steer_pass)."""
+        cells = self.local_cells()
+        if cells is None or len(cells) == 0:
+            return None
+        hw = self.footprint_half_width()
+        cells = cells[np.abs(cells[:, 1]) <= hw]
+        if len(cells) == 0:
+            return None
+        x0 = cells[:, 0].min()
+        return float(cells[cells[:, 0] <= x0 + 0.03, 1].mean())
+
+    def swept_run(self, now: float, theta: float, half_width: float, max_len: float):
+        """Free run (m) along body direction theta in a corridor of +-half_width, from the live cost-map cells plus the lidar's nearest hit;
+        None = unknown (no valid reading, an unhealthy map, or a live source that cannot be placed sideways): the obstacle stage then keeps
+        its stop. Used ONLY to let the stage pass a stop distance that the commanded direction no longer points at."""
+        if self.clearance_why(now):
+            return None
+        cells = self.local_cells(max(1.6, max_len + 0.2), 1.5, fresh=False)      # safety path: stale-but-real cells still count
+        if cells is None:
+            return None
+        from humanoid_arc_bme.onboard.nav.local_avoid import free_run
+        parts = getattr(self, "_parts", None) or {}
+        if self.cfg.camera_obstacles:                        # a camera distance has no sideways position: cannot be placed
+            cam = parts.get("camera_obstacle")
+            if cam == "inf" or cam is None:
+                pass
+            else:
+                return None
+        lid = parts.get("lidar")
+        if lid is not None and lid != "inf":
+            hit = parts.get("lidar_hit")
+            if hit is None:
+                return None
+            cells = np.vstack([cells, np.asarray(hit[:2], dtype=float).reshape(1, 2)])
+        return free_run(cells, theta, half_width, max_len)
+
+    def clearance_why(self, now: float, max_age_s: float = 0.5) -> str | None:
+        """Why clearance_ahead(now) is None, or None when it is a valid reading."""
+        last = self._last_stamp
+        if last is None:
+            return "runner has not ticked"
+        if self._stamp_fault:
+            return "runner bad_stamp latched"
+        if not (0.0 <= now - last <= max_age_s):
+            return f"runner reading stale ({now - last:.2f} s)"
+        return getattr(self, "_clear_why", None)
 
     def reset(self) -> None:
         """Supported entry after a relocalisation, localizer/clock restart or a latched `bad_stamp`. Clears the
@@ -158,7 +249,11 @@ class PipelineRunner:
         self._lidar_res = None
         self._last_stamp = None
         self._stamp_fault = False
+        self._clear_why = None
+        self._g_state = {"bad": 0, "good": 0, "failed": False}
+        self._g_last = None
         self._approach = False
+        self._exempt = None
         self._plane_mem = None
         self._floor_seen = None
 
@@ -174,6 +269,23 @@ class PipelineRunner:
             self._sched_fault = True
             self._pending.append({"event": "scheduler_failed", "phase": phase, "error": type(exc).__name__})
             return False
+
+    def set_skill_exemption(self, ex) -> None:
+        """A running skill task's exemption (pipeline/perception/skill_exemption.py), or None. Set by the stack every tick from the
+        executor; cleared by reset(). Without one the runner behaves exactly as before."""
+        if (ex is None) != (getattr(self, "_exempt", None) is None) or (ex is not None and ex.task_id != self._exempt.task_id):
+            self._pending.append({"event": "skill_exemption", "task_id": None if ex is None else ex.task_id,
+                                  "zones": 0 if ex is None else len(ex.zones), "rear_allowed": bool(ex is not None and ex.rear_allowed)})
+        self._exempt = ex
+
+    def _exempt_keep(self, pts, pose_est):
+        ex = getattr(self, "_exempt", None)
+        if ex is None or pose_est is None or not getattr(pose_est, "healthy", False):
+            return pts
+        pose = (pose_est.pose.position[0], pose_est.pose.position[1], pose_est.pose.yaw())
+        keep = exempt_mask(pts, pose, ex)
+        self._exempt_removed += int((~keep).sum())
+        return pts[keep]
 
     def set_approach(self, on: bool) -> None:
         """Approach mode (the executor sets it only while walking up to an object it is about to pick): the obstacle stop
@@ -217,15 +329,24 @@ class PipelineRunner:
         self._lidar_res = None
         prior_hard_hold = self._hard_hold_left > 0
         try:
+            self._exempt_removed, self._rear_ok, self._rear_d = 0, False, None
+            self._stop_detail = None
             stamp, cmd_in = self._validate(inp, reasons)
+            self._tick_stamp = stamp
             pose_est = self._stage(times, "pose", self._pose_stage, inp, stamp, reasons) if stamp == stamp else None
             cap = math.inf
             if stamp == stamp:
                 clearance, cap = self._stage(times, "depth", self._depth_stage, inp, stamp, reasons, times, pose_est)
                 if cmd_in is not None and not reasons:
                     tight = self._limit(cmd_in, cap)
-                    if cmd_in[0] < 0.0:
-                        reasons.append("reverse_unsensed")
+                    ex = getattr(self, "_exempt", None)
+                    if cmd_in[0] < 0.0 and ex is not None and ex.rear_allowed and self._rear_ok:
+                        sp = math.hypot(cmd_in[0], cmd_in[1])           # reverse under a skill permit: rear corridor clear (lidar costmap)
+                        k = min(1.0, ex.rear_speed_max / sp) if sp > 0 else 1.0
+                        tight = (cmd_in[0] * k, cmd_in[1] * k, cmd_in[2] * k)
+                        slow = slow or k < 1.0
+                    elif cmd_in[0] < 0.0:
+                        reasons.append("rear_blocked" if (ex is not None and ex.rear_allowed) else "reverse_unsensed")
                     elif tight != tuple(cmd_in):
                         slow = True
                         reasons.append("speed_capped")
@@ -275,7 +396,13 @@ class PipelineRunner:
         for e in events:
             self._events.append(e)
         self._tick += 1
-        return TickOutput(cmd, SafetyStatus(level, tuple(reasons)), clearance, cands, events, self._lidar_res)
+        if stamp == stamp:                                     # this tick's distance: measured, or a fail-closed value (see clearance_ahead)
+            faults = [r for r in reasons if r not in self._MEASURED_OK]
+            self._clear_why = ("fail-closed: " + ", ".join(dict.fromkeys(faults))) if faults else None
+        sd = getattr(self, "_stop_detail", None) if "obstacle_stop" in reasons else None
+        if sd is not None:
+            sd = {**sd, "turn_allowed": "turn_only" in reasons}
+        return TickOutput(cmd, SafetyStatus(level, tuple(reasons)), clearance, cands, events, self._lidar_res, sd)
 
     def _turn_wz(self, wz: float, stamp: float) -> float | None:
         """wz for the turn-in-place exception, or None when it is not allowed. Called only when `obstacle_stop` is
@@ -306,16 +433,38 @@ class PipelineRunner:
         except Exception:  # noqa: BLE001 - fail closed
             return None
 
-    def _limit(self, cmd, cap):
-        """Clamp to the absolute envelope, then apply the obstacle cap to the planar speed hypot(vx, vy) by scaling
-        vx, vy and wz together. Never increases a component; invalid cap -> zeros; cap 0 -> zeros (incl. wz)."""
+    def set_speed_permit(self, permit) -> None:
+        """A running skill task's permit (api/skill_permit.py) or None. While it is set and unexpired (checked against each tick's
+        stamp), the absolute envelope is the permit's (vx_max forward, -vx_min reverse, vy_max, wz_max), never above the hard ceilings
+        and never below this config's own limits; without it the config's max_vx/max_vy/max_wz apply exactly as before."""
+        self._speed_permit = permit
+
+    def _envelope(self, stamp):
         c = self.cfg
-        vx = max(-c.max_vx, min(c.max_vx, cmd[0]))
-        vy = max(-c.max_vy, min(c.max_vy, cmd[1]))
-        wz = max(-c.max_wz, min(c.max_wz, cmd[2]))
+        p = getattr(self, "_speed_permit", None)
+        if p is None or (stamp == stamp and p.expired(stamp)) or p.problems():
+            return c.max_vx, c.max_vx, c.max_vy, c.max_wz
+        from humanoid_arc_bme.onboard.api.skill_permit import HARD_BASE_MAX, HARD_REAR_SPEED
+        fwd = max(c.max_vx, min(p.vx_max, HARD_BASE_MAX[0]))
+        rev = max(c.max_vx, min(-p.vx_min, HARD_REAR_SPEED)) if p.vx_min < 0 else c.max_vx
+        return fwd, rev, max(c.max_vy, min(p.vy_max, HARD_BASE_MAX[1])), max(c.max_wz, min(p.wz_max, HARD_BASE_MAX[2]))
+
+    def _limit(self, cmd, cap):
+        """Clamp to the absolute envelope (the config's, or an active skill permit's), then apply the obstacle cap to the planar speed
+        hypot(vx, vy) by scaling vx, vy and wz together. Never increases a component; invalid cap -> zeros; cap 0 -> zeros (incl. wz)."""
+        fwd, rev, mvy, mwz = self._envelope(getattr(self, "_tick_stamp", math.nan))
+        vx = max(-rev, min(fwd, cmd[0]))
+        vy = max(-mvy, min(mvy, cmd[1]))
+        wz = max(-mwz, min(mwz, cmd[2]))
+        sp = math.hypot(vx, vy)
+        if cap == cap and cap <= 0.0 and sp < 1e-9 and wz != 0.0:
+            # R27: a PURE turn does not move toward the obstacle the cap is about; scaling it by a zero cap zeroed every in-place turn of a
+            # Route next to a wall (the robot sat in 'turn' with [0, 0, 0]). It gets the turn-in-place rule instead: allowed only with no raw
+            # costmap cell / remembered obstacle within turn_clearance_m, at most turn_wz.
+            t = self._turn_wz(wz, getattr(self, "_tick_stamp", math.nan))
+            return ZERO if t is None else (0.0, 0.0, t)
         if not (cap == cap) or cap <= 0.0:   # NaN, zero or negative cap
             return ZERO
-        sp = math.hypot(vx, vy)
         if sp > cap:
             k = cap / sp
             vx, vy, wz = vx * k, vy * k, wz * k
@@ -387,10 +536,26 @@ class PipelineRunner:
         valid_fraction = float(np.count_nonzero(~np.isnan(d) & (d > 0))) / d.size
         pts = depth_to_points(fd, max_range=c.points_max_range, stride=c.points_stride)
         aligned = gravity_align(pts, inp.roll, inp.pitch)
+        self._exempt_pose = pose_est
+        aligned = self._exempt_keep(aligned, pose_est)      # skill permit only: the door leaf and its jamb posts (never anything else),
+                                                            # removed before the floor fit (a door filling the view must not fail it)
         plane = fit_ground(aligned, min_inlier_frac=c.approach_ground_frac) if self._approach else fit_ground(aligned)
         plane = self._plane_with_memory(plane, stamp, pose_est)
         if c.camera_self_radius_m > 0.0:                    # the robot's own feet, legs and hands in a down-tilted view (see RunnerConfig)
             aligned = aligned[self_exclusion_keep(aligned, plane, c.camera_self_radius_m)]
+        if c.camera_self_box is not None and len(aligned) and not self._approach:
+            # the arms in SONIC's default pose (sim P4 click-to-go): a fixed body box. NOT in approach mode (P6 MEDIUM-4): docking at a table
+            # the edge / shelf is exactly in the box and nothing else sees x < 0.4 m there; the arm skeleton mask (measured joints) applies
+            x0, x1, yh, z0, z1 = c.camera_self_box
+            hz = plane.height(aligned) if plane is not None else aligned[:, 2]
+            if c.costmap_floor_relative and plane is not None:
+                hz = np.minimum(hz, aligned[:, 2])           # the SAME height the costmap uses (sim c2g_n_b: hand points 0.84-0.86 m by
+                                                             # the costmap's min() height were above 0.9 by the fitted floor: not masked)
+            inside = (aligned[:, 0] >= x0) & (aligned[:, 0] <= x1) & (np.abs(aligned[:, 1]) <= yh) & (hz >= z0) & (hz <= z1)
+            aligned = aligned[~inside]
+        sp = getattr(inp, "self_points", None)
+        if c.camera_arm_radius_m > 0.0 and sp is not None and len(sp) and len(aligned):     # the arms, from the measured joints (R22 b)
+            aligned = aligned[self_points_keep(aligned, gravity_align(sp, inp.roll, inp.pitch), c.camera_arm_radius_m)]
         cl = analyze_corridor(aligned, plane, corridor_half_width=c.corridor_half_width, max_range=c.max_range,
                               valid_fraction=valid_fraction, min_valid_fraction=c.min_valid_fraction)
         lres, laligned = self._lidar_stage(inp, stamp, reasons, plane)
@@ -399,27 +564,95 @@ class PipelineRunner:
         # costmap: same points (gravity-aligned so z is height above the floor), plus the lidar's, stop if unhealthy
         t0 = self._clock()
         try:
-            self.costmap.update(aligned if laligned is None else np.vstack([aligned, laligned]), stamp)
+            use_cam = c.camera_obstacles or self._approach
+            cam_pts = aligned if use_cam else aligned[:0]                   # camera_obstacles False: the cost map holds lidar points only
+            cloud = cam_pts if laligned is None else np.vstack([cam_pts, laligned])
+            src = np.zeros(len(cloud), dtype=np.int8)                       # 0 camera, 1 lidar (for the stop detail)
+            if laligned is not None:
+                src[len(cam_pts):] = 1
+            if c.costmap_floor_relative and plane is not None and len(cloud):
+                # an obstacle must stand above the floor by BOTH references: the frame's fitted floor and the IMU/pelvis-referenced one
+                # (a misfit of either alone - floor mostly out of view, a tilted camera - no longer lifts floor points into the band)
+                cloud = np.column_stack([cloud[:, 0], cloud[:, 1], np.minimum(plane.height(cloud), cloud[:, 2])])
+            if c.costmap_min_obstacle_z_m > 0.0 and len(cloud):
+                keep = cloud[:, 2] >= c.costmap_min_obstacle_z_m                # R22 (a): floor-level points are not obstacles anywhere
+                cloud, src = cloud[keep], src[keep]
+            if c.near_body_min_z_m > 0.0 and len(cloud):
+                near_low = (np.hypot(cloud[:, 0], cloud[:, 1]) <= c.near_body_radius_m) & (cloud[:, 2] < c.near_body_min_z_m)
+                cloud, src = cloud[~near_low], src[~near_low]
+            self.costmap.update(cloud, stamp)
+            self._cm_cloud, self._cm_src = cloud, src
         except Exception:  # noqa: BLE001
             reasons.append("costmap_update_failed")
         healthy = self.costmap.healthy(stamp)
-        near = self.costmap.nearest_obstacle(c.corridor_half_width, c.max_range) if healthy else 0.0
+        if not healthy:
+            near = 0.0
+        elif c.costmap_corridor == "footprint":
+            ign = self.costmap.fresh_near_mask(c.near_fresh_radius_m) if c.near_fresh_radius_m > 0.0 else None
+            raw = self.costmap.nearest_raw(self.footprint_half_width(), c.max_range, ignore=ign)
+            # REFERENCE POINTS (2026-11-28 nav review fix 1): camera distance_positive, lidar distance and this cost-map term are all
+            # distances AHEAD from the body AXIS (body-frame x of the obstacle's nearest point / cell). The stage's d_stop and hard floor are
+            # applied to that same axis distance for every source. The cost map only knows the 5 cm cell, so the cell's NEAR EDGE
+            # (centre - resolution/2) is the lower bound of the real distance (never reads farther than the obstacle is). Before this fix
+            # the term was also reduced by the inflation radius (0.30 m, "distance to the inflated edge"): a wall at 0.73 m read 0.43 and
+            # stopped the robot there while a camera/lidar wall stopped it at 0.43 m. footprint_subtract_inflation=True restores that.
+            if raw is None:
+                near = None
+            else:
+                near = raw - 0.5 * self.costmap.cfg.resolution
+                if c.footprint_subtract_inflation:
+                    near -= self.costmap.cfg.inflation_radius
+                near = max(0.0, near)
+        else:
+            near = self.costmap.nearest_obstacle(c.corridor_half_width, c.max_range)
         if self._approach and healthy:
             near = None             # approach mode: the inflated costmap distance is replaced by the raw distance below
+        ex = getattr(self, "_exempt", None)
+        if ex is not None and ex.rear_allowed and lres is not None and healthy:
+            self._rear_d = self.costmap.sector_min_distance(-1, ex.rear_half_width_m, ex.rear_range_m, 0.15)
+            self._rear_ok = self._rear_d > rear_stop_distance(ex, c.a_stop)
+        if ex is not None:
+            self._ev.append({"event": "skill_exempt", "task_id": ex.task_id, "removed_points": self._exempt_removed,
+                             "rear_d": None if self._rear_d is None else (None if math.isinf(self._rear_d) else round(self._rear_d, 3)),
+                             "rear_ok": self._rear_ok})
+        cell_diag = None
+        if healthy and near is not None and near < c.max_range:
+            cell_diag = self._nearest_cell_diag(getattr(self, "_cm_cloud", aligned), near)   # the heights the costmap used
+            self._ev.append(cell_diag)
         times["costmap"] = (self._clock() - t0) * 1e3
         if not healthy and "costmap_update_failed" not in reasons:
             reasons.append("costmap_unhealthy")
-        if not cl.ground_ok:
-            reasons.append("ground_not_ok")
+        ground_ok, grace_d = self._ground_gate(cl.ground_ok, stamp)
+        if not ground_ok:
+            # 2026-11-28 (sim p6): the camera floor-fit gate flapped and every flap stopped the walk (cmd 0 -> IDLE -> restart at the 0.3 m/s
+            # floor = a walk-start transient, the tilt trips and the stop-and-go). With camera_obstacles False the camera no longer measures
+            # drops or obstacles, so a missed floor fit must not stop the robot: it only means the plane memory (_plane_with_memory) is used.
+            # The tick still reports it (ground_diag / events); approach mode and camera_obstacles True keep the old fail-closed stop.
+            self._ground_soft = not (c.camera_obstacles or self._approach)
+            if not self._ground_soft:
+                reasons.append("ground_not_ok")
+        else:
+            self._ground_soft = False
         # distance: min of positive/negative clearance and the costmap's nearest cell; NaN -> 0
         # NaN is checked explicitly: min() with a NaN is order dependent and could drop it.
         dneg = self._blind_floor_ok(cl, stamp, pose_est)
         geo_parts = (cl.distance_positive, dneg)
         geo = 0.0 if any(v != v for v in geo_parts) else min(geo_parts)
+        if grace_d is not None:
+            geo = grace_d          # a single missed floor fit inside the hysteresis: the last good distance, shrunk by max_vx * elapsed
+        if not (c.camera_obstacles or self._approach):
+            geo = math.inf          # lidar + cost map only (see RunnerConfig.camera_obstacles); the floor gate above still applies
         dist = min(geo, math.inf if near is None else near)
         dist = 0.0 if lidar_d != lidar_d else min(dist, lidar_d)   # fused: lidar only tightens (min), NaN -> 0
         dist = 0.0 if dist != dist else float(dist)
         self._dist = self._remember(dist, geo, cl, stamp, pose_est, lres) if (cl.ground_ok and pose_est is not None) else dist
+        if cl.ground_ok and ground_ok:
+            self._g_last = (self._dist, stamp)
+        def _r(v):
+            return None if v is None or v != v else ("inf" if math.isinf(v) else round(float(v), 3))
+        self._parts = {"camera_obstacle": _r(cl.distance_positive), "camera_drop": _r(dneg), "costmap": _r(near), "lidar": _r(lidar_d),
+                       "result": _r(self._dist), "lidar_hit": None if lres is None or lres.nearest_xy is None
+                       else [round(float(v), 3) for v in lres.nearest_xy], "grace": grace_d is not None}
         if self._approach:
             # stop at raw clearance `approach_clearance_m` instead of robot radius + d_margin: the guard's own formula then
             # gives cap 0 exactly there. Drops (distance_negative), the lidar and a failed costmap still stop the robot.
@@ -427,11 +660,80 @@ class PipelineRunner:
         t0 = self._clock()
         cap = self.guard.speed_cap(stamp, 1)
         times["guard"] = (self._clock() - t0) * 1e3
-        if cl.ground_ok and cap <= 0.0:
+        if (ground_ok or getattr(self, "_ground_soft", False)) and cap <= 0.0:
             reasons.append("obstacle_stop")
+            # what stopped it (R27/c2g_sonic_m3: the stops could not be judged from the logs): the limiting source and its data
+            parts = {"camera_obstacle": cl.distance_positive, "camera_drop": dneg, "costmap": near, "lidar": lidar_d, "memory": self._dist}
+            num = {k: (None if v is None or v != v else (None if math.isinf(v) else round(float(v), 3))) for k, v in parts.items()}
+            best = min(((v, k) for k, v in num.items() if v is not None and k != "memory"), default=(math.inf, "none"))
+            lim = "memory" if num["memory"] is not None and num["memory"] < best[0] - 1e-6 else best[1]
+            lidar_hit = None if lres is None or lres.nearest_xy is None else [round(float(v), 3) for v in lres.nearest_xy]
+            self._stop_detail = {"event": "stop_detail", "stamp": round(float(stamp), 3), "limiting": lim, "distances": num,
+                                 "cell": cell_diag, "lidar_hit": lidar_hit,
+                                 "nearest_cell": self._nearest_cell_contract(lim, cell_diag, lidar_hit, num, pose_est)}
+            self._ev.append(self._stop_detail)
+        else:
+            self._stop_detail = None
         if self._approach:
             cap = min(cap, c.approach_max_speed)
         return cl, (0.0 if reasons else cap)
+
+    @staticmethod
+    def _nearest_cell_contract(source, cell_diag, lidar_hit, num, pose_est) -> dict:
+        """The stop's offending cell in the shape the navmap goal service reads (interface agreed 2026-11-26):
+        {xy: [x, y], z: [zmin, zmax] | None, n_points: int, frame: "odom" | "body", source: the limiting source}. xy is the costmap cell
+        (or the lidar hit for a lidar stop; for a camera-only stop without a cell, the point straight ahead at the camera distance),
+        converted to the localizer's odom frame with this tick's pose; frame "body" when no pose was accepted."""
+        z, n = None, 0
+        if source == "lidar" and lidar_hit is not None:
+            xy = list(lidar_hit)
+        elif cell_diag is not None and cell_diag.get("cell") is not None:
+            xy = list(cell_diag["cell"])
+            if cell_diag.get("z_min") is not None:
+                z = [cell_diag["z_min"], cell_diag["z_max"]]
+            n = int(cell_diag.get("points") or 0)
+        else:
+            d = num.get(source)
+            xy = [float(d) if d is not None else 0.0, 0.0]
+        frame = "body"
+        if pose_est is not None:
+            try:
+                R = pose_est.pose.rotation_matrix()
+                yaw = math.atan2(R[1, 0], R[0, 0])
+                px, py = pose_est.pose.position[0], pose_est.pose.position[1]
+                c_, s_ = math.cos(yaw), math.sin(yaw)
+                xy = [round(px + c_ * xy[0] - s_ * xy[1], 3), round(py + s_ * xy[0] + c_ * xy[1], 3)]
+                frame = "odom"
+            except Exception:  # noqa: BLE001 - diagnostic only: keep the body frame
+                frame = "body"
+        return {"xy": [round(float(v), 3) for v in xy], "z": z, "n_points": n, "frame": frame, "source": source}
+
+    def _nearest_cell_diag(self, pts, near) -> dict:
+        """What the guard is stopping for: the nearest occupied cell ahead in the corridor and the points in it (body frame, z = height
+        above the fitted floor). For diagnosing 'phantom' obstacles (self-view, floor returns, a low object) from the run log alone."""
+        c = self.cfg
+        cm = self.costmap
+        hw = self.footprint_half_width() if c.costmap_corridor == "footprint" else c.corridor_half_width + cm.cfg.inflation_radius
+        occ = cm.occupied()
+        if c.near_fresh_radius_m > 0.0:
+            occ = occ & ~cm.fresh_near_mask(c.near_fresh_radius_m)
+        rows = np.nonzero((cm._cx > 0) & (cm._cx <= c.max_range))[0]
+        cols = np.nonzero(np.abs(cm._cy) <= hw)[0]
+        sub = occ[np.ix_(rows, cols)]
+        if not sub.any():
+            return {"event": "nearest_cell", "guard_distance": round(float(near), 3), "cell": None}
+        i, j = np.argwhere(sub)[np.argmin(np.argwhere(sub)[:, 0])]
+        x, y, r = float(cm._cx[rows[i]]), float(cm._cy[cols[j]]), cm.cfg.resolution / 2
+        m = (np.abs(pts[:, 0] - x) <= r) & (np.abs(pts[:, 1] - y) <= r) if len(pts) else np.zeros(0, bool)
+        inside = pts[m] if len(pts) else np.zeros((0, 3))
+        zs = inside[:, 2] if len(inside) else np.zeros(0)
+        src = getattr(self, "_cm_src", None)
+        n_lidar = int(src[m].sum()) if src is not None and len(src) == len(pts) else None
+        return {"event": "nearest_cell", "guard_distance": round(float(near), 3), "cell": [round(x, 3), round(y, 3)],
+                "points": int(len(inside)), "z_min": round(float(zs.min()), 3) if len(zs) else None,
+                "z_max": round(float(zs.max()), 3) if len(zs) else None,
+                "n_camera": None if n_lidar is None else int(len(inside)) - n_lidar, "n_lidar": n_lidar,
+                "range_m": round(float(math.hypot(x, y)), 3)}
 
     def _blind_floor_ok(self, cl, stamp, pose_est) -> float:
         """`distance_negative`, except in approach mode when the floor up to the nearest obstacle was SEEN earlier in this
@@ -451,6 +753,29 @@ class PipelineRunner:
                 and 0.0 <= stamp - seen[0] <= c.approach_plane_age_s and math.dist(xy, seen[1]) <= c.approach_plane_travel_m):
             return math.inf
         return dneg
+
+    def _ground_gate(self, fit_ok: bool, stamp: float):
+        """(ground ok for this tick, grace distance or None). Hysteresis on the floor-fit gate (sim c2g 2026-11-28: ground_not_ok flapped
+        every ~0.5 s on a marginal fit): fail closed after `ground_fail_ticks` consecutive bad fits (1 = at once, the old behaviour) and
+        recover only after `ground_recover_ticks` consecutive good ones. A bad tick inside the grace uses the last good distance reduced by
+        max_vx * elapsed (never larger than it was). The fit thresholds themselves are unchanged."""
+        c = self.cfg
+        nf, nr = int(getattr(c, "ground_fail_ticks", 1)), int(getattr(c, "ground_recover_ticks", 1))
+        st = self.__dict__.setdefault("_g_state", {"bad": 0, "good": 0, "failed": False})
+        if fit_ok:
+            st["bad"] = 0
+            if st["failed"]:
+                st["good"] += 1
+                if st["good"] >= nr:
+                    st["failed"], st["good"] = False, 0
+            return not st["failed"], None
+        st["bad"] += 1
+        st["good"] = 0
+        last = getattr(self, "_g_last", None)
+        if st["failed"] or st["bad"] >= nf or last is None or not (0.0 <= stamp - last[1] <= 0.5):
+            st["failed"] = True
+            return False, None
+        return True, max(0.0, float(last[0]) - max(c.max_vx, 0.5) * (stamp - last[1]))   # 0.5 = the hard base speed cap
 
     def _plane_with_memory(self, plane, stamp, pose_est):
         """Remember every good floor fit with the pose it was made at. In approach mode only, a failed fit falls back to
@@ -490,8 +815,16 @@ class PipelineRunner:
             try:
                 aligned = gravity_align(lf.points, inp.roll, inp.pitch)
                 aligned = aligned[self_exclusion_keep(aligned, plane, c.lidar_self_radius_m)]   # own body, before use
+                sp = getattr(inp, "self_points", None)
+                if c.lidar_arm_radius_m > 0.0 and sp is not None and len(sp) and len(aligned):
+                    aligned = aligned[self_points_keep(aligned, gravity_align(sp, inp.roll, inp.pitch), c.lidar_arm_radius_m)]
+                if c.lidar_self_bands and len(aligned):          # the robot's own hands (SONIC arm pose): side bands, never the centre
+                    from humanoid_arc_bme.onboard.nav.self_bands import band_keep, parse_bands
+                    hz = np.minimum(plane.height(aligned), aligned[:, 2]) if (plane is not None and c.costmap_floor_relative) else aligned[:, 2]
+                    aligned = aligned[band_keep(np.column_stack([aligned[:, 0], aligned[:, 1], hz]), parse_bands(c.lidar_self_bands))]
+                aligned = self._exempt_keep(aligned, getattr(self, "_exempt_pose", None))
                 res = lidar_clearance(aligned, plane, c.corridor_half_width, c.max_range, h_min=c.lidar_h_min,
-                                      min_near_points=c.lidar_min_near_ground_points,
+                                      near_x=tuple(float(v) for v in c.lidar_near_x), min_near_points=c.lidar_min_near_ground_points,
                                       min_near_coverage=c.lidar_min_near_coverage)
                 if not res.ok:
                     why = "invalid"
@@ -579,3 +912,32 @@ class PipelineRunner:
                              "max": float(a.max()), "n": int(a.size)}
         return {"ticks": self._tick, "status_counts": dict(self._counts), "reason_counts": dict(self._reason_counts),
                 "timing_ms": timing, "events": list(self._events), "grasp_request": self.grasp_request}
+
+
+class RunnerClearance:
+    """The runtime ObstacleStage's distance source from a pipeline runner (sim / camera robot): forward only, None = no valid reading,
+    with `why()` for the stage's status warning. `runner` may be a callable returning the runner (late binding)."""
+
+    def __init__(self, runner, clock, max_age_s: float = 0.5):
+        self._runner, self.clock, self.max_age_s = runner, clock, max_age_s
+
+    def _r(self):
+        return self._runner() if callable(self._runner) and not hasattr(self._runner, "clearance_ahead") else self._runner
+
+    def __call__(self, direction: int):
+        return self._r().clearance_ahead(self.clock(), self.max_age_s) if direction > 0 else None
+
+    def why(self, direction: int = 1) -> str | None:
+        return self._r().clearance_why(self.clock(), self.max_age_s) if direction > 0 else "no rear sensor"
+
+    def nearest_y(self):
+        return self._r().nearest_y()
+
+    def swept_run(self, theta: float, half_width: float, max_len: float):
+        """Free run along body direction theta (see PipelineRunner.swept_run); None = unknown."""
+        return self._r().swept_run(self.clock(), theta, half_width, max_len)
+
+    def status(self) -> dict:
+        """The last tick's per-source distances (which source limits; a self-hit shows as a constant near lidar / camera value)."""
+        r = self._r()
+        return {"process": "runner", "why": r.clearance_why(self.clock(), self.max_age_s), "parts": getattr(r, "_parts", None)}

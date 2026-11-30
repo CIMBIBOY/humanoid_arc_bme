@@ -10,8 +10,11 @@ Sources (OPENED 2026-11-06, see docs/plan/groot-behind-s1.md for the quotes):
   locomotion to IDLE by itself. `movement` and `facing` are unit direction vectors in the deploy's heading-reference
   frame (facing starts at (1,0,0); `I` re-initialises it), not body-frame velocities. Speed is `speed` in m/s.
 - Idle is planner mode 0; "turn in place" is a facing change while idle or moving.
-- `command` stop=1 is the deploy's "stop control" (the keyboard `O` emergency stop): NOT a clean stand. This class never
-  sends it unless `allow_control_stop=True`; every disarm / STOP / emergency sends the IDLE planner message instead.
+- `command` stop=1 is the deploy's "stop control" (the keyboard `O` emergency stop): NOT a clean stand. This class NEVER sends it
+  (allow_control_stop is ignored since 2026-11-27); every disarm / STOP / emergency / fault / stalled loop enters STAND HOLD: the IDLE planner
+  message (zero speed, current facing, no upper-body or hand fields) streamed at send_hz until re-arm or explicit shutdown (stand_on_disarm
+  "stream", default; "burst" = the old idle_burst_s then silence). If the whole process dies, the deploy returns to IDLE by itself after its
+  1 s PLANNER_TIMEOUT (it keeps balancing; the arms go back to SONIC's own pose): the worst case this layer can cause.
 
 Our side: the publisher BINDS the port (the streamer in the vendor's own pico_manager_thread_server.py binds `tcp://*:5556`);
 the deploy runs with `--input-type zmq_manager --zmq-host <this host> --zmq-port 5556`. The deploy takes over rt/lowcmd
@@ -39,6 +42,10 @@ HEADER_SIZE = 1280  # zmq_planner_sender.py HEADER_SIZE; the deploy's ZMQPackedM
 MODE_IDLE = 0  # planner ONNX reference / VR teleop doc: 0 idle, 1 slowWalk, 2 walk, 3 run
 MODE_SLOW_WALK = 1
 MODE_WALK = 2
+# SONIC planner speed ranges (gear_sonic_deploy localmotion_kplanner.hpp l.80-82): mode 1 SLOW_WALK 0.1-0.8 m/s, mode 2 WALK 0.8-2.5,
+# mode 3 RUN 2.5-7.5. A command outside its mode's range does not walk (the robot ran mode 2 with 0.03-0.86 m/s and did not move).
+MODE_SPEED_RANGE = {1: (0.1, 0.8), 2: (0.8, 2.5), 3: (2.5, 7.5)}
+AUTO_UP_MPS, AUTO_DOWN_MPS, AUTO_DWELL_S = 0.85, 0.75, 1.0      # walk_mode "auto": 1 <-> 2 with hysteresis and a minimum dwell (never 3)
 
 
 def _header(fields: list) -> bytes:
@@ -59,6 +66,44 @@ def build_command_message(start: bool, stop: bool, planner: bool, delta_heading:
 
 # Optional planner fields of the deploy (zmq_manager.hpp): name -> number of f32 values. Present only while the arms are
 # commanded; a message without them leaves the upper body to the planner (and the deploy clears them after 1 s of silence).
+# The robot path sends only joint targets that went through the S1 clamp (`_advance_upper_body`). The deploy's task-space fields
+# (vr_position / vr_orientation / vr_compliance) and the local trajectory patch (upper_body_trajectory) bypass that clamp: they are NOT
+# accepted here; simulation experiments build them with humanoid_arc_bme/isaac/planner_extras.py.
+# The SONIC deploy reads the 17 upper-body slots in ITS order: gear_sonic_deploy policy_parameters.hpp
+# upper_body_joint_isaaclab_order_in_mujoco_index = {12,13,14,15,22,16,23,17,24,18,25,19,26,20,27,21,28}: slot i of upper_body_position (and
+# upper_body_velocity) drives MOTOR SONIC_UB_ORDER_MOTOR[i] (motor 12 + j = UPPER_BODY_JOINTS[j]: waist yaw/roll/pitch, left arm x7, right arm
+# x7). Our stack's order is UPPER_BODY_JOINTS (waist, left arm, right arm). Sending ours unchanged moved the WRONG joints on the SONIC deploy
+# (day-1 audit 2026-11-26): e.g. slot 4 (our left_shoulder_roll) drives motor 22 (right_shoulder_pitch). upper_body_order="sonic" (the CLASS
+# DEFAULT: the real deploy is SONIC, a missed setting must not move the wrong joints) reorders; cli.py serve --groot reads
+# robot_runtime.yaml groot.upper_body_order (default sonic). "ours" must be set EXPLICITLY by receivers that take stack order: the
+# simulator's stand-in and WBC (isaac/standin.py, isaac/wbc.py; their constructions are owned by the sim side) and cpusim/session.py.
+SONIC_UB_ORDER_MOTOR = (12, 13, 14, 15, 22, 16, 23, 17, 24, 18, 25, 19, 26, 20, 27, 21, 28)
+UPPER_BODY_ORDERS = ("sonic", "ours")
+
+
+def to_deploy_order(body, order: str = "sonic") -> list:
+    """17 values in UPPER_BODY_JOINTS order -> the planner field's slot order (`order` = sonic | ours)."""
+    b = list(body)
+    if len(b) != 17:
+        raise ValueError("upper body: 17 values")
+    if order == "ours":
+        return b
+    if order != "sonic":
+        raise ValueError(f"upper_body_order: one of {UPPER_BODY_ORDERS}")
+    return [b[m - 12] for m in SONIC_UB_ORDER_MOTOR]
+
+
+def from_deploy_order(slots, order: str = "sonic") -> list:
+    """Inverse of to_deploy_order (decoding a sent message back to UPPER_BODY_JOINTS order)."""
+    s = list(slots)
+    if order == "ours":
+        return s
+    out = [0.0] * 17
+    for i, m in enumerate(SONIC_UB_ORDER_MOTOR):
+        out[m - 12] = s[i]
+    return out
+
+
 OPTIONAL_PLANNER_FIELDS = {"upper_body_position": 17, "upper_body_velocity": 17, "left_hand_joints": 7, "right_hand_joints": 7}
 
 
@@ -141,17 +186,110 @@ class ZmqPubTransport:
 
 class GrootPlannerController(Controller):
     name = "groot"
+    _message_builder = staticmethod(build_planner_message)   # simulation subclasses may swap in isaac/planner_extras.py; the robot never does
 
     def __init__(self, transport, send_hz: float = 20.0, step_deadline_s: float = 0.15, enabled: bool = False,
                  select_planner: bool = True, start_control: bool = False, allow_control_stop: bool = False,
                  walk_mode: int = MODE_SLOW_WALK, min_walk_speed: float = 0.0, move_eps: float = 0.02,
-                 turn_eps: float = 0.02, clock=time.monotonic, threaded: bool = True, limits: Limits | None = None):
+                 turn_eps: float = 0.02, clock=time.monotonic, threaded: bool = True, limits: Limits | None = None,
+                 upper_body_order: str = "sonic", stand_on_disarm: str = "stream", walk_hysteresis: dict | None = None,
+                 facing_state_path: str | None = None, max_facing_lead_rad: float = 0.5, allow_walk_mode_2: bool = False,
+                 deploy_identity=None, imu_max_age_s: float = 0.5, deploy_age=None, identity_off: bool = False,
+                 max_restart_age_s: float = 600.0, facing_resync: bool = False):
+        """upper_body_order: "sonic" (default) = the SONIC deploy (the real robot; slots reordered by SONIC_UB_ORDER_MOTOR); "ours" =
+        UPPER_BODY_JOINTS order, ONLY for receivers that read stack order (the simulator's stand-in / WBC, cpusim) - set it explicitly
+        there. Hand fields are the Dex3 7-joint order either way (unchanged)."""
+        if stand_on_disarm not in ("stream", "burst"):
+            raise ValueError("stand_on_disarm: stream | burst")
+        # STAND HOLD (user requirement 2026-11-27: SONIC cannot get up after a fall, our layer must never cut it loose): after STOP / disarm /
+        # fault / a stalled control loop / a sender error the IDLE planner message (zero speed, current facing, NO upper-body / hand fields)
+        # is streamed at send_hz until the operator re-arms (on_arm) or shuts down explicitly (shutdown_stand_hold / close). "burst" = the
+        # old behaviour: IDLE for idle_burst_s, then silence (the deploy itself returns to IDLE after its 1 s PLANNER_TIMEOUT).
+        self.stand_on_disarm = stand_on_disarm
+        self._stand_hold = False
+        if upper_body_order not in UPPER_BODY_ORDERS:
+            raise ValueError(f"upper_body_order: one of {UPPER_BODY_ORDERS}")
+        self.upper_body_order = upper_body_order
         if not (send_hz >= 5.0):
             raise ValueError("send_hz >= 5 (the deploy resets to IDLE after 1 s and uses each planner message once)")
         if not (0 < step_deadline_s <= 0.5):
             raise ValueError("0 < step_deadline_s <= 0.5 s (well under the deploy's 1 s PLANNER_TIMEOUT)")
-        if walk_mode not in (MODE_SLOW_WALK, MODE_WALK):
-            raise ValueError("walk_mode: 1 (slow walk) or 2 (walk)")
+        if walk_mode not in (MODE_SLOW_WALK, MODE_WALK, "auto"):
+            raise ValueError("walk_mode: 1 (slow walk, 0.1-0.8 m/s), 2 (walk, 0.8-2.5 m/s) or 'auto'")
+        if limits is not None and walk_mode in (MODE_SLOW_WALK, MODE_WALK):
+            vx_cap = float(limits.base_vel_max[0])
+            lo, hi = MODE_SPEED_RANGE[walk_mode]
+            if walk_mode == MODE_WALK and vx_cap < lo:
+                raise ValueError(f"walk_mode 2 (SONIC WALK, {lo}-{hi} m/s) with a vx cap of {vx_cap} m/s: every command is below the mode's "
+                                 "range and the robot will not move; use walk_mode 1 (or auto)")
+            if walk_mode == MODE_SLOW_WALK and vx_cap > hi:
+                raise ValueError(f"walk_mode 1 (SONIC SLOW_WALK, {lo}-{hi} m/s) with a vx cap of {vx_cap} m/s: commands above {hi} m/s are "
+                                 "outside the mode's range; cap vx at <= 0.8 or use walk_mode auto")
+        if walk_mode == "auto" and limits is not None and float(limits.base_vel_max[0]) > MODE_SPEED_RANGE[1][1] and not allow_walk_mode_2:
+            raise ValueError("walk_mode auto with a vx cap above 0.8 m/s would select SONIC WALK (up to 2.5 m/s): set allow_walk_mode_2 "
+                             "explicitly or cap vx at <= 0.8")
+        self._auto_mode, self._auto_since = MODE_SLOW_WALK, -math.inf
+        # FACING REFERENCE (safety review BLOCKER-1): the deploy's planner facing is ABSOLUTE in the heading frame it fixed when the policy was
+        # first started, and our layer never stops the policy, so the frame survives our STOP / re-arm / serve restarts. self.yaw is the
+        # facing in THAT frame: never reset on re-arm; with the measured IMU yaw it is set to the robot's current heading in the deploy frame
+        # (yaw_imu - yaw0, yaw0 = the IMU yaw at the policy's first start), persisted in facing_state_path so a restarted serve recovers it.
+        # Without the file (deploy possibly restarted by someone else) the controller is not ready: "restart the SONIC deploy, then ARM"
+        # with confirm_deploy_restarted() (serve --deploy-restarted).
+        # Review P4 BLOCKER-A: yaw0 is bound to the deploy INSTANCE. `deploy_identity()` returns (pid, starttime) of the running SONIC deploy
+        # (find_deploy(): a /proc scan; the runtime container runs with --pid host) or None; the identity is stored with yaw0 (file and
+        # memory) and checked at every ARM: a different or missing deploy refuses ARM ("restart the SONIC deploy, then ARM"). With a
+        # facing_state_path the IMU is REQUIRED at ARM (fresh within imu_max_age_s); never yaw0 = 0. A facing lead that stays saturated
+        # for >= 1 s without a turn command (a wrong frame dragging the target) faults into stand hold, facing = the measured heading.
+        self.facing_state_path = facing_state_path
+        self.max_facing_lead = float(max_facing_lead_rad)
+        # FACING RESYNC (opt-in, default OFF; sim gates p3 2026-11-28): without a turn command the facing target is never moved, so SONIC keeps
+        # turning the robot toward the last sent facing even in IDLE (truth yaw swung 56 -> 75 -> 90 -> 57 deg with a zero command). With
+        # facing_resync, when no turn command has been active for RESYNC_HOLD_S and a fresh IMU yaw + yaw0 are known, the target approaches the
+        # measured heading (deploy frame) at <= RESYNC_RATE rad/s, like the SONIC deploy's reinitialize_heading (reference relative to the
+        # measured base heading). Guards (a wrong frame must still be caught): no resync in the first RESYNC_ARM_S after ARM, none while the
+        # lead is within 10 % of saturation (the BLOCKER-A timer keeps running there), a dead band (IMU noise is not tracked) and a leaky
+        # budget of corrections: with a WRONG frame every correction makes the deploy turn the robot by the frame offset, which would be
+        # corrected again (a staircase spin); the budget fault stops that (stand hold, same message family as BLOCKER-A).
+        self.facing_resync = bool(facing_resync)
+        self._last_turn_t = -math.inf
+        self._arm_t = -math.inf
+        self._resync_budget, self._resync_t, self._turn_credit = 0.0, None, 0.0
+        self.deploy_identity = deploy_identity
+        self.imu_max_age_s = float(imu_max_age_s)
+        self._yaw0: float | None = None
+        self._deploy_id = None
+        self._cleared_id = None                            # the deploy instance the operator said was restarted (must differ at ARM)
+        self._ref_unknown = False
+        self._no_imu_frame = False                         # this process started the policy without an IMU: never use IMU facing
+        self._synced = False                               # HIGH-B: this process armed once (until then stand hold sends nothing)
+        self._sat_since = None
+        # Review P6 MEDIUM-3: `deploy_age(identity)` -> (age_s, start_wall) of that deploy process (deploy_start()); with it, the ARM after
+        # --deploy-restarted requires a YOUNG deploy (< max_restart_age_s, started after the facing file's previous stamp). LOW-3:
+        # identity_off = the operator configured deploy_identity none on the robot (bench only): loud in ready() / status.
+        self.deploy_age, self.identity_off, self.max_restart_age_s = deploy_age, bool(identity_off), float(max_restart_age_s)
+        self._restart_confirmed, self._prev_wall = False, None
+        self._ref_why = None
+        if facing_state_path is not None:
+            self._yaw0, self._deploy_id, self._cleared_id = self._load_state()
+            self._ref_unknown = self._yaw0 is None
+            if self._yaw0 is not None and self._deploy_id is None and deploy_identity is not None:
+                # Review P6 HIGH-1: a yaw0 WITHOUT a deploy identity (a file from a package before the identity fix, or written under
+                # deploy_identity none) cannot be checked against the running deploy: UNKNOWN reference, never "no check"
+                self._ref_unknown = True
+                self._ref_why = ("facing state file has no SONIC deploy identity (older package or deploy_identity none): the frame "
+                                 "cannot be checked: restart the SONIC deploy, then serve --deploy-restarted, then ARM")
+        # walk-start hysteresis (opt-in, default off): start at >= start_speed from standing, keep walking down to continue_speed
+        wh = dict(walk_hysteresis or {})
+        self.wh_enabled = bool(wh.get("enabled", False))
+        self.wh_start, self.wh_continue = float(wh.get("start_speed", 0.3)), float(wh.get("continue_speed", 0.1))
+        self.wh_hold_s = float(wh.get("hold_s", 0.0))      # minimum walk hold (see _planner_msg); the shipped config sets 1.5 s
+        if not (0.0 <= self.wh_hold_s <= 5.0):
+            raise ValueError("walk_hysteresis.hold_s: 0..5 s")
+        self._walk_t0 = -math.inf
+        self.guard_limited = False                         # set by the runtime each tick: the obstacle stage limited this command
+        if self.wh_enabled and not (0.1 <= self.wh_continue <= self.wh_start <= 0.8):
+            raise ValueError("walk_hysteresis: 0.1 <= continue_speed <= start_speed <= 0.8 (SONIC SLOW_WALK range)")
+        self._walking = False
         self.tx, self.period, self.step_deadline = transport, 1.0 / send_hz, float(step_deadline_s)
         self.enabled, self.select_planner, self.start_control = bool(enabled), select_planner, start_control
         self.allow_control_stop, self.walk_mode = allow_control_stop, walk_mode
@@ -165,6 +303,8 @@ class GrootPlannerController(Controller):
         self.yaw = 0.0  # facing angle in the deploy's heading-reference frame, integrated from wz (open loop)
         self._cmd = (0.0, 0.0, 0.0)
         self._streaming = False
+        self.idle_burst_s = 1.0      # STOP / disarm: IDLE is re-sent at send_hz for this long
+        self._idle_until = -math.inf
         self._last_send = -math.inf
         self._last_step = -math.inf
         self.sent = 0
@@ -181,47 +321,148 @@ class GrootPlannerController(Controller):
 
     def _optional(self) -> dict:
         ub = self._ub
-        return {} if ub is None else {"upper_body_position": ub["body"], "left_hand_joints": ub["left"], "right_hand_joints": ub["right"]}
+        if ub is None:
+            return {}
+        return {"upper_body_position": to_deploy_order(ub["body"], self.upper_body_order), "left_hand_joints": ub["left"],
+                "right_hand_joints": ub["right"]}
+
+    SQUAT_MODES = (4, 5, 6)                 # IDEL_SQUAT, IDEL_KNEEL_TWO_LEGS, IDEL_KNEEL (deploy localmotion_kplanner.hpp)
+    posture_height_range = (0.35, 0.80)     # m, GUESS; the deploy clamps squat heights at >= 0.2
+
+    def set_posture(self, posture) -> None:
+        """None = standing (IDLE / walking as commanded). (mode, height): a static lowered posture of the deploy's planner (squat for a
+        floor pick). While a posture is set the base never walks: translation is dropped (turning too). Raises ValueError out of range."""
+        if posture is not None:
+            mode, h = int(posture[0]), float(posture[1])
+            lo, hi = self.posture_height_range
+            if mode not in self.SQUAT_MODES or not (math.isfinite(h) and lo <= h <= hi):
+                raise ValueError(f"posture: mode in {self.SQUAT_MODES}, height {lo}..{hi} m, got {posture!r}")
+            posture = (mode, h)
+        with self._lock:
+            self._posture = posture
 
     def _planner_msg(self) -> bytes:
         vx, vy, _wz = self._cmd
         v = math.hypot(vx, vy)
-        if v <= self.move_eps:  # idle: facing may still turn in place
-            return build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
-        ux, uy = vx / v, vy / v
+        posture = getattr(self, "_posture", None)
+        if posture is not None:                                    # lowered: no walking, the deploy holds the posture
+            return self._message_builder(posture[0], (0.0, 0.0, 0.0), self._facing(), -1.0, posture[1], **self._optional())
+        if self.wh_enabled:                               # hysteresis replaces the dead band: start at start_speed, continue to continue_speed
+            was = self._walking
+            walking = v >= (self.wh_continue if was else self.wh_start)
+            if (was and not walking and self.wh_hold_s > 0.0 and v > self.move_eps and not self.guard_limited
+                    and self.clock() - self._walk_t0 < self.wh_hold_s):
+                # MINIMUM WALK HOLD (soft cause: the request sagged below continue_speed but is not zero and the obstacle stage did not
+                # limit it): keep walking at continue_speed for wh_hold_s after the start. Zero (STOP, release, brake, arrival, a hard
+                # stop) is never held; neither is anything the guard limited (the stage's own hold decides those).
+                walking, v = True, self.wh_continue
+            if walking and not was:
+                self._walk_t0 = self.clock()
+            self._walking = walking
+            idle = not walking
+        else:
+            idle = v <= self.move_eps or v < self.min_walk_speed
+        if idle:  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
+            return self._message_builder(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
+        ux, uy = vx / math.hypot(vx, vy), vy / math.hypot(vx, vy)
         c, s = math.cos(self.yaw), math.sin(self.yaw)  # body-frame direction -> heading-reference frame
         movement = (c * ux - s * uy, s * ux + c * uy, 0.0)
-        return build_planner_message(self.walk_mode, movement, self._facing(), max(v, self.min_walk_speed), -1.0, **self._optional())
+        mode = self._mode_for(v)
+        lo, hi = MODE_SPEED_RANGE[mode]
+        speed = min(v, hi) if mode == MODE_SLOW_WALK else max(min(v, hi), lo)   # dead band below min_walk_speed (never raised), mode range
+        return self._message_builder(mode, movement, self._facing(), speed, -1.0, **self._optional())
+
+    def _mode_for(self, v: float) -> int:
+        """The planner mode for speed v: the configured one, or (walk_mode "auto") 1 below 0.8 / 2 from 0.8 m/s with hysteresis
+        (up at >= AUTO_UP_MPS, down at <= AUTO_DOWN_MPS) and a minimum dwell of AUTO_DWELL_S between switches. Never 3."""
+        if self.walk_mode != "auto":
+            return self.walk_mode
+        now = self.clock()
+        if now - self._auto_since >= AUTO_DWELL_S:
+            if self._auto_mode == MODE_SLOW_WALK and v >= AUTO_UP_MPS:
+                self._auto_mode, self._auto_since = MODE_WALK, now
+            elif self._auto_mode == MODE_WALK and v <= AUTO_DOWN_MPS:
+                self._auto_mode, self._auto_since = MODE_SLOW_WALK, now
+        return self._auto_mode
+
+    def _next_send(self, now: float) -> float:
+        """Send schedule that keeps the AVERAGE rate at send_hz when pump() is called on a coarser grid (a 50 Hz loop pumping a 20 Hz stream
+        sent every 0.06 s = 16.7 Hz); never more than one period behind (no burst after a stall)."""
+        last = self._last_send
+        return now if not math.isfinite(last) else max(last + self.period, now - self.period + 1e-9)
 
     def _send_idle(self) -> None:
+        if not self._synced:                              # HIGH-B: never armed in this process: never send a facing
+            return
         self.tx.send(build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0))
+
+    def _enter_stand_hold(self, now: float) -> None:
+        """Lock held by the caller. Zero command, arm/hand control released at once, posture back to standing, IDLE sent now and then streamed
+        (stream) or repeated for idle_burst_s (burst). Never sends the deploy's stop control or anything but the IDLE planner message."""
+        self._streaming = False
+        self._cmd = (0.0, 0.0, 0.0)
+        self._ub = self._ub_goal = None
+        self._posture = None
+        self._walking = False                             # LOW-1: walk hysteresis starts from standing again
+        if not self._synced:                              # HIGH-B: never armed in this process: nothing to hold, send NOTHING (a STOP
+            self._streaming, self._stand_hold = False, False     # before the first ARM must not turn the robot to a stale facing)
+            self._idle_until = -math.inf
+            return
+        if self.enabled:
+            self._send_idle()
+            self._last_send = now
+            self._idle_until = math.inf if self.stand_on_disarm == "stream" else now + self.idle_burst_s
+            self._stand_hold = self.stand_on_disarm == "stream"
+
+    def brake_now(self, now: float) -> None:
+        """Operator release / arrival: zero command and send the (IDLE) planner message right away instead of at the next send slot."""
+        with self._lock:
+            if not (self.enabled and self._streaming):
+                return
+            self._cmd = (0.0, 0.0, 0.0)
+            self.tx.send(self._planner_msg())
+            self._last_send = now
+            self.sent += 1
+
+    def shutdown_stand_hold(self) -> None:
+        """The operator's explicit shutdown: stop streaming IDLE (the deploy returns to IDLE by itself after its 1 s planner timeout)."""
+        with self._lock:
+            self._stand_hold = False
+            self._idle_until = -math.inf
+
+    @property
+    def stand_hold(self) -> bool:
+        return self._stand_hold
 
     # ---- sender
     def pump(self, now: float) -> None:
         with self._lock:
             if not self._streaming:
+                # after a STOP / disarm: keep sending IDLE for idle_burst_s (one message can be lost, and the deploy uses each planner
+                # message once and only falls back to IDLE by itself after 1 s of silence)
+                if self.enabled and now < self._idle_until and now - self._last_send >= self.period - 1e-9:
+                    self._send_idle()
+                    self._last_send = self._next_send(now)
                 return
             if not (0.0 <= now - self._last_step <= self.step_deadline):  # loop stalled or dead (or clock fault)
-                self._streaming = False
                 self._fault = f"control loop silent for {now - self._last_step:.3f} s (deadline {self.step_deadline} s)"
-                self._send_idle()
+                self._enter_stand_hold(now)                   # the robot keeps standing: IDLE continues from this sender thread
                 return
             if now - self._last_send < self.period - 1e-9:
                 return
             self.tx.send(self._planner_msg())
-            self._last_send = now
+            self._last_send = self._next_send(now)
             self.sent += 1
 
     def _run(self):
         while not self._stop_evt.wait(min(self.period / 4, self.step_deadline / 3)):
             try:
                 self.pump(self.clock())
-            except Exception as e:  # noqa: BLE001 - the sender must survive: stop streaming, try an IDLE message
-                self._streaming = False
+            except Exception as e:  # noqa: BLE001 - the sender must survive: stand hold (IDLE keeps streaming), never exit
                 self._fault = f"sender error: {type(e).__name__}: {e}"
                 try:
                     with self._lock:
-                        self._send_idle()
+                        self._enter_stand_hold(self.clock())
                 except Exception:  # noqa: BLE001
                     pass
 
@@ -240,6 +481,8 @@ class GrootPlannerController(Controller):
                 raise ValueError(f"{key}: expected {n} finite values")
             goal[key] = v
         with self._lock:
+            if self._stand_hold:
+                return                          # STAND HOLD: no arm / hand control until the operator arms again (ignored, not queued)
             self._ub_goal = goal
 
     def release_upper_body(self) -> None:
@@ -264,22 +507,156 @@ class GrootPlannerController(Controller):
         self._ub = out
 
     # ---- Controller interface
+    # ---- facing reference (BLOCKER-1)
+    def _load_state(self):
+        try:
+            with open(self.facing_state_path) as fh:
+                d = json.load(fh)
+        except (OSError, ValueError):
+            return None, None, None
+        def ident(v):
+            return tuple(v) if isinstance(v, (list, tuple)) and len(v) == 2 else None
+        try:
+            y = d.get("yaw0")
+            y = float(y) if y is not None else None
+            y = y if y is not None and math.isfinite(y) else None
+        except (TypeError, ValueError, AttributeError):
+            return None, None, None
+        return y, ident(d.get("deploy")), ident(d.get("cleared_deploy"))
+
+    def _write_state(self, yaw0, deploy, cleared=None, now=0.0) -> None:
+        if self.facing_state_path is None:
+            return
+        import os
+        tmp = f"{self.facing_state_path}.tmp"
+        os.makedirs(os.path.dirname(os.path.abspath(self.facing_state_path)), exist_ok=True)
+        with open(tmp, "w") as fh:
+            json.dump({"yaw0": yaw0, "deploy": None if deploy is None else list(deploy), "cleared_deploy": None if cleared is None else list(cleared),
+                       "facing": self.yaw, "stamp_monotonic": now, "wall": time.time()}, fh)
+        os.replace(tmp, self.facing_state_path)
+
+    def confirm_deploy_restarted(self) -> None:
+        """The operator restarted the SONIC deploy: the next ARM starts the policy, which fixes a NEW heading frame (yaw0 = IMU yaw then).
+        The old reference is cleared AT ONCE (file and memory); the old deploy identity is kept as `cleared` so that a flag reused while the
+        SAME deploy still runs is refused at ARM."""
+        with self._lock:
+            cleared = self._deploy_id if self._deploy_id is not None else self._cleared_id
+            try:                                            # MEDIUM-3: when the previous reference was written (the deploy must be newer)
+                with open(self.facing_state_path) as fh:
+                    w = json.load(fh).get("wall")
+                self._prev_wall = float(w) if isinstance(w, (int, float)) and math.isfinite(w) else None
+            except (OSError, ValueError, TypeError, AttributeError):
+                self._prev_wall = None
+            self._restart_confirmed, self._ref_why = True, None
+            self._yaw0, self._deploy_id, self._cleared_id, self._ref_unknown = None, None, cleared, False
+            self._no_imu_frame = False
+            self.yaw = 0.0
+            self._write_state(None, None, cleared)
+
+    def _current_deploy(self):
+        if self.deploy_identity is None:
+            return None
+        try:
+            v = self.deploy_identity()
+        except MultipleDeploys:
+            raise
+        except Exception:  # noqa: BLE001
+            return None
+        return tuple(v) if v is not None else None
+
+    def _arm_check(self, now, state) -> tuple:
+        """(yaw0 to use, deploy identity, error text). Never changes state."""
+        imu = self._imu_yaw(state)
+        need_imu = self.facing_state_path is not None or self.deploy_identity is not None
+        st = getattr(state, "stamp", None)
+        fresh = imu is not None and (st is None or not isinstance(st, (int, float)) or 0.0 <= now - st <= self.imu_max_age_s)
+        if need_imu and not fresh:
+            return None, None, "no fresh IMU yaw at ARM: the facing frame cannot be checked; ARM refused"
+        try:
+            dep = self._current_deploy()
+        except MultipleDeploys as e:                       # P6 HIGH-3: which one owns the frame cannot be told
+            return None, None, (f"{len(e.pids)} SONIC deploys are running (pids {', '.join(map(str, e.pids))}): stop all but one "
+                                "(an old one may hang after O), restart the SONIC deploy, serve --deploy-restarted, then ARM")
+        if self.deploy_identity is not None:
+            if dep is None:
+                return None, None, "SONIC deploy not found (/proc): cannot verify the facing frame: restart the SONIC deploy, then ARM"
+            if self._yaw0 is not None and self._deploy_id is not None and dep != self._deploy_id:
+                return None, None, ("the SONIC deploy is not the one this facing frame belongs to (it was restarted): restart serve with "
+                                    "--deploy-restarted after restarting the SONIC deploy, then ARM")
+            if self._yaw0 is None and self._cleared_id is not None and dep == self._cleared_id:
+                return None, None, ("--deploy-restarted, but the SONIC deploy is the same process as before: restart the SONIC deploy, then ARM")
+            if self._yaw0 is None and self._restart_confirmed and self.deploy_age is not None:
+                # P6 MEDIUM-3: --deploy-restarted must follow a REAL restart: a young deploy, newer than the previous reference
+                try:
+                    info = self.deploy_age(dep)
+                except Exception:  # noqa: BLE001
+                    info = None
+                if info is None:
+                    return None, None, "--deploy-restarted: the SONIC deploy's start time cannot be read (/proc): ARM refused"
+                age, start_wall = info
+                if not (0.0 <= age <= self.max_restart_age_s):
+                    return None, None, (f"--deploy-restarted, but the SONIC deploy has been running for {age / 60:.0f} min (more than "
+                                        f"{self.max_restart_age_s / 60:.0f} min): the deploy was not restarted: restart it, then ARM")
+                if self._prev_wall is not None and start_wall <= self._prev_wall:
+                    return None, None, ("--deploy-restarted, but the SONIC deploy is older than the previous facing reference: the deploy "
+                                        "was not restarted: restart it, then ARM")
+        return imu, dep, ""
+
+    @staticmethod
+    def _imu_yaw(state) -> float | None:
+        try:
+            from ..geometry import yaw_from_quat
+            y = yaw_from_quat(state.imu.quat)
+            return y if math.isfinite(y) else None
+        except Exception:  # noqa: BLE001 - no IMU in this state: keep the open-loop facing
+            return None
+
     def ready(self):
+        if getattr(self, "_ref_unknown", False) and getattr(self, "_ref_why", None):
+            return False, self._ref_why
+        if getattr(self, "_ref_unknown", False):
+            return False, ("facing reference unknown (no facing state file: the SONIC deploy may have been restarted): restart the SONIC "
+                           "deploy, then ARM with the deploy-restarted confirmation (serve --deploy-restarted)")
         if self._fault:
             return False, self._fault
         if not self.enabled:
             return False, "GR00T adapter disabled (construct with enabled=True; untested on a robot)"
+        if getattr(self, "identity_off", False):
+            return True, ("GR00T planner transport ready - WARNING: DEPLOY IDENTITY CHECK OFF (groot.deploy_identity none = bench only): "
+                          "a restarted SONIC deploy is NOT detected")
         return True, "GR00T planner transport ready"
 
     def on_arm(self, now, state):
         if not self.enabled:
             return
         with self._lock:
-            self._fault = None
+            if self._ref_unknown:
+                raise RuntimeError(self.ready()[1])
+            imu, dep, err = self._arm_check(now, state)
+            if err:
+                raise RuntimeError(err)
+            self._fault, self._sat_since = None, None
+            self._arm_t = self._last_turn_t = now
+            self._resync_budget, self._resync_t, self._turn_credit = 0.0, None, 0.0
             self._cmd, self._last_send, self._last_step = (0.0, 0.0, 0.0), -math.inf, now
-            self.yaw = 0.0  # matches a freshly initialised deploy heading (facing (1,0,0)); drift is a known gap
+            if self._yaw0 is None and not self._no_imu_frame:  # this ARM starts the policy: its heading frame is the heading now
+                if imu is None:
+                    self._no_imu_frame = True             # open loop for this process (never yaw0 = 0 with an IMU used later)
+                else:
+                    self._write_state(imu, dep, None, now)     # LOW-A: the file first; memory only after the save succeeded
+                    self._yaw0, self._deploy_id, self._cleared_id = imu, dep, None
+                    self._restart_confirmed, self._prev_wall = False, None
+                self.yaw = 0.0
+            elif self._yaw0 is not None and imu is not None:   # re-arm: facing = the CURRENT heading in the deploy frame (no turn)
+                self.yaw = math.remainder(imu - self._yaw0, 2 * math.pi)
+            # (no IMU: self.yaw is kept as it is - never reset to 0 on a re-arm)
+            self._walking = False
+            self._synced = True
+            self._posture = None
             if self.select_planner or self.start_control:
                 self.tx.send(build_command_message(self.start_control, False, True))
+            self._stand_hold = False                      # re-armed (after the runtime's normal preflight): the stand hold ends
+            self._idle_until = -math.inf
             self._streaming = True
 
     def step(self, now, dt, state, cmd):
@@ -291,18 +668,81 @@ class GrootPlannerController(Controller):
                 self._cmd, self._last_step = cmd, now
                 if abs(cmd[2]) > self.turn_eps:
                     self.yaw = math.remainder(self.yaw + cmd[2] * dt, 2 * math.pi)
+                    self._last_turn_t = now
+                    # lead built by COMMANDED turns is explained (the robot lags the reference): removing it is free for the re-sync budget
+                    self._turn_credit = max(-self.max_facing_lead, min(self.max_facing_lead, self._turn_credit + cmd[2] * dt))
+                imu = self._imu_yaw(state) if self._yaw0 is not None else None
+                if imu is not None:                       # MEDIUM-6: the facing target leads the measured heading by at most max_facing_lead
+                    meas = math.remainder(imu - self._yaw0, 2 * math.pi)
+                    lead = math.remainder(self.yaw - meas, 2 * math.pi)
+                    sat = abs(lead) >= self.max_facing_lead - 1e-6
+                    if abs(cmd[2]) > self.turn_eps:               # clamp only while the operator turns: with no turn command the
+                        self.yaw = math.remainder(meas + max(-self.max_facing_lead, min(self.max_facing_lead, lead)), 2 * math.pi)
+                        # facing is never moved, so a wrong frame cannot drag the target around forever (P4 BLOCKER-A spin)
+                    if sat and abs(cmd[2]) <= self.turn_eps:      # BLOCKER-A (c): saturated with no turn command = a wrong frame
+                        self._sat_since = now if self._sat_since is None else self._sat_since
+                        if now - self._sat_since >= 1.0:
+                            # keep the facing LAST SENT (its frame may be wrong, so the "measured heading" is not safe to send). With a
+                            # CORRECT frame the robot finishes at most the clamp lead (<= max_facing_lead) and stands; with a WRONG frame
+                            # (P6 HIGH-1) the deploy may still complete the frame offset (up to pi): that is why ARM refuses an unchecked
+                            # reference (no deploy identity, two deploys, an old deploy after --deploy-restarted). On a gantry (the robot
+                            # cannot turn) the fault fires after every released turn key: fail safe.
+                            self._fault = ("facing lead saturated for 1 s with no turn command (wrong facing frame?): stand hold; "
+                                           "restart the SONIC deploy and serve --deploy-restarted, then ARM")
+                            self._enter_stand_hold(now)
+                    else:
+                        self._sat_since = None
+                    if self.facing_resync and not self._fault and self._streaming:
+                        self._facing_resync_step(now, dt, state, cmd, meas)
+                else:
+                    self._resync_t = None
                 self._advance_upper_body(state, dt)
         if self._thread is None:
             self.pump(now)
         return {"sent": self.sent, "yaw": self.yaw}
 
+    RESYNC_HOLD_S = 0.3      # after the last turn command: the robot lags the reference by up to the lead and finishes that part of the turn
+    RESYNC_ARM_S = 3.0       # after ARM: BLOCKER-A (wrong frame) detection runs untouched
+    RESYNC_RATE = 1.0        # rad/s: the target approaches the measured heading no faster than this (smooth, never a jump)
+    RESYNC_DEADBAND = 0.03   # rad: IMU noise is not tracked
+    RESYNC_BUDGET = 0.75     # rad of corrections (leaky, RESYNC_LEAK rad/s) before the wrong-frame fault
+    RESYNC_LEAK = 0.02
+
+    def _facing_resync_step(self, now, dt, state, cmd, meas) -> None:
+        """Lock held. Called every streaming step with a known yaw0 and an IMU yaw (meas = heading in the deploy frame)."""
+        last, self._resync_t = self._resync_t, now
+        if last is not None and now > last:
+            self._resync_budget = max(0.0, self._resync_budget - self.RESYNC_LEAK * (now - last))
+        if abs(cmd[0]) > self.move_eps or abs(cmd[1]) > self.move_eps:
+            return                                         # walking: gait sway moves the heading; the lead is left as it is (as without the flag)
+        if abs(cmd[2]) > self.turn_eps or now - self._last_turn_t < self.RESYNC_HOLD_S or now - self._arm_t < self.RESYNC_ARM_S:
+            return
+        st = getattr(state, "stamp", None)
+        if isinstance(st, (int, float)) and not (0.0 <= now - st <= self.imu_max_age_s):
+            return                                         # stale IMU: hold the facing as it is
+        lead = math.remainder(self.yaw - meas, 2 * math.pi)
+        if abs(lead) < self.RESYNC_DEADBAND or abs(lead) >= 0.9 * self.max_facing_lead or dt <= 0:
+            return                                         # near saturation: leave it to the BLOCKER-A timer
+        step = min(abs(lead), self.RESYNC_RATE * dt)
+        self.yaw = math.remainder(self.yaw - math.copysign(step, lead), 2 * math.pi)
+        sgn = math.copysign(1.0, lead)                     # lead > 0: the target is ahead of the robot (a commanded turn it has not finished)
+        free = min(step, max(0.0, self._turn_credit * sgn))
+        self._turn_credit -= sgn * free
+        self._resync_budget += step - free                 # only UNEXPLAINED corrections (no commanded turn behind them) count
+        if self._resync_budget > self.RESYNC_BUDGET:
+            self._fault = ("facing re-sync keeps moving the target with no turn command (wrong facing frame?): stand hold; "
+                           "restart the SONIC deploy and serve --deploy-restarted, then ARM")
+            self._enter_stand_hold(now)
+
+    def idle(self, now, state):
+        """Every tick while disarmed: drives the post-STOP IDLE burst when there is no sender thread."""
+        if self._thread is None:
+            self.pump(now)
+
     def on_disarm(self, now, reason):
         with self._lock:
-            self._streaming = False
-            self._cmd = (0.0, 0.0, 0.0)
-            self._ub = self._ub_goal = None
-            if self.enabled:
-                self._send_idle()
+            self._enter_stand_hold(now)
+            self._hold_reason = str(reason)
 
     def stop(self, now):
         self.on_disarm(now, "stop")
@@ -311,22 +751,29 @@ class GrootPlannerController(Controller):
         self.on_disarm(now, "emergency")
 
     def damp(self, now):
-        if not self.allow_control_stop:
-            return "not supported: the deploy's stop-control (command stop=1) is not a damping command"
+        """Never sends the deploy's stop control (command stop=1, keyboard O: the policy exits, the robot is cut loose and SONIC cannot get
+        up after a fall). Since 2026-11-27 this holds even with allow_control_stop=True (kept only for API compatibility): stand hold."""
         with self._lock:
-            self._streaming = False
-            self.tx.send(build_command_message(False, True, True))
-        return "command stop sent (GR00T control loop exits; limp/hold state UNKNOWN)"
+            self._enter_stand_hold(now)
+        return "not supported: stand hold instead (IDLE streamed); the deploy's stop control is never sent by this layer"
 
     def fault(self):
         return self._fault
 
     def status(self):
         return {"name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
+                "stand_hold": self._stand_hold, "stand_on_disarm": self.stand_on_disarm, "hold_reason": getattr(self, "_hold_reason", None),
+                "walk_mode": self.walk_mode, "min_walk_speed": self.min_walk_speed, "start_control": bool(self.start_control),
+                "walk_hysteresis": {"enabled": self.wh_enabled, "start_speed": self.wh_start, "continue_speed": self.wh_continue},
+                "walk_hold_s": self.wh_hold_s,
+                "lateral": getattr(self, "lateral", None),        # robot branch option; None = not configured in this tree
                 "upper_body": self._ub is not None,
-                "yaw": self.yaw, "cmd": list(self._cmd), "step_deadline_s": self.step_deadline, "fault": self._fault}
+                "yaw": self.yaw, "cmd": list(self._cmd), "step_deadline_s": self.step_deadline, "fault": self._fault,
+                "deploy_identity": "off" if getattr(self, "identity_off", False) else ("proc" if self.deploy_identity is not None else None)}
 
     def close(self):
+        """Explicit shutdown (the process is ending): the sender stops; the deploy falls back to IDLE after its 1 s planner timeout."""
+        self._stand_hold = False
         self._stop_evt.set()
         if self._thread:
             self._thread.join(timeout=1.0)
@@ -334,3 +781,74 @@ class GrootPlannerController(Controller):
             self.tx.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+class MultipleDeploys(RuntimeError):
+    """More than one SONIC deploy process matches (P6 HIGH-3): the frame owner cannot be told."""
+
+    def __init__(self, pids):
+        self.pids = tuple(pids)
+        super().__init__(f"{len(self.pids)} SONIC deploys running: pids {', '.join(map(str, self.pids))}")
+
+
+def find_deploy(names=("g1_deploy", "gear_sonic_deploy"), proc="/proc"):
+    """The single running deploy's (pid, starttime) (see find_deploys), None when there is none; raises MultipleDeploys for more than one."""
+    found = find_deploys(names, proc)
+    if len(found) > 1:
+        raise MultipleDeploys([p for p, _ in found])
+    return found[0] if found else None
+
+
+def deploy_start(ident, proc="/proc"):
+    """(age_s, start_wall) of the deploy process `ident` = (pid, starttime ticks), from /proc/uptime, /proc/stat btime and CLK_TCK; None if
+    unreadable or the pid now has another start time (P6 MEDIUM-3)."""
+    import os
+    try:
+        pid, start = int(ident[0]), int(ident[1])
+        with open(f"{proc}/{pid}/stat") as fh:
+            st = fh.read()
+        if int(st[st.rindex(")") + 2:].split()[19]) != start:
+            return None
+        with open(f"{proc}/uptime") as fh:
+            up = float(fh.read().split()[0])
+        btime = None
+        with open(f"{proc}/stat") as fh:
+            for line in fh:
+                if line.startswith("btime "):
+                    btime = float(line.split()[1])
+        tck = float(os.sysconf("SC_CLK_TCK")) if hasattr(os, "sysconf") else 100.0
+        if btime is None or tck <= 0:
+            return None
+        return up - start / tck, btime + start / tck
+    except (OSError, ValueError, IndexError, TypeError):
+        return None
+
+
+def find_deploys(names=("g1_deploy", "gear_sonic_deploy"), proc="/proc"):
+    """ALL running SONIC deploys as [(pid, starttime)] by pid, from a /proc scan (starttime = field 22 of /proc/<pid>/stat, clock ticks
+    since boot: a restarted deploy has a new pair). [] when none is found or /proc is not readable (e.g. a
+    container without --pid host: then ARM is refused by GrootPlannerController.deploy_identity). Match: the basename of argv[0] starts with
+    one of `names`. Not `pgrep -x` (comm is cut at 15 chars)."""
+    import os
+    try:
+        pids = sorted((d for d in os.listdir(proc) if d.isdigit()), key=int)
+    except OSError:
+        return []
+    me = os.getpid()
+    found = []
+    for d in pids:
+        if int(d) == me:
+            continue
+        try:
+            with open(f"{proc}/{d}/cmdline", "rb") as fh:
+                argv = fh.read().split(b"\0")
+            exe = os.path.basename(argv[0].decode(errors="replace")) if argv and argv[0] else ""
+            if not any(exe.startswith(n) for n in names):     # the EXECUTABLE, not any argument (a launcher, an editor, `tail -f
+                continue                                      # .../gear_sonic_deploy/...` must never become the deploy identity)
+            with open(f"{proc}/{d}/stat") as fh:
+                st = fh.read()
+            start = int(st[st.rindex(")") + 2:].split()[19])
+            found.append((int(d), start))
+        except (OSError, ValueError, IndexError):
+            continue
+    return found

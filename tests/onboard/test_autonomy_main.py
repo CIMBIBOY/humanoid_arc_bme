@@ -46,9 +46,21 @@ def test_lidar_pose_rotates_about_y_by_the_down_pitch():
 
 def test_builder_wires_fakes_into_a_loop_that_reports_missing_hand_feedback(tmp_path):
     rt, clock, fake = make(tmp_path)
-    loop = build_autonomy(rt, load_config(CONFIG), camera=Cam(), localizer=Loc(), hands=None, semantics=NullSemantics(), arm=SimpleNamespace())
+    cfg = load_config(CONFIG)
+    cfg.setdefault("runner", {})["camera_obstacles"] = True                   # no lidar fake here: the camera must sense obstacles (see the refusal test below)
+    loop = build_autonomy(rt, cfg, camera=Cam(), localizer=Loc(), hands=None, semantics=NullSemantics(), arm=SimpleNamespace())
     rt.tick()
     loop.clock = clock
     assert loop.hub.frame(1.0, rt.state) is not None
     assert loop.hub.frame(1.0, rt.state).joints is None                 # no hand feed: arm tasks will be refused with a reason
     loop.close()
+
+
+def test_builder_refuses_a_stack_that_nothing_could_stop(tmp_path):
+    """audit 2026-11-29: no lidar source AND camera_obstacles false = no obstacle sensor at all -> refuse to build (the shipped yaml has both off until the lidar is mounted)."""
+    import pytest
+    rt, clock, fake = make(tmp_path)
+    cfg = load_config(CONFIG)
+    cfg.setdefault("runner", {})["camera_obstacles"] = False
+    with pytest.raises(ValueError, match="nothing would sense an obstacle"):
+        build_autonomy(rt, cfg, camera=Cam(), localizer=Loc(), hands=None, semantics=NullSemantics(), arm=SimpleNamespace())

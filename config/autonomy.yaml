@@ -11,10 +11,18 @@ camera:                        # head depth camera, looking DOWN
 lidar:                         # Livox MID-360 (the stack runs without it; with it, forward obstacles beyond the camera are seen)
   enabled: false
   topic: /livox/lidar
-  mount_xyz: [0.0, 0.0, 0.5]   # m, body frame (ground-referenced height included)
-  pitch_down_deg: 0.0          # a level lidar sees nothing nearer than ~1 m; a 60-70 deg down-tilt covers the near field
+  mount: sensor_mounts         # extrinsic from config/sensor_mounts.yaml mid360 + its robot entry (INVERTED: roll 180, user report
+                               # 2026-11-26), the same one the door skill's DLIO conversion uses. Remove this line to use the keys below.
+  mount_xyz: [0.0, 0.0, 0.5]   # (only without `mount`) m, body frame (ground-referenced height included)
+  pitch_down_deg: 0.0          # (only without `mount`)
+  roll_deg: 0.0                # (only without `mount`) 180 = upside down; R = Rz(yaw) Ry(pitch_down) Rx(roll)
+  mount_check: {tol_deg: 3.0, tol_height_m: 0.08}   # standing-scan floor check (sensors/lidar_mount_check.py): no lidar until the configured
+                               # extrinsic agrees with the floor; stand still on a flat floor at start-up. null = off (NOT recommended)
 localizer:
   topic: /dlio/odom_node/odom
+  frame: lidar                 # the frame DLIO's odometry describes: lidar (its body frame = the Mid-360; the door skill converts it to the
+                               # pelvis with the waist joints and sensor_mounts.yaml) | pelvis (DLIO configured with the lidar-to-pelvis
+                               # extrinsic). VERIFY on the robot: DLIO's baselink frame parameter
 detector:                      # YOLO-seg ONNX (humanoid_arc_bme/onboard/perception/yolo_seg.py). Ultralytics weights are AGPL-3.0.
   model: ~/g1_models/yolo11n-seg.onnx
   classes: [cup, bottle, bowl]  # COCO names the detector may report
@@ -23,13 +31,142 @@ runner:                        # PipelineRunner profile for a robot with no neck
   guard_camera: down
   max_range: 1.0
   require_lidar: false         # true once the Livox is mounted and verified
+  costmap_floor_relative: true # costmap heights from each frame's fitted floor (sway tilts the torso camera; Isaac R17 S3); false = old
+  near_fresh_radius_m: 0.6     # costmap cells within 0.6 m count only when this frame hit them (no stale near-field memory; Isaac R20)
+  avoid_fresh_s: 0.0           # >0 (sim 0.25, 2026-11-29): local avoidance and replan painting see only cells re-observed within this long (the 1 s body-frame memory smears while walking)
+  lidar_near_x: [0.95, 1.65]   # inverted Mid-360 at ~1.24 m first sees the floor 0.89 m ahead (lidar_mount_check.floor_start_m); the old
+                               # (0.3, 1.2) band could never be covered. Recompute after measuring the mount.
+  lidar_arm_radius_m: 0.10     # the inverted lidar looks down onto the robot's own hands/forearms: returns within 0.10 m of the arm
+                               # skeleton (measured joints) are masked. GUESS (forearm + Dex3 ~0.05 m + margin)
+  camera_waist_correct: true   # depth camera pose re-expressed with the measured waist (same reason); no/stale joint state = no depth this tick (stop)
+  lidar_waist_correct: true    # lidar points re-expressed with the measured waist (torso-mounted sensor; the door skill leans the waist)
+  costmap_min_obstacle_z_m: 0.12   # R22 (a): costmap cells need a point >= 0.12 m above the floor ANYWHERE (X7 phantom at 0.62 m); a 0.15 m box stops
+  camera_self_box: [0.0, 0.45, 0.40, 0.15, 0.90]   # sim P4: SONIC's hanging arms (x 0-0.45 m ahead, |y| <= 0.40, 0.15-0.9 m above the floor) are
+                               # not obstacles for the camera clearance / costmap. A real object INSIDE the box is not seen by the camera. null = off
+                               # 2026-11-28: lower edge 0.40 -> 0.15 (sim c2g: hand/forearm points at z 0.20-0.37, x 0.375). TRADE-OFF: something
+                               # floating at 0.15-0.9 m within 0.45 m ahead (a shelf, a table edge) is not seen by the camera; a box standing on
+                               # the floor still stops via its 0.12-0.15 m strip (costmap_min_obstacle_z_m 0.12) and via the lidar
+  lidar_self_bands: [[0.0, 0.55, 0.12, 0.35, 0.45, 1.40]]   # 2026-11-28 sim c2g: the lidar sees SONIC's own hanging hands (x 0.30-0.38,
+                               # |y| 0.14-0.27, z 0.6-1.36; Dex3 ~0.16 m > the 0.10 m arm mask). Side bands only, never |y| < 0.12. TRADE-OFF:
+                               # a thin pole / a leg at |y| 0.12-0.35 within 0.55 m and 0.45-1.4 m high is not seen by the lidar there
+  ground_fail_ticks: 3         # floor-fit hysteresis (sim c2g: ground_not_ok flapped ~0.5 s): fail closed after 3 bad fits in a row,
+  ground_recover_ticks: 3      # recover after 3 good ones; inside the grace the last good distance shrinks at 0.5 m/s. Thresholds unchanged
+  camera_arm_radius_m: 0.10    # R22 (b): depth points within 0.10 m of the arm skeleton (measured joints) are the robot's own arms. GUESS
+  near_body_min_z_m: 0.12      # costmap only: lower points within 0.6 m of the body are floor/feet returns (Isaac R16); 0 = off
+  costmap_corridor: inflated   # inflated (unchanged): anything within ~0.65 m of the path stops, a side wall reads as an obstacle 0.2-0.4 m
+                               # AHEAD (Isaac R7/R8). footprint: only cells inside the swept body (+0.10 m) count. A user decision (less margin).
+  camera_obstacles: false      # 2026-11-28 operator decision: stop distance = lidar + cost map (lidar points, 30 s memory) only; camera = floor fit/gate
+                               # and approach mode. false means NO camera drop/step detection. true = old camera+lidar fusion
+  footprint_subtract_inflation: false   # footprint mode only (2026-11-28): false = the cost-map term is the cell's near edge as distance from the
+                               # body axis, like the camera / lidar terms and the stage's d_stop; true = the old "minus 0.30 m inflation" (stops ~0.30 m earlier)
   camera_self_radius_m: 0.0    # UNMEASURED. The down camera sees the robot's own feet and hands; points within this radius of the body axis
                                # (0.05-1.5 m above the floor) are ignored. 0 = off: the guard then stops on the robot's own body (seen in Isaac).
 executor:
+  path_gate_skip_s: 0.0        # 2026-11-29: > 0 (sim 1.0): a replan while walking does not re-run the settle gate (no stand-still per replan); 0 = old
+  path_k_yaw: 0.0              # 2026-11-29: heading gain of the path walk (1/s), 0 = servo.k_yaw 1.5. Sim: 1.5 gives a +-0.3 rad/s limit cycle (tilt peaks 20-29 deg); try 0.5
+  path_hard_turn: true         # 2026-11-29: false = never stop for a large heading error mid-route (keep walking, wz capped); sim experiment, default unchanged
+  turn_anticipate_s: 1.0       # 2026-11-29 sim: SONIC keeps turning ~15-27 deg after the turn command ends (facing lead + estimate lag); end the in-place turn
+                               # turn_anticipate_s * wz early (max 0.35 rad) so the coast lands on the target. 0 = off. CONFIRM on the robot (gantry turn test)
   reach_x_m: 0.25              # where the object's centre must stand in the body frame before the arm moves
   reach_y_m: 0.05
+  walk_profile: g1_limits_door.yaml   # S1 profile for gait-floor walking under a confirmed nav permit (Move / Pick docking);
+                               # independent of the door section. Remove to refuse SONIC-floor walking.
+  pick_skill: pick_object      # skills/pick_object.py (palm-first cup/bottle/can grasp, two-hand box, carry, place); arm_task = the old path
+  min_walk_mps: 0.3            # SONIC gait floor for Move: 0 or >= this (SIM finding). Needs "accept_relaxations" at Confirm (nav permit,
+                               # door profile caps). 0 = off (vendor controller). 2026-11-28: the GR00T controller's own dead band / walk
+                               # hysteresis (robot_runtime.yaml groot:, 0.3 start / 0.1 continue) is ON as well, the sim uses the same values.
+  settle_gate_hold_s: 0.5      # 2026-11-28 settle gate: a walk leg starts only after the IMU yaw rate stayed below settle_gate_yaw_rate for this
+  settle_gate_yaw_rate: 0.2    # long (rad/s) and the heading error is within settle_gate_heading_tol_rad (= the turn creep tolerance); after
+  settle_gate_heading_tol_rad: 0.175   # settle_gate_timeout_s the task FAILS ("settle gate: ...", never walks on). hold 0 = gate off
+  settle_gate_timeout_s: 6.0
+  walk_hold_s: 1.5             # minimum walk hold: no walk -> turn-in-place toggle in the first 1.5 s of a leg (soft); a heading error above
+  walk_hold_hard_err_rad: 0.8  # 0.8 rad (hard) still turns at once. Arrival, stop, cancel and blocked are never held
+  path_lookahead_m: 0.7        # SMOOTH click-to-go (nav.smooth_path): pure-pursuit carrot distance ahead on the whole planned polyline (0.6-0.8)
+  path_start_turn_rad: 0.5     # the ONLY in-place turn before the walk: initial heading error to the first carrot above this
+  path_resume_err_rad: 0.45    # after a hard in-place turn (> walk_hold_hard_err_rad 0.8) walking resumes below this error (+ settle gate)
+  path_final_hold_m: 0.4       # last 0.4 m: steering frozen on the last segment (no swinging around the goal)
+  path_hard_dir_err_rad: 1.3    # backstop: error to the carrot itself above this (1.3 rad) turns in place, whatever the facing reference says
+  path_diagonal: true          # SONIC takes a movement direction independent of facing: command (vx, vy) toward the carrot (vx > 0 always, lateral
+                               # only together with forward) and turn the body toward it with wz (cap servo.wz_max). false = vy 0, steer by wz only
+  path_diag_max_rad: 0.61      # command direction clamped to 35 deg off the body axis (the guard corridor is along body x); more error: body turns
+  # WIDER DIAGONAL (round 3, EVIDENCE.md item 2; default = off, equal to path_diag_max_rad). The limit is state dependent: path_diag_max_rad, rising
+  # (ramped path_diag_wide_rate rad/s, falling twice as fast) toward path_diag_wide_rad ONLY while the walk is established (translation commanded
+  # without a break for path_diag_wide_after_s) and the last yaw-rate command was small (|wz| <= path_diag_wide_wz). Capped by the permit vy envelope
+  # (asin(vy_max / 0.3 m/s): never binding at 0.3 m/s with vy_max 0.3). The local avoidance reads the same current limit. Sim: 0.79 (45 deg).
+  # SONIC's direction-vs-facing tracking is measured in Isaac only (45-90 deg bearings walked, tilt <= 8.2 deg): the real-robot GANTRY TEST comes first.
+  path_diag_wide_rad: 0.61     # = path_diag_max_rad: off. Range path_diag_max_rad .. 1.0
+  path_diag_wide_after_s: 1.0
+  path_diag_wide_wz: 0.2
+  path_diag_wide_rate: 0.5
+  # Start turn (round 3): heading error to the first carrot above which a continuous route turns in place first. null = path_start_turn_rad (old).
+  # Sim 1.2: the error is walked off (diagonal + wz), no stop and no turn without room. Capped at path_hard_dir_err_rad - 0.1.
+  path_start_turn_rad_wide: null
+  # Seamless route swap (executor.update_route, used by nav.seamless_replan): the swap is declined (-> old stop + submit) above this heading error to
+  # the new carrot, or when the new route was planned more than path_swap_max_dist_m from the robot.
+  path_swap_max_err_rad: 0.8
+  path_swap_max_dist_m: 0.5
+  path_vy_max_mps: 0.3         # vy envelope of the nav permit for the path walk (capped by the walk profile and HARD_BASE_MAX 0.3); 0 = no lateral
+  # LOCAL AVOIDANCE (nav/local_avoid.py, 2026-11-29; NOT yet run on the robot or in Isaac): the path walk steers around occupied cost-map cells
+  # ahead (bounded heading bias + the diagonal vy) BEFORE the obstacle stage's stop distance, instead of stopping. SONIC cannot walk below
+  # 0.3 m/s, so this is steering only. It never commands a stop; every hard stop stays. Default OFF: set avoid_enabled true to try it.
+  avoid_enabled: false         # master switch (class default false)
+  avoid_lookahead_m: 2.0       # corridor length checked ahead along the walk direction (cells are read out to this + 0.2 m)
+  avoid_half_width_m: 0.40     # corridor half width: runner footprint 0.37 + 0.03 (a doorway of >= 0.80 m stays passable)
+  avoid_max_bias_rad: 0.6      # bound of the heading bias (the walk direction itself stays clamped to path_diag_max_rad)
+  avoid_rate_rps: 0.8          # bias growth rate limit (rad/s)
+  avoid_release_rps: 0.4       # bias decay rate limit (rad/s): slower, so the robot does not snap back toward the cell
+  avoid_hold_s: 1.5            # v2: minimum time a LATCHED side stays before a blocked-side flip is allowed (the side is otherwise never flipped)
+  avoid_confirm_s: 0.3         # v2: an obstacle must be seen this long before a side is latched (a phantom cell never steers or commits)
+  # v2 (side latch, after the Isaac p21 run where the v1 bias flipped sign on a box centred on the line): the side is chosen ONCE (smaller detour,
+  # tie -> more free width -> goal side -> left) and kept until the obstacle is behind the body; the bias is the angle that shifts the body to
+  # (edge + avoid_clear_lateral_m) over the distance left before avoid_stop_margin_m, rate limited and bounded by avoid_max_bias_rad.
+  avoid_clear_lateral_m: 0.52  # body centre keeps this from the obstacle edge: body half width 0.27 + margin 0.25
+  avoid_pass_margin_m: 0.30    # the obstacle counts as passed when this far behind the body centre
+  avoid_release_s: 0.4         # the latch is released this long after nothing is left to pass (passed box / a phantom that vanished)
+  avoid_stop_margin_m: 0.35    # the shift is planned over (distance to the obstacle - this), i.e. built up before the stage's stop distance
+  avoid_gap_ahead_m: 1.0       # free width beside a side is measured over the obstacle plus this much beyond it (a pillar/wall right after the box narrows that side)
+  avoid_view_half_y_m: 1.5     # half width of the cell view; an obstacle reaching its edge counts as blocked on that side (unknown end)
+  no_motion_stage_cut_extra_s: 0.0   # 0 = off (default). > 0 (sim: 6): while the obstacle stage holds the walk at zero for an obstacle, the no-motion
+                               # watchdog (no_motion_s 6) waits this much longer, so the goal service's early replan (nav avoid_replan_s) fires first
+  avoid_yaw_share: 0.5         # the body yaws by this share of the bias, the rest is walked as the diagonal vy (full-bias yaw would trip the hard in-place turn)
+  arrival_brake: idle          # SONIC arrival: IDLE at once (Isaac gait_a: 1.0-1.3 s / 13-28 cm vs 2.0-2.4 s / 20-72 cm with a speed ramp); ramp = old
+  stop_lead_table: [[0.30, 0.084], [0.40, 0.131], [0.50, 0.187]]   # IDLE stop distance by commanded speed (Isaac gait medians N=3): day-1 A3 overwrites
+  speed_gain_table: [[0.30, 0.77], [0.40, 0.85], [0.50, 0.92]]     # actual / commanded speed (Isaac): ETAs and deadlines
+  turn_tol_rad: 0.087          # closed-loop turn on the localizer heading: done within 5 deg (creep accepted within 10 deg, 1.5 s); 20 s timeout
+  leg_heading_tol_rad: 0.15    # re-turn before a leg when the heading drifted more than this since the turn (SONIC does not hold yaw at rest)
+  heading_bias_rad: 0.0        # feed-forward on the walking heading (+ left); Isaac 0.4 m/s drifts ~4 deg right; day-1 A6 sets it
+  slow_segment_mps: 0.0        # 0 = off. A slow final segment below the floor (SONIC's actual speed at 0.2 m/s is about half of it)
+  settle_speed_mps: 0.05       # SUCCEEDED only after the pose speed stays below this for settle_s (the goal service judges the settled pose)
+  settle_s: 1.0
+  min_turn_wz: 0.25            # R27: with the gait floor, in-place turns command >= 0.25 rad/s (SONIC ignores tiny yaw commands; turned fine at 0.3)
 gateway:                       # FastAPI command gateway (Tailscale or an SSH tunnel; never a public interface)
   host: 127.0.0.1              # a Tailscale address (100.64.0.0/10) is accepted too
   port: 8090
 groot:
   endpoint: tcp://127.0.0.1:5556   # the deploy's --input-type zmq_manager subscribes here
+door:                          # "open the door" (onboard/skills/door.py). Remove this section to refuse door commands.
+  task: door_task.yaml         # the operator's per-door description (relative paths: this config directory)
+  skill: door_skill.yaml
+  limits: g1_limits.yaml       # global S1 limits: what the skill plans against when the operator did NOT accept the relaxations
+  limits_profile: g1_limits_door.yaml   # the door profile, used only for a task confirmed with accept_relaxations (api/skill_permit.py).
+                               # ROLL BACK: delete this line -> no relaxation is possible (the skill refuses to walk, as before)
+  camera: d435                 # sensor_mounts.yaml camera whose depth feeds the handle detector (head_rgbd once mounted and MEASURED)
+  dry_run: true                # true: compute and log every command, send none (docs/door_robot_protocol.md stage 0)
+  log: ~/g1_runs/door_log.jsonl
+nav:                           # click-to-go goal service (navmap/service.py GoalConfig.from_autonomy)
+  avoid_replan_s: 0.0          # 0 = off (default). > 0 (e.g. 0.5; sim 1.0): when the executor's local avoidance reports "boxed" (steering cannot clear what is
+                               # ahead), OR the obstacle stage has cut the walk to zero (stopdist / blocked / hold, status stage_cut) while the executor wants
+                               # to walk, this long, replan at once (the cell is painted blocked) instead of waiting for a runner stop + blocked_s
+  plan_heading_stub_m: 0.0        # >0 (sim 0.5): a replan plans from a point this far ahead along the heading (the planner takes only a position)
+  plan_heading_min_rad: 0.35
+  replan_live_cells: false        # true (sim 2026-11-29): every replan also plans around the fresh live cost-map cells near the robot (off-path replans used to see no box at all)
+  replan_live_radius_m: 3.0
+  replan_live_max: 2500
+  seamless_replan: false       # true (sim): a replan while the continuous path walk is running swaps the new polyline in place (no stop / brake / gate); the
+                               # old stop + submit remains the fallback and is used from a standstill. Event replan_swap (reason = the replan trigger)
+  start_turn_rad: 0.0          # 0 = turn_first_rad. Heading error above which the service checks for room to turn before a continuous route (sim 1.2 = executor
+                               # path_start_turn_rad_wide)
+  no_room_walk_off_rad: 0.0    # 0 = off: "no room to turn here" fails the route. > 0 (sim 1.2): with that error or less the route is submitted with no_turn and the
+                               # executor walks the error off (diagonal + wz) instead of turning in place
+  smooth_path: true            # true (default): submit the WHOLE planned polyline once as Route(continuous) = pure-pursuit, no brake / turn at
+                               # waypoints, no final-approach hop. false = the old leg-by-leg Routes (turn, walk, brake, settle at each vertex)

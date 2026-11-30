@@ -28,10 +28,13 @@
     $("tokencard").hidden = !token;
   };
 
-  async function api(path, body, timeoutMs) {
+  // opts: { ac: AbortController owned by the caller (so a stale request can be cancelled), keepalive: true for the drive/heartbeat posts }
+  async function api(path, body, timeoutMs, opts) {
+    const o = opts || {};
     const opt = { method: body === undefined ? "GET" : "POST", headers: { "Authorization": "Bearer " + token, "X-Client": clientId }, cache: "no-store" };
     if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-    const ac = new AbortController();
+    if (o.keepalive) opt.keepalive = true;
+    const ac = o.ac || new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs || 2000);
     opt.signal = ac.signal;
     try {
@@ -41,7 +44,7 @@
       if (r.status === 401) $("tokencard").hidden = false;
       return { status: r.status, ok: r.ok, data: j };
     } catch (e) {
-      return { status: 0, ok: false, data: null };
+      return { status: 0, ok: false, data: null, aborted: ac.signal.aborted };
     } finally { clearTimeout(timer); }
   }
 
@@ -97,7 +100,8 @@
     return { armed: sup.state === "armed", held: !!sup.held, latched: !!sup.stop_latched, supState: sup.state, controller: s.controller, controllers: s.controllers || [],
       preflight: s.preflight || [], green: !!s.preflight_green, tilt: s.tilt_deg, loopHz: s.loop_hz, loopAge: s.loop_age_ms, cmd: s.cmd || [0, 0, 0],
       limits: s.limits || { vx_min: 0, vx_max: 0, vy_max: 0, wz_max: 0, deadman_timeout_s: null }, obstacle: s.obstacle, cameras: s.cameras || [], events: s.events || [],
-      fault: s.fault, imu: s.imu, nav: s.nav, hbHz: sup.heartbeat_hz, stateAge: s.state_age_ms, pose: null, faults: {}, raw: s };
+      fault: s.fault, imu: s.imu, nav: s.nav, hbHz: sup.heartbeat_hz, stateAge: s.state_age_ms, pose: null, faults: {}, raw: s,
+      standHold: !!s.stand_hold };
   }
   function normSim(s) {
     const L = s.limits || [0.4, 0.2, 0.5];
@@ -112,16 +116,32 @@
   const keys = new Set();
   let pad = null, holdBtn = false, testWalk = null;
   const scale = () => clamp(Number($("scale").value) / 100, 0, 1);
-  $("scale").oninput = () => { $("scaleval").textContent = $("scale").value + "%"; };
+  const showScale = () => { const v = env().vx_max; $("scaleval").textContent = $("scale").value + "%" + (v ? " (" + fmt(v * scale(), 2) + " m/s)" : ""); };
+  $("scale").oninput = showScale;
+  // Key state comes ONLY from keydown/keyup (e.repeat events are ignored, the OS repeat delay of ~0.5 s never matters): the desired velocity
+  // is sent by the drive timer below while anything is held, and a zero goes out at once when the last input is released.
+  const DRIVE_KEYS = ["w", "s", "a", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"];
+  const KEY_ALIAS = { arrowup: "w", arrowdown: "s", arrowleft: "a", arrowright: "d" };
+  const isTyping = () => { const t = document.activeElement && document.activeElement.tagName; return t === "INPUT" || t === "TEXTAREA" || t === "SELECT"; };
+  const keyName = (e) => { const k = (e.key || "").toLowerCase(); return KEY_ALIAS[k] || k; };
   document.addEventListener("keydown", (e) => {
-    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    const typing = isTyping();
     if (e.key === "Escape" || (e.code === "Space" && !typing)) { e.preventDefault(); stop(); return; }
-    if (!typing) keys.add(e.key.toLowerCase());
+    if (typing) return;
+    const k = keyName(e);
+    if (!DRIVE_KEYS.includes((e.key || "").toLowerCase())) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) { dropInputs(); return; } // browser shortcuts swallow the keyup (macOS Cmd): treat as release
+    e.preventDefault(); // arrow keys must not scroll the page
+    if (e.repeat || keys.has(k)) return; // auto-repeat carries no information
+    keys.add(k);
+    kick();
   });
-  document.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
-  const dropInputs = () => { keys.clear(); pad = null; holdBtn = false; $("holdbtn").classList.remove("on"); };
+  document.addEventListener("keyup", (e) => { if (keys.delete(keyName(e))) kick(); });
+  const dropInputs = () => { const was = keys.size > 0 || pad !== null || holdBtn; keys.clear(); pad = null; holdBtn = false; $("holdbtn").classList.remove("on"); if (was) kick(); };
   window.addEventListener("blur", dropInputs);
+  window.addEventListener("pagehide", dropInputs);
   document.addEventListener("visibilitychange", dropInputs);
+  document.addEventListener("focusin", () => { if (isTyping()) dropInputs(); }); // a key released while a text box has focus would never be seen
 
   function driveCmd() {
     const e = env(), s = scale();
@@ -143,9 +163,9 @@
     const n = Math.hypot(x, y); if (n > 1) { x /= n; y /= n; }
     return { x: x, y: y };
   }
-  padEl.addEventListener("pointerdown", (ev) => { if (!S || !S.armed) return; padEl.setPointerCapture(ev.pointerId); pad = padPos(ev); });
+  padEl.addEventListener("pointerdown", (ev) => { if (!S || !S.armed) return; padEl.setPointerCapture(ev.pointerId); pad = padPos(ev); kick(); });
   padEl.addEventListener("pointermove", (ev) => { if (pad) pad = padPos(ev); });
-  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) padEl.addEventListener(t, () => { pad = null; });
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) padEl.addEventListener(t, () => { pad = null; kick(); });
   function drawPad() {
     const w = padEl.width, h = padEl.height;
     pctx.clearRect(0, 0, w, h);
@@ -157,21 +177,66 @@
     pctx.beginPath(); pctx.arc(w / 2 + p.x * w / 2 * 0.8, h / 2 - p.y * h / 2 * 0.8, 24, 0, 6.2832); pctx.fill();
   }
   const hb = $("holdbtn");
-  hb.addEventListener("pointerdown", (ev) => { if (hb.disabled) return; hb.setPointerCapture(ev.pointerId); holdBtn = true; hb.classList.add("on"); });
-  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) hb.addEventListener(t, () => { holdBtn = false; hb.classList.remove("on"); });
+  hb.addEventListener("pointerdown", (ev) => { if (hb.disabled) return; hb.setPointerCapture(ev.pointerId); holdBtn = true; hb.classList.add("on"); kick(); });
+  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) hb.addEventListener(t, () => { holdBtn = false; hb.classList.remove("on"); kick(); });
 
-  // ------------------------------------------------------------ heartbeat (the deadman): 10 Hz while this tab is visible
-  let hbBusy = false;
-  async function heartbeatTick() {
-    drawPad();
-    if (!token || !backend || hbBusy || document.visibilityState !== "visible") return;
-    const body = testWalk ? { mode: "teleop", held: true, src: "test", vx: testWalk.vx, vy: 0, wz: 0 } : driveCmd();
-    hbBusy = true;
-    try {
-      const r = await api("/api/heartbeat", body, 250);
-      onHeartbeat(r);
-    } finally { hbBusy = false; }
+  // ------------------------------------------------------------ command path: two independent timers, one endpoint (/api/heartbeat carries the command)
+  //  drive timer  25 Hz while an input is held (and 2 more zero frames after release): the latest desired velocity, immediately on every key change
+  //  heartbeat    10 Hz always (the deadman): never waits for the drive path; skipped only when a drive frame went out in the last 60 ms
+  // Each path has its own request-in-flight slot. A tick finding its slot busy drops (the next tick carries the newer value); an urgent send
+  // (key change) cancels the stale request and sends the latest. Bodies are built at send time, so nothing stale is ever queued.
+  const DRIVE_MS = 40, HB_MS = 100, SLOT_MS = 250, SKIP_HB_MS = 60;
+  const slots = { drive: { ac: null, t0: 0 }, hb: { ac: null, t0: 0 } };
+  const lat = { rtt: null, rttAvg: null, accepted: 0, acceptedHeld: 0, sent: 0, dropped: 0, failed: 0 };
+  let lastDriveAt = -1e9, wasHeld = false, tail = 0, hbSeq = Date.now();   // epoch-ms base: a reloaded page is always "newer"
+  const currentBody = () => (testWalk ? { mode: "teleop", held: true, src: "test", vx: testWalk.vx, vy: 0, wz: 0 } : driveCmd());
+  async function beat(kind, urgent) {
+    if (!token || !backend) return;
+    const slot = slots[kind], now = performance.now();
+    if (slot.ac) {
+      if (!urgent && now - slot.t0 < SLOT_MS) { lat.dropped++; return; } // slow response: drop this tick, the next one carries the newest value
+      slot.ac.abort(); slot.ac = null; // stale request: cancel it, send the latest instead
+    }
+    const body = currentBody();
+    body.seq = ++hbSeq;                     // monotonic per page: the server drops a reordered older frame (review MEDIUM-1)
+    wasHeld = !!body.held;
+    const ac = new AbortController(), t0 = now;
+    slot.ac = ac; slot.t0 = t0;
+    if (kind === "drive") lastDriveAt = t0;
+    lat.sent++;
+    const r = await api("/api/heartbeat", body, SLOT_MS, { ac: ac, keepalive: true });
+    if (slot.ac === ac) slot.ac = null;
+    if (r.aborted && slot.ac !== null) return; // cancelled as stale by a newer send
+    if (r.ok) {
+      const rtt = performance.now() - t0;
+      lat.rtt = rtt; lat.rttAvg = lat.rttAvg === null ? rtt : lat.rttAvg * 0.9 + rtt * 0.1;
+      lat.accepted = performance.now(); lat.acceptedHeld = body.held ? 1 : 0;
+    } else lat.failed++;
+    onHeartbeat(r);
   }
+  // an input changed: send the new state now (not at the next tick); a release also arms two follow-up zero frames
+  function kick() {
+    const held = driveCmd().held;
+    if (held) tail = 2; else if (wasHeld) tail = 2; else return;
+    beat("drive", true);
+  }
+  setInterval(() => {
+    const held = driveCmd().held || !!testWalk;
+    if (!held && tail <= 0) return;
+    if (!held) tail--;
+    if (document.visibilityState === "visible") beat("drive", false);
+  }, DRIVE_MS);
+  function heartbeatTick() {
+    drawPad();
+    if (document.visibilityState !== "visible" || performance.now() - lastDriveAt < SKIP_HB_MS) return;
+    beat("hb", false);
+  }
+  const ageTxt = () => (lat.accepted ? fmt((performance.now() - lat.accepted) / 1000, 2) + " s ago" + (lat.acceptedHeld ? "" : " (zero)") : "-");
+  setInterval(() => {
+    const a = $("rttTxt"), b = $("cmdAgeTxt");
+    if (a) a.textContent = lat.rtt === null ? "-" : fmt(lat.rtt, 0) + " ms (avg " + fmt(lat.rttAvg, 0) + ")" + (lat.dropped ? ", " + lat.dropped + " dropped" : "");
+    if (b) { b.textContent = ageTxt(); b.className = lat.accepted && performance.now() - lat.accepted > 250 ? "bad" : ""; }
+  }, 200);
   function onHeartbeat(r) {
     if (backend === "robot") {
       if (r.status === 503) loopDown = true;
@@ -183,7 +248,7 @@
     }
     sample();
   }
-  setInterval(heartbeatTick, 100);
+  setInterval(heartbeatTick, HB_MS);
 
   // ------------------------------------------------------------ arming: slide to arm (the typed phrase of the robot server is sent for you)
   const slide = $("slide"), knob = $("slideKnob"), fill = $("slideFill");
@@ -221,10 +286,12 @@
   const brainInfo = (n) => BRAIN.find((b) => n.toLowerCase().includes(b[0])) || [n, n, ""];
   function stateWords() {
     if (!S) return ["Connecting", "info", "Waiting for the robot."];
-    if (backend === "robot" && (loopDown || S.loopHz < 45 || (S.loopAge !== null && S.loopAge > 200))) return ["No control loop", "bad", "The control program is not running. The robot cannot be commanded."];
-    if (S.fault) return ["Fault", "bad", "Fault: " + S.fault + ". The robot stopped itself."];
-    if (S.latched) return ["Stopped", "bad", "STOP is latched. Press Reset STOP, then arm again."];
+    if (backend === "robot" && (loopDown || S.loopHz < ((S.raw && S.raw.loop_hz_min) || 30) || (S.loopAge !== null && S.loopAge > 200))) return ["No control loop", "bad", "The control program is not running. The robot cannot be commanded."];
+    if (S.fault) return [S.standHold ? "STAND HOLD" : "Fault", "bad", "Fault: " + S.fault + ". The robot stopped itself" + (S.standHold ? " and keeps standing (IDLE); commands are inhibited." : ".")];
+    if (S.latched) return [S.standHold ? "STAND HOLD" : "Stopped", "bad", "STOP is latched" + (S.standHold ? ": the robot keeps standing (IDLE), commands are inhibited" : "") + ". Press Reset STOP, then arm again."];
+    if (S.armed && S.raw && S.raw.supervisor && S.raw.supervisor.inhibited) return ["NO HEARTBEAT", "bad", "Motion inhibited: the robot stays armed and standing. Release every key once, then drive again."];
     if (S.armed) return S.held ? ["Walking", "ok", "Moving while you hold. Let go and it stands."] : ["Armed", "warn", needNeutral ? "Release every input once, then hold to walk." : "Ready. Hold the walk button or drag the joystick."];
+    if (S.standHold) return ["STAND HOLD", "warn", "Disarmed: the robot keeps standing (IDLE), commands are inhibited. " + (S.green ? "Slide to arm." : "Checks are not all green: arming is refused.")];
     return ["Disarmed", "warn", S.green ? "The robot cannot move. Slide to arm." : "The robot cannot move. Checks are not all green: arming is refused."];
   }
   function render() {
@@ -238,9 +305,10 @@
     slide.classList.toggle("off", !S.armed && !S.green);
     $("resetbtn").hidden = !S.latched;
     $("dampbtn").hidden = backend === "sim";
+    showScale();
     const canWalk = S.armed && !S.latched && !needNeutral;
     hb.disabled = !canWalk;
-    $("holdHelp").textContent = canWalk ? "Hold the button, drag the joystick, or hold W." : (S.armed ? "Release every input once first." : "Arm first. Keys: W S forward and back, A D turn, Q E sideways.");
+    $("holdHelp").textContent = canWalk ? "Hold the button, drag the joystick, or hold W (arrows work too)." : (S.armed ? "Release every input once first." : "Arm first. Keys (or arrows): W S forward and back, A D turn, Q E sideways. Hold; release stops.");
     // brain
     const box = $("ctlChoices");
     const names = S.controllers.length ? S.controllers : [S.controller];

@@ -370,7 +370,7 @@ def test_stack_command_service_without_sensor_data():
     assert service.ready() == (False, "no sensor data yet")
     assert service.scene() == []
     assert service.submit(Move(forward_m=1.0, left_m=0.0)).state == FAILED
-    assert set(service.status()) == {"state", "phase", "message", "command", "safety", "reasons"}
+    assert set(service.status()) == {"state", "phase", "message", "command", "safety", "reasons", "guard", "nearest_cell"}   # + stop detail (navmap contract)
     assert service.parse("stop") == Stop()
 
 

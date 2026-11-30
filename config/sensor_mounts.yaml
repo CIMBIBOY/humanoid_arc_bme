@@ -4,13 +4,18 @@
 # are Unitree's asset values, not a measurement of the robot. Nothing checks the ASSET rows at start-up: scripts/isaac/g1_sensor_gate.py does,
 # offline, so run it after editing one.
 # Frames: position of the sensor frame in the PELVIS frame with the robot standing in its default pose (x forward, y left, z up,
-# metres); pitch_down_deg = how far the frame's x axis points below horizontal. The G1 has no neck: every head sensor is rigid
+# metres); pitch_down_deg = how far the frame's x axis points below horizontal; optional roll_deg (about the sensor's own x axis, 180 =
+# upside down) and yaw_deg (left positive): R = Rz(yaw) Ry(pitch_down) Rx(roll) (onboard/sensors/mounts.py mount_rotation; both default 0,
+# so old entries keep their meaning). An optional `robot:` block overrides keys for the REAL robot only (Mounts.frame(name, "robot"));
+# the simulator and the "sim" extrinsics use the entry without it. The G1 has no neck: every head sensor is rigid
 # with torso_link and moves with the three waist joints.
 # Tags: ASSET = read from Unitree's own USD (assets/G1_29dof, link frames d435_link / mid360_link / imu_*; the simulator checks them
 # against the asset at start-up). PLACEHOLDER = invented until someone measures it. UNVERIFIED = from memory or a datasheet class,
 # not opened. Whether the physical robot matches Unitree's description is UNMEASURED for every row.
 pelvis_height_m:
   sim: 0.72            # MEASURED in Isaac under the stand-in locomotion policy (stand phase of scripts/isaac/g1_loco_gate.py: 0.722)
+  sim_sonic: 0.788     # MEASURED in Isaac under the SONIC deploy (P4 standing z >= 0.787). 2026-11-28: the sim used 0.72 for SONIC too:
+                       # the floor then sits 0.068 m off the prior and the floor fit (max_plane_offset 0.05) failed / flapped ground_not_ok
   robot: 0.78          # UNMEASURED placeholder (config/autonomy.yaml)
 self_view_radius_m:    # the D435 sees the robot's own feet, shins and hands; depth points this close to the body axis are not obstacles
   sim: 0.40            # GUESS that worked in Isaac (toes reach about 0.2 m ahead standing, further in a step). Measure from recorded frames
@@ -27,7 +32,13 @@ frames:
     asset_frame: mid360_link
     xyz_pelvis: [-0.0037, 0.0, 0.4602]
     pitch_down_deg: 2.3
+    roll_deg: 0.0
+    yaw_deg: 0.0
     tag: ASSET
+    robot:             # the REAL unit is mounted INVERTED (user report 2026-11-26): its vertical FOV -7..+52 becomes about -52..+7 in the body.
+      roll_deg: 180.0  # The simulator models the same with RotateX 180 inside mid360_link (isaac/sensors.py, default "inverted") and
+      tag: USER-REPORTED  # un-rolls the points itself, so "sim" keeps roll 0 here. Position and the exact tilt/sign: UNMEASURED - run the
+                          # standing-scan floor check (onboard/sensors/lidar_mount_check.py) before trusting it.
   imu_pelvis:          # the IMU rt/lowstate reports
     parent: pelvis
     asset_frame: imu_in_pelvis
@@ -66,6 +77,7 @@ lidar:
   rate_hz: 10
   subframes: 2                   # renders per frame: the scan is taken in slices (here 2 x 50 ms) so the robot's motion distorts it as it does a
                                  # real scan. 4 slices cost 46 ms of wall time per 25 ms simulated (real-time factor 0.54, measured); 2 is the trade for sweeps
+  vfov_deg: [-7.0, 52.0]         # ray elevations in the lidar's OWN frame (profile above); with the robot's roll 180 the body sees -52..+7
   min_range_m: 0.1               # OPENED (livoxtech.com/mid-360)
   max_range_m: 40.0              # OPENED (at 10 % reflectivity)
   range_noise_m: 0.02            # GUESS

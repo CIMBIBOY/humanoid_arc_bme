@@ -20,7 +20,7 @@ VX = 0.2
 DOWN = dataclasses.replace(CFG, cam_height=0.43, cam_pitch=0.873, cam_forward=0.06, min_range=0.05, max_range=1.0)
 K = Intrinsics(DOWN.fx, DOWN.fy, DOWN.cx, DOWN.cy, DOWN.width, DOWN.height)
 MOUNT = camera_pose_from_mount((DOWN.cam_forward, 0.0, DOWN.cam_height), DOWN.cam_pitch)
-CFG_DOWN = RunnerConfig(guard_camera="down", max_range=1.0)
+CFG_DOWN = RunnerConfig(guard_camera="down", max_range=1.0, camera_obstacles=True)
 
 
 def down_frame(t, boxes=(), holes=(), seed=0, x=0.0):

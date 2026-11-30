@@ -84,9 +84,9 @@
       <div class="glass card">
         <div class="lbl">Joystick</div>
         <canvas id="pad" width="260" height="260" aria-label="Joystick: drag up to walk forward, sideways to turn"></canvas>
-        <label class="slider"><span class="lbl">Speed</span><input id="scale" type="range" min="10" max="100" value="50"><b id="scaleval">50%</b></label>
+        <label class="slider"><span class="lbl">Speed</span><input id="scale" type="range" min="10" max="100" value="100"><b id="scaleval">100%</b></label>
         <button id="holdbtn" class="hold" disabled>Hold to walk</button>
-        <p class="help" id="holdHelp">Arm first. Keys: W S forward and back, A D turn, Q E sideways.</p>
+        <p class="help" id="holdHelp">Arm first. Keys (or arrows): W S forward and back, A D turn, Q E sideways. Hold; release stops.</p>
       </div>
       <div class="glass card">
         <div class="lbl">Safety (S1)</div>
@@ -94,6 +94,8 @@
         <div class="kv"><span>Max turn</span><b id="envW">-</b></div>
         <div class="kv"><span>Stops if link is silent for</span><b id="envD">-</b></div>
         <div class="kv"><span>Control loop</span><b id="loopTxt">-</b></div>
+        <div class="kv"><span>Command round trip</span><b id="rttTxt">-</b></div>
+        <div class="kv"><span>Last accepted command</span><b id="cmdAgeTxt">-</b></div>
       </div>
     </div>
   </main>

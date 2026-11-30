@@ -104,8 +104,8 @@ def test_arming_refused_until_preflight_green_then_ramps_and_s1_clamps(tmp_path)
     n0 = len([c for c in fake.calls if c[0] == "step"])
     run(rt, clock, 2.0, hb=(0.2, 0.0, 0.0), held=True)
     steps = [c for c in fake.calls if c[0] == "step"][n0:]
-    assert steps and steps[0][2][0] == pytest.approx(0.01)  # motion starts from zero: one ramp step (0.5 m/s^2 * 20 ms)
-    assert steps[5][2][0] < 0.1  # ramp: 0.5 m/s^2 -> 0.01 m/s per tick
+    assert steps and steps[0][2][0] == pytest.approx(0.03)  # motion starts from zero: one ramp step (1.5 m/s^2 * 20 ms, UI-LAT 3)
+    assert steps[3][2][0] < 0.2  # ramp: 1.5 m/s^2 -> 0.03 m/s per tick
     s1 = load_limits(LIMITS_YAML).base_vel_max[0]
     assert max(c[2][0] for c in steps) == pytest.approx(min(0.2, s1))  # envelope (= first-walk caps) intersected with S1
     with pytest.raises(ValueError):  # a command above the envelope is refused, not clipped (UI-04)

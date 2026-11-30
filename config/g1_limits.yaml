@@ -91,9 +91,11 @@ operator:
   vy_max: 0.1             # m/s, absolute (protocol cap 0.1)
   wz_max: 0.3             # rad/s, absolute (protocol cap 0.3)
   accel:                  # ramp (rate limiter) on the operator command, per axis
-    vx: 0.5               # m/s^2
-    vy: 0.5               # m/s^2
-    wz: 1.0               # rad/s^2
+    vx: 1.5               # m/s^2 (UI-LAT 3: the start ramp was pure delay; SONIC needs ~0.8 s to start anyway)
+    vy: 1.5               # m/s^2
+    wz: 3.0               # rad/s^2
+    stop_factor: 3.0      # slowing toward zero (HOLD released, target zero) at 3x the acceleration: 0.13 s from 0.2 m/s instead of 0.4 s
+                          # (Isaac S4: release-to-still 1.2 s vs the 1.0 s bound). STOP / disarm still send IDLE at once.
   deadman_timeout_s: 0.3  # no UI heartbeat for longer than this while armed: command zero and disarm
   heartbeat_min_hz: 5.0   # arming refused below this measured heartbeat rate
   state_stale_s: 0.1      # robot state older than this while armed: command zero and disarm
