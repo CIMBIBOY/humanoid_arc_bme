@@ -94,6 +94,8 @@ executor:
   # without a break for path_diag_wide_after_s) and the last yaw-rate command was small (|wz| <= path_diag_wide_wz). Capped by the permit vy envelope
   # (asin(vy_max / 0.3 m/s): never binding at 0.3 m/s with vy_max 0.3). The local avoidance reads the same current limit. Sim: 0.79 (45 deg).
   # SONIC's direction-vs-facing tracking is measured in Isaac only (45-90 deg bearings walked, tilt <= 8.2 deg): the real-robot GANTRY TEST comes first.
+  path_start_ramp_s: 0.0          # >0 (sim 2.0): gentle walk start, diagonal and yaw rate scaled from path_start_floor to 1 over this many seconds
+  path_start_floor: 0.4
   path_diag_wide_rad: 0.61     # = path_diag_max_rad: off. Range path_diag_max_rad .. 1.0
   path_diag_wide_after_s: 1.0
   path_diag_wide_wz: 0.2

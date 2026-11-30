@@ -132,7 +132,7 @@ def build_stack(cfg: dict, semantics=None, arm=None, door=None) -> RobotStack:
                                            "avoid_rate_rps", "avoid_release_rps", "avoid_hold_s", "avoid_confirm_s", "avoid_yaw_share",
                                            "avoid_clear_lateral_m", "avoid_pass_margin_m", "avoid_release_s", "avoid_stop_margin_m",
                                            "avoid_view_half_y_m", "no_motion_stage_cut_extra_s",
-                                           "path_diag_wide_rad", "path_diag_wide_after_s", "path_diag_wide_wz", "path_diag_wide_rate",
+                                           "path_start_ramp_s", "path_start_floor", "path_diag_wide_rad", "path_diag_wide_after_s", "path_diag_wide_wz", "path_diag_wide_rate",
                                            "path_start_turn_rad_wide", "path_swap_max_err_rad", "path_swap_max_dist_m") if ex.get(k) is not None},
                               **({"path_diagonal": bool(ex["path_diagonal"])} if "path_diagonal" in ex else {}),
                               **({"avoid_enabled": bool(ex["avoid_enabled"])} if "avoid_enabled" in ex else {}),
