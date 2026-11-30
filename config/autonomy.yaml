@@ -162,6 +162,7 @@ nav:                           # click-to-go goal service (navmap/service.py Goa
   replan_live_cells: false        # true (sim 2026-11-29): every replan also plans around the fresh live cost-map cells near the robot (off-path replans used to see no box at all)
   replan_live_radius_m: 3.0
   replan_live_max: 2500
+  replan_live_map_margin_m: 0.25   # live cells within this of an obstacle the map already has are not painted again (0 = paint all)
   seamless_replan: false       # true (sim): a replan while the continuous path walk is running swaps the new polyline in place (no stop / brake / gate); the
                                # old stop + submit remains the fallback and is used from a standstill. Event replan_swap (reason = the replan trigger)
   start_turn_rad: 0.0          # 0 = turn_first_rad. Heading error above which the service checks for room to turn before a continuous route (sim 1.2 = executor

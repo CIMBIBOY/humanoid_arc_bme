@@ -53,3 +53,22 @@ Older material (nav stack review, gait tests, gate verdicts up to 2026-11-28) is
 
 ## Cleanup plan (do AFTER p37 finishes; user approved)
 Archive old launchers in `work/` (`queue*.sh`, `q_*.sh`, `p4_run.sh`, `p5_run.sh`, `gait_*.sh`), old folders `humanoid_arc_avoid|avoid2|avoid3|facing|fix|smooth|pick` (keep REPORT/EVIDENCE files), superseded `obstacle_stopdist_example.yaml`, check which of `g1_limits_{day1,firstwalk,door}.yaml` the robot uses, remove dead experiment code listed above, rebuild P9 package, refresh the outdated artifact and GANTRY_CHECKLIST.
+
+## Addendum 2026-11-30 (p36-p51, box tests, c7 with a 0.3 m box at 6.4,1.25 unless noted)
+Result: 0 of every box batch except p46 (1/3, strict, 0.067 m). p36-p45 0/4 each. Nothing here is verified on the robot; avoidance / replan keys are sim-only and OFF in the shipped config.
+| Run | Change | Result | Finding |
+|---|---|---|---|
+| p36-p38 | blocked_cluster (0.5 box, radius 0.8) | 0/4 each | cluster painting hit its cap, closed the way; REMOVED |
+| p39 | 0.3 m box | 0/4 | not an aisle-width problem: the sim room is wide open (map free x 3.8-7.9, y 0.3-4.4+; one mapped obstacle near 6.4,3.0) |
+| p40 | cell dump (age/z/source) | 0/3 | 59% of cost-map cells near the box were > 0.2 s old: the body-frame 1 s memory is not ego-motion compensated and smears |
+| p41 | avoid gap_ahead_m 1.0 | 0/4 | latched 1.7 m out with the bias at its 0.6 rad cap |
+| p43 | avoid_fresh_s 0.25 (avoidance sees only fresh cells) | 0/4 | need_m fell from 0.9-1.3 to 0.6-0.74 (smear confirmed) |
+| p44 | avoid_clear_lateral_m 0.30 | 0/4 | stage stops at 0.4 m true clearance: reverted to 0.52 |
+| p45 | replan_live_cells (live cells in every replan, cap 600) | 0/4 | detours 3-4 m through the pillar area; cap cut off the box |
+| p46 | cap 2500 | 1/3 | first success; plan still 0.7 m wider than needed |
+| p47-p49 | - | no data | start-up timeouts while another user's batch loaded the machine (load 17-27) |
+| p50 | plan_heading_stub_m 0.5 + sim cleanup | 0/4 | 'narrow passage: every route narrower than 2 x 0.30 m' and 'floor never seen': live wall cells re-painted walls the map already has |
+| p51 | replan_live_map_margin_m 0.25 (skip live cells near mapped obstacles) | 0/4 | two tilt trips (25.9, 25.1 deg), 'too close to obstacles', replan cap; the narrow-passage errors are gone |
+Root causes found (measured): (1) replans were heading-blind (head_err 0.2-1.5 rad, swaps declined); (2) off-path replans painted no box; (3) body-frame cost map smears while the robot sways; (4) the avoidance bias saturates at 0.6 rad from 1.7 m and overshoots 0.7-1 m sideways; (5) plan and avoidance fight, the follower chases a plan redrawn from the robot's own drift; (6) falls (tilt > 25 deg) while walking diagonally during replan swaps, also far from the obstacle.
+Not solved: a repeatable pass of the box test. Cost of the zigzag: walked/straight 1.15-1.6 on a plain route, 1.4-2.3 with the box, average speed 0.1-0.25 m/s against 0.3.
+Open ideas: one global route with clearance cost and no avoidance bias, curvature-limited smoothing, ego-motion-compensated cost map (changes the safety layer: needs review), tilt falls during swaps. The robot does not use any of this on Monday: click-to-go is off until DLIO passes and the obstacle stage only stops.

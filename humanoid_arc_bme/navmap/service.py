@@ -74,6 +74,7 @@ class GoalConfig:
     replan_live_cells: bool = False        # 2026-11-29 (p44 plots: off-path replans painted NOTHING, so every replan was a straight line to the goal through / 0.1 m past the box): EVERY replan also plans
     replan_live_radius_m: float = 3.0      # around the fresh live cost-map cells within this distance of the robot (not stored; the obstacle stays on the map only as long as it is seen)
     replan_live_max: int = 2500
+    replan_live_map_margin_m: float = 0.25  # a live cell within this distance of an obstacle the MAP already has is not painted again (p50: live wall cells thickened the walls and closed every route: 'narrow passage'); 0 = paint all
     blocked_ttl_s: float = 20.0            # blocked cells expire after this long ...
     blocked_far_m: float = 1.5             # ... or when the robot is farther than this from them
     start_footprint_m: float = 0.40        # never block cells this close to the robot
@@ -810,6 +811,16 @@ class GoalService:
         except Exception:   # noqa: BLE001
             return []
         near = [q for q in raw if c.start_footprint_m <= math.dist(q, start_g) <= c.replan_live_radius_m]
+        if c.replan_live_map_margin_m > 0.0 and hasattr(self.planner, "turn_clear"):
+            keep = []
+            for q in near:
+                try:
+                    ok = bool(self.planner.turn_clear(q[0], q[1], c.replan_live_map_margin_m)[0])
+                except Exception:   # noqa: BLE001
+                    ok = True
+                if ok:
+                    keep.append(q)
+            near = keep
         near.sort(key=lambda q: math.dist(q, start_g))
         return [(a, b, "live") for a, b in near[:c.replan_live_max]]
 

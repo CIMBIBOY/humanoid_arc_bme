@@ -386,3 +386,17 @@ def test_plan_heading_stub_plans_from_a_point_ahead_along_the_heading_and_falls_
     calls.clear()
     svc._plan_heading((0.0, 0.0), math.pi / 2, (4.0, 0.0, 0.0), [], {})
     assert calls == [(0.0, 0.0)]                                                    # off = the old behaviour
+
+
+def test_live_cells_near_mapped_obstacles_are_not_painted_again():
+    """p50: live lidar cells of walls the map already has thickened them and closed every route; replan_live_map_margin_m drops live cells near a mapped obstacle."""
+    from types import SimpleNamespace as NS
+    from humanoid_arc_bme.navmap.service import GoalConfig, GoalService
+    svc = GoalService.__new__(GoalService)
+    svc.cfg = GoalConfig(replan_live_cells=True, replan_live_map_margin_m=0.25)
+    svc.dynamic_cells = lambda: [(1.0, 0.0), (2.0, 0.0), (3.0, 0.0)]
+    svc.planner = NS(turn_clear=lambda x, y, r: (x != 2.0, ""))          # (2, 0) is next to a mapped wall
+    out = svc._live_cells((0.0, 0.0))
+    assert [(a, b) for a, b, _ in out] == [(1.0, 0.0), (3.0, 0.0)]
+    svc.cfg = GoalConfig(replan_live_cells=True, replan_live_map_margin_m=0.0)
+    assert len(svc._live_cells((0.0, 0.0))) == 3                           # 0 = paint all (the old behaviour)
