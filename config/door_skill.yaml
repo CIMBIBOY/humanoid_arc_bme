@@ -1,0 +1,45 @@
+# Door skill parameters (onboard/skills/door.py, DoorSkillConfig). Unknown keys are an error.
+# Provenance: "SIM" = measured in Isaac under SONIC (door_plan.py), "STAND-IN" = chosen in the kinematic stand-in (door_sim.py),
+# "GUESS" = not measured. Nothing here is validated on the real robot.
+door_skill:
+  stage: full                 # full | touch | reach_free_air   (docs/door_robot_protocol.md)
+  pelvis_height_m: 0.788      # SIM (SONIC standing); config/autonomy.yaml uses 0.78 (UNMEASURED on the robot)
+  fk_bias: [0.004, 0.0, -0.044]   # SIM: true tool point minus FK tool point, pelvis frame. Measure on the robot (protocol stage 1)
+  min_walk_mps: 0.30          # SIM: SONIC steps in place below this
+  walk_speed_max_mps: 0.35   # SIM R10/R13
+  allow_reverse: false        # pull needs reverse walking; the runtime also blocks reverse without a rear sensor
+  pre_distance_m: 0.08
+  approach_speed_mps: 0.02    # SIM
+  empty_closure: 0.95         # SIM: real wraps of a 12 mm bar measured 0.85-0.89; 1.0 = closed on nothing
+  grasp_across_tol_m: 0.02    # SIM strict grasp criterion (close check)
+  grip_tol_m: 0.03            # in-motion grip-lost threshold (FK estimate moves ~1 cm with tracking)
+  grip_along_tol_m: 0.045
+  ik_err_abort_m: 0.08
+  ik_err_abort_s: 1.0
+  tilt_abort_deg: 15.0        # sustained 0.5 s (SIM: SONIC's gait peaks 10-17 deg without falling); hard 20 at once
+  joint_margin_rad: 0.02
+  lead_rad: 0.15              # SIM
+  stretch_rad_s: 0.5          # SIM
+  max_lead_rad: 0.5           # SIM (cap: no windup)
+  base_gate: tangent          # STAND-IN (door_plan.py used the door normal for pull)
+  arm_lead_rad_pull: 0.0      # SIM
+  arm_lead_rad_push: 0.05     # STAND-IN
+  stall_window_s: 5.0
+  min_progress_deg: 2.0
+  clearance_abort_m: 0.03
+  clearance_band_s: 1.0       # X1: 1.5-3 cm tolerated this long (door not advanced, base only moves away)
+  clearance_hard_m: 0.015     # GUESS: abort at once (body model margin unmeasured)
+  goal_tol_m: 0.01            # X1: arm reach test tolerant of ~5 mm pose noise
+  reach_settle_ticks: 3
+  goal_filter_s: 0.15
+  close_align_tol_m: 0.012    # X1: fingers close only once the pocket is this close across the bar
+  close_align_s: 2.0          # not aligned by then: back off + approach again (close_align_retries), then abort; never closes unaligned
+  close_align_retries: 1
+  close_avg_s: 0.5
+  clearance_slow_m: 0.08
+  plan_clearance_m: 0.06
+  shoulder_half_width_m: 0.22 # GUESS (measure the robot)
+  pelvis_half_width_m: 0.15   # GUESS
+  body_half_depth_m: 0.12     # GUESS
+  max_stance_walk_m: 1.5
+  total_timeout_s: 240.0

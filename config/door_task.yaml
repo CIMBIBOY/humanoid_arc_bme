@@ -1,0 +1,18 @@
+# The door the robot is asked to open (onboard/skills/door_task.py). The OPERATOR sets this per door, measured at the door with a tape.
+# Nothing here comes from a simulator. The values below are an EXAMPLE (a 0.906 m pull door with a vertical bar): measure before use.
+#
+# Placing the robot: stand it 0.8-1.4 m in front of the handle, facing the door, nothing within 1 m behind it.
+door:
+  name: example_door
+  mode: pull                 # pull: the panel swings toward the robot; push: away from it
+  hinge_side: right          # left | right, seen from the robot standing in front of the handle, facing the door
+  door_width_m: 0.906        # hinge axis to the latch edge of the panel
+  handle_backset_m: 0.06     # latch edge to the bar's axis, along the panel
+  handle_height_m: 1.00      # bar centre above the floor
+  handle_height_tol_m: 0.08  # the detected bar must be within this of handle_height_m, else the skill refuses
+  handle_kind: vertical_bar  # the only supported handle (no lever, no knob, no horizontal bar)
+  door_thickness_m: 0.04
+  open_target_deg: 80.0      # success = the door angle estimated from the hand reaches this
+  wall_len_m: 0.6
+  pass_through: false        # push only: walk through after the release
+  pass_distance_m: 0.6
