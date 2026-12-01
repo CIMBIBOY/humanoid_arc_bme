@@ -157,21 +157,3 @@ def test_end_brakes_idle_once_level_with_the_goal():
     out = ex.tick(obs(t + 0.05, 1.99, 0.0, 0.0), 0.05)           # intermediate vertex passed without any stop
     assert out.brake
     assert ex.status.phase == "stop_settle"
-
-
-def test_start_factor_ramps_the_diagonal_and_yaw_rate_after_a_walk_start():
-    """2026-11-30 (p51): falls came 1.5-3.5 s after a walk start with the diagonal/yaw at full value from tick one: path_start_ramp_s scales them from path_start_floor to 1."""
-    import pytest
-    from humanoid_arc_bme.onboard.task.executor import ExecutorConfig, TaskExecutor
-    ex = TaskExecutor.__new__(TaskExecutor)
-    ex.cfg = ExecutorConfig()
-    ex._walk_run_s = 0.0
-    assert ex._start_factor() == 1.0                                   # shipped default ramp 0 = off
-    ex.cfg = ExecutorConfig(path_start_ramp_s=2.0, path_start_floor=0.4)
-    assert ex._start_factor() == pytest.approx(0.4)                    # at the start
-    ex._walk_run_s = 1.0
-    assert ex._start_factor() == pytest.approx(0.7)
-    ex._walk_run_s = 2.0
-    assert ex._start_factor() == 1.0                                   # established
-    with pytest.raises(ValueError):
-        ExecutorConfig(path_start_ramp_s=-1.0)

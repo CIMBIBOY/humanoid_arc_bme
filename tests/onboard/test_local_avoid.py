@@ -613,7 +613,8 @@ class StagePlant(Plant):
 
 
 def go(obst, goal=(6.0, 0.0), secs=60.0, **kw):
-    cfg = ExecutorConfig(min_walk_mps=0.3, avoid_enabled=True, **kw.pop("cfg", {}))
+    # these closed-loop tests exercise the heading-bias steering, which needs the wide walk-direction limit (the shipped default is now 0.2 rad: forward + yaw, 2026-11-30)
+    cfg = ExecutorConfig(min_walk_mps=0.3, avoid_enabled=True, **{"path_diag_max_rad": 0.61, "path_diag_wide_rad": 0.61, **kw.pop("cfg", {})})
     pl = StagePlant(cfg, [(0.0, 0.0), goal], obst, **kw)
     drive(pl, secs, goal=(goal[0] - 0.3, goal[1]))
     return pl

@@ -71,7 +71,15 @@ class GoalConfig:
     plan_heading_stub_m: float = 0.0       # >0 (sim 0.5, 2026-11-29): a REPLAN starts with a stub of this length along the robot's heading and plans from its end, so the first leg does not
                                            # point anywhere relative to where the robot faces (p44/p45: head_err 0.2-1.5 rad, swaps declined at 0.9-1.5). The planner itself still takes only a position.
     plan_heading_min_rad: float = 0.35     # no stub when the goal bearing is already within this of the heading
-    replan_live_cells: bool = False        # 2026-11-29 (p44 plots: off-path replans painted NOTHING, so every replan was a straight line to the goal through / 0.1 m past the box): EVERY replan also plans
+    evidence_min_hits: int = 0             # >0 (sim 3, 2026-11-30): replans paint WORLD-FRAME EVIDENCE cells (navmap/evidence.py: seen >= this many times over >= evidence_min_span_s, dropped evidence_memory_s after the last sighting) instead of raw live cost-map cells. 0 = off
+    evidence_min_span_s: float = 0.4
+    evidence_max_yaw_rate: float = 0.25   # rad/s: no evidence is collected while the robot turns faster than this (the cost map smears)
+    evidence_route_clear_m: float = 0.0    # >0 (sim 0.45, needs evidence_min_hits): confirmed obstacle evidence within this distance of the route in force, within evidence_route_ahead_m ahead, REPLANS NOW (the planner paints the evidence and routes around it); this is the planner's way of avoiding, local avoidance is only a trim. 0 = off
+    evidence_route_ahead_m: float = 2.5
+    evidence_route_min_cells: int = 2
+    evidence_detour_max_m: float = 6.0     # a replan caused by confirmed evidence on the route may be this much LONGER than what is left of the old route (the old route is known to be blocked, so a longer way round is accepted at once); only a absurd detour is refused
+    evidence_route_gap_s: float = 2.0      # at most one such replan per this many seconds
+    evidence_memory_s: float = 20.0
     replan_live_radius_m: float = 3.0      # around the fresh live cost-map cells within this distance of the robot (not stored; the obstacle stays on the map only as long as it is seen)
     replan_live_max: int = 2500
     replan_live_map_margin_m: float = 0.25  # a live cell within this distance of an obstacle the MAP already has is not painted again (p50: live wall cells thickened the walls and closed every route: 'narrow passage'); 0 = paint all
@@ -89,6 +97,8 @@ class GoalConfig:
     stuck_window_s: float = 15.0
     turn_timeout_s: float = 20.0
     off_path_m: float = 0.35
+    smooth_radius_m: float = 0.0           # >0 (sim 1.0, 2026-11-30): round the corners of the route sent to the executor with arcs of this radius (navmap/smooth.py); shrunk on short legs, kept only where the map says the rounded route is free. 0 = sharp polyline (old behaviour)
+    smooth_arc_step_rad: float = 0.3       # a route point every this many radians along an arc
     hold_release_s: float = 1.0
     chunk_max_m: float = 25.0              # one leg longer than this is cut (Route limit 30 m is measured from the current pose)
     min_leg_m: float = 0.05                # the executor ignores waypoints closer than this
@@ -169,6 +179,7 @@ class Session:
     doorways: list = field(default_factory=list)    # gmap centres of narrow passages of the plans (static-map passable)
     prev_len_m: float = 0.0        # length of the plan in force (progress rule baseline)
     route_k: int = 0               # smooth mode: index of the path segment the robot is on when the current Route was cut
+    ev_route_t: float = -1e9                         # last evidence-on-route replan (debounce)
     route_odom: list = field(default_factory=list)   # smooth mode: the polyline in force in odom (first = where it started)
     leg_idx: int = 0               # index of the path vertex the current leg heads for
     leg_target_odom: tuple | None = None
@@ -197,6 +208,8 @@ class GoalService:
         self.gw, self.planner, self.env, self.t_fn = gateway, planner, env, t_gmap_odom
         self.cfg = cfg or GoalConfig()
         self.clock = clock
+        self.evidence = None
+        self._ev_t = -1e9
         self.dynamic_cells = dynamic_cells     # () -> gmap cells [(x, y)] of the runner costmap copied under the loop lock with the same tick's pose
         self.s: Session | None = None
         self.events: deque = deque(maxlen=self.cfg.log_max)
@@ -260,6 +273,7 @@ class GoalService:
                 return self._refuse(plan.reason or "no path")
             tol, prof = self._profile(e)
             length = float(plan.length_m)
+            self.evidence = None                                           # a new session starts with no remembered sightings
             self.s = Session(id=uuid.uuid4().hex[:12], goal=(x, y, z), snapped=tuple(plan.path[-1][:2]), path=[tuple(p[:2]) for p in plan.path],
                              length0_m=length, accept=False, created=now, expires=now + self.cfg.plan_ttl_s, prev_len_m=length,
                              unseen_frac=float(getattr(plan, "unseen_frac", 0.0) or 0.0), tol_m=tol, profile=prof,
@@ -436,6 +450,7 @@ class GoalService:
         s.chunked = cut
         s.route_k = k
         s.leg_idx = j if cut else len(s.path) - 1
+        pts = self._round_route(x, y, pts, t)
         poly = [(x, y)] + pts
         carrot, acc = pts[-1], 0.0
         for a, b in zip(poly, poly[1:]):
@@ -474,6 +489,20 @@ class GoalService:
         s.leg_t0, s.leg_phase, s.leg_best_rem, s.leg_best_t = now, "turn", math.inf, now
         self._ev("route", pts=len(pts), to=[round(v, 2) for v in pts[-1]], dist=round(cum, 2), chunked=cut)
         return ""
+
+    def _round_route(self, x, y, pts, t):
+        """corner rounding of the route points (odom) before they go to the executor; never raises (a failure keeps the sharp polyline)."""
+        c = self.cfg
+        seg_free = getattr(self.planner, "segment_free", None)
+        if c.smooth_radius_m <= 0.0 or seg_free is None or len(pts) < 2:
+            return pts
+        try:
+            from humanoid_arc_bme.navmap.smooth import round_corners
+            free = lambda a, b: bool(seg_free(self._o2g(a, t), self._o2g(b, t)))
+            out = round_corners([(x, y)] + list(pts), c.smooth_radius_m, free, c.smooth_arc_step_rad, max_points=c.route_max_points)[1:]
+            return out if out and len(out) <= c.route_max_points and math.dist(out[-1], pts[-1]) < 1e-6 else pts
+        except Exception:
+            return pts
 
     def _route_rem(self, pose) -> float:
         """smooth mode: path length still ahead (projection on the polyline in force + the part beyond a chunk)."""
@@ -553,6 +582,7 @@ class GoalService:
                     return
             pose = tuple(e["pose"][:2])
             self._track_walk(s, pose)
+            self._observe_evidence(now, pose, e["pose"][2])
             if now > s.deadline:
                 self._end(FAILED, "session deadline reached", stop=True)
                 return
@@ -609,6 +639,8 @@ class GoalService:
                 s.leg_best_t = now
                 return
             guard = st.get("guard") if isinstance(st.get("guard"), dict) else {}
+            if self._evidence_on_route(e, now):
+                return
             av = st.get("avoid") if isinstance(st.get("avoid"), dict) else None
             sc = st.get("stage_cut") if isinstance(st.get("stage_cut"), dict) else None
             if (self.cfg.avoid_replan_s > 0.0 and s.leg_phase in ("path", "go") and st.get("safety") != "stop"
@@ -801,28 +833,83 @@ class GoalService:
         self._ev("plan_heading_stub", stub=[round(sp[0], 2), round(sp[1], 2)], length=round(plan.length_m, 2))
         return plan
 
-    def _live_cells(self, start_g) -> list:
-        """Fresh live cost-map cells near the robot as extra (x, y, "live") planner cells for ONE plan (replan_live_cells). Never raises."""
+    def _evidence_on_route(self, e, now) -> bool:
+        """confirmed obstacle evidence on the route ahead -> replan now (True when it did). Never raises."""
+        s, c = self.s, self.cfg
+        if c.evidence_route_clear_m <= 0.0 or c.evidence_min_hits <= 0 or self.evidence is None or s.leg_phase != "path":
+            return False
+        poly = s.route_odom
+        if len(poly) < 2 or now - s.ev_route_t < c.evidence_route_gap_s:
+            return False
+        try:
+            t = self._t()
+            x, y = e["pose"][:2]
+            cum = [0.0]
+            for a, b in zip(poly, poly[1:]):
+                cum.append(cum[-1] + math.dist(a, b))
+
+            def near(pt):
+                best = (math.inf, 0.0)
+                for i, (a, b) in enumerate(zip(poly, poly[1:])):
+                    dx, dy = b[0] - a[0], b[1] - a[1]
+                    L2 = dx * dx + dy * dy
+                    u = 0.0 if L2 <= 1e-12 else max(0.0, min(1.0, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / L2))
+                    d = math.hypot(pt[0] - a[0] - u * dx, pt[1] - a[1] - u * dy)
+                    if d < best[0]:
+                        best = (d, cum[i] + u * (cum[i + 1] - cum[i]))
+                return best
+            s_rob = near((x, y))[1]
+            hits = []
+            for q in self.evidence.confirmed(now):
+                d, sq = near(self._g2o(q, t))
+                if d <= c.evidence_route_clear_m and 0.0 <= sq - s_rob <= c.evidence_route_ahead_m:
+                    hits.append(q)
+            if len(hits) < c.evidence_route_min_cells:
+                return False
+            s.ev_route_t = now
+            self._ev("evidence_on_route", n=len(hits), at=[round(hits[0][0], 2), round(hits[0][1], 2)])
+            self._replan(e, now, "blocked", reasons=("evidence_on_route",), detail="confirmed obstacle on the route ahead")
+            return True
+        except Exception:   # noqa: BLE001 - an aid, never a reason to stop the task
+            return False
+
+    def _observe_evidence(self, now, pose, yaw=None) -> None:
+        """feed the world-frame evidence layer from the runner's cost map (<= 5 Hz, cells near the robot, not on the map's own obstacles). Never raises."""
         c = self.cfg
-        if not c.replan_live_cells or self.dynamic_cells is None:
+        if c.evidence_min_hits <= 0 or self.dynamic_cells is None or now - self._ev_t < 0.2:
+            return
+        prev = getattr(self, "_ev_prev", None)
+        self._ev_prev = (now, yaw)
+        if prev is not None and yaw is not None and prev[1] is not None and now > prev[0]:
+            rate = abs(math.atan2(math.sin(yaw - prev[1]), math.cos(yaw - prev[1]))) / (now - prev[0])
+            if rate > c.evidence_max_yaw_rate:
+                self._ev_t = now                                   # the cost-map cells are projected with the current pose: while the robot turns fast they smear (p73: arcs of cells 0.4 m off the box)
+                return
+        self._ev_t = now
+        try:
+            from humanoid_arc_bme.navmap.evidence import ObstacleEvidence
+            if self.evidence is None:
+                self.evidence = ObstacleEvidence(min_hits=c.evidence_min_hits, min_span_s=c.evidence_min_span_s, memory_s=c.evidence_memory_s)
+            rg = self._o2g(pose[:2], self._t())
+            near = [q for q in ((float(a), float(b)) for a, b in self.dynamic_cells())
+                    if c.start_footprint_m <= math.dist(q, rg) <= c.replan_live_radius_m]
+            if c.replan_live_map_margin_m > 0.0 and hasattr(self.planner, "turn_clear"):
+                near = [q for q in near if bool(self.planner.turn_clear(q[0], q[1], c.replan_live_map_margin_m)[0])]
+            self.evidence.observe(near, now)
+        except Exception:   # noqa: BLE001 - evidence is an aid, never a reason to stop the task
+            return
+
+    def _live_cells(self, start_g) -> list:
+        """Confirmed obstacle EVIDENCE (navmap/evidence.py) as extra (x, y, "live") planner cells for ONE plan. [] when the layer is off. Never raises."""
+        c = self.cfg
+        if c.evidence_min_hits <= 0 or self.evidence is None:
             return []
         try:
-            raw = [(float(a), float(b)) for a, b in self.dynamic_cells()]
+            ev = [q for q in self.evidence.confirmed(self.clock()) if math.dist(q, start_g) >= c.start_footprint_m]
         except Exception:   # noqa: BLE001
             return []
-        near = [q for q in raw if c.start_footprint_m <= math.dist(q, start_g) <= c.replan_live_radius_m]
-        if c.replan_live_map_margin_m > 0.0 and hasattr(self.planner, "turn_clear"):
-            keep = []
-            for q in near:
-                try:
-                    ok = bool(self.planner.turn_clear(q[0], q[1], c.replan_live_map_margin_m)[0])
-                except Exception:   # noqa: BLE001
-                    ok = True
-                if ok:
-                    keep.append(q)
-            near = keep
-        near.sort(key=lambda q: math.dist(q, start_g))
-        return [(a, b, "live") for a, b in near[:c.replan_live_max]]
+        ev.sort(key=lambda q: math.dist(q, start_g))
+        return [(a, b, "live") for a, b in ev[:c.replan_live_max]]
 
     def _prune_blocked(self, now, rxy_g) -> None:
         s, c = self.s, self.cfg
@@ -893,7 +980,9 @@ class GoalService:
         start_g = self._o2g((x, y), t)
         live = self._live_cells(start_g)
         if live:
-            self._ev("replan_live_cells", n=len(live), trigger=trigger)
+            hits = {self.evidence._key(a, b): self.evidence.d.get(self.evidence._key(a, b), [0])[0] for a, b, _ in live[:120]} if self.evidence else {}
+            self._ev("replan_live_cells", n=len(live), trigger=trigger, pose=[round(start_g[0], 2), round(start_g[1], 2)],
+                     cells=[[round(a, 2), round(b, 2), hits.get(self.evidence._key(a, b), 0)] for a, b, _ in live[:120]])
         gyaw = yaw + t[2]
         plan = self._plan_heading(start_g, gyaw, s.goal, list(s.dynamic) + live, e)
         if not plan.ok and added and moved < c.moved_min_m:
@@ -925,7 +1014,8 @@ class GoalService:
         mem_only = trigger == "blocked" and stop_info is not None and not self._stop_is_live(stop_info)
         # jamb / near_door: a stop in a doorway the map passes - nothing is painted there, the same route through it is expected
         detour = bool(added) or trigger == "off-path" or jamb or near_door
-        limit = rem_prev + c.detour_max_m if detour else rem_prev - c.progress_min_m
+        by_evidence = "evidence_on_route" in tuple(reasons)
+        limit = rem_prev + (c.evidence_detour_max_m if by_evidence else c.detour_max_m) if (detour or by_evidence) else rem_prev - c.progress_min_m
         if new_len > limit and trigger != "arrival":
             if (moved < c.moved_min_m or mem_only) and s.retries < c.max_retries:      # a memory-only stop: wait (the memory may release), then retry
                 halt()

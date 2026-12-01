@@ -152,7 +152,7 @@ class ExecutorConfig:
     # walk_hold_hard_err_rad in place.
     path_hard_dir_err_rad: float = 1.3   # backstop: the heading error to the carrot itself above this turns in place too (see path_face)
     path_diagonal: bool = True
-    path_diag_max_rad: float = 0.61      # ~35 deg
+    path_diag_max_rad: float = 0.2       # ~11 deg (user 2026-11-30: forward + yaw, only a SMALL angle between walk direction and facing; was 0.61 = 35 deg)
     # WIDER DIAGONAL (2026-11-29, EVIDENCE.md item 2; default = off). The diagonal limit is a function of the walk state, not a constant: it is
     # path_diag_max_rad, and rises (ramped at path_diag_wide_rate rad/s, falls at twice that) up to path_diag_wide_rad ONLY while the walk is
     # established (a translation was commanded for >= path_diag_wide_after_s without a break) AND the yaw-rate command is small
@@ -177,8 +177,6 @@ class ExecutorConfig:
     path_hard_turn: bool = True          # 2026-11-29: False = NEVER stop for a large heading error mid-route (keep walking, wz at its cap, the diagonal
                                          # walk covers up to path_diag_max_rad); sim p19: each hard turn + the settle gate afterwards stood the robot still for
                                          # up to 6 s while it kept lurching. The start turn (path_start_turn_rad) is unchanged
-    path_start_ramp_s: float = 0.0       # >0 (sim 2.0, 2026-11-30): for this long after a walk starts the diagonal limit and the yaw rate are scaled from path_start_floor up to 1 (p51: 4 of 32 walk starts with the avoidance bias at its 0.6 rad cap fell within 3.5 s)
-    path_start_floor: float = 0.4        # scale at the walk start (0..1)
     path_vy_max_mps: float = 0.3         # permit vy envelope for the path walk (capped by the walk profile / HARD_BASE_MAX); 0 = no lateral
     # LOCAL AVOIDANCE (nav/local_avoid.py; default OFF): the path walk steers around occupied cost-map cells ahead (heading bias + the
     # diagonal vy, bounded) BEFORE the obstacle stage's stop distance; SONIC cannot walk slower than 0.3 m/s, so this is steering only.
@@ -269,9 +267,6 @@ class ExecutorConfig:
                   "lost_target_s", "blocked_s", "no_pose_s", "match_radius_m", "place_side_step_m", "max_standoff_walk_m", "pelvis_height_m", "palm_to_pinch_m", "grasp_gate_m"):
             if not is_num(getattr(self, n)) or getattr(self, n) <= 0:
                 raise ValueError(f"{n}: must be a finite number > 0")
-
-        if not (0.0 <= self.path_start_ramp_s <= 10.0 and 0.0 <= self.path_start_floor <= 1.0):
-            raise ValueError("path_start_ramp_s 0..10, path_start_floor 0..1")
 
     def avoid_config(self, enabled: bool | None = None):
         from humanoid_arc_bme.onboard.nav.local_avoid import AvoidConfig
@@ -1429,8 +1424,6 @@ class TaskExecutor:
             self._avoid_reset()
         cum, n = pp["cum"], len(poly) - 1
         dl = self._diag_limit(pp, dt)                                          # the diagonal allowed NOW (state dependent, ramped)
-        sf = self._start_factor()                                              # gentle walk start (path_start_ramp_s): scales the diagonal and the yaw rate
-        dl = dl * sf
 
         def proj(i):
             a, b = poly[i], poly[i + 1]
@@ -1498,7 +1491,6 @@ class TaskExecutor:
         lim = self._lim()
         k_path = cfg.path_k_yaw if cfg.path_k_yaw > 0.0 else cfg.servo.k_yaw
         wz = max(-cfg.servo.wz_max, min(cfg.servo.wz_max, k_path * err))
-        wz *= sf
         # the HARD in-place test is made on a FACING reference that follows the carrot direction no faster than the body can turn (wz_max): a
         # corner swings the carrot direction faster than that, and the body must not stop for it (the diagonal walk covers the difference); a
         # real lag (the body does not follow the yaw command) still shows as err_face > walk_hold_hard_err_rad
@@ -1543,13 +1535,6 @@ class TaskExecutor:
     def _avoid_reset(self) -> None:
         self._avoid = None
         self.avoid_status = None
-
-    def _start_factor(self) -> float:
-        """1.0 normally; during the first path_start_ramp_s seconds of an unbroken translation: path_start_floor rising linearly to 1.0."""
-        c = self.cfg
-        if c.path_start_ramp_s <= 0.0 or self._walk_run_s >= c.path_start_ramp_s:
-            return 1.0
-        return c.path_start_floor + (1.0 - c.path_start_floor) * max(0.0, self._walk_run_s) / c.path_start_ramp_s
 
     def _diag_limit(self, pp, dt: float) -> float:
         """Diagonal limit of this tick (rad). path_diag_max_rad, rising toward path_diag_wide_rad only while the walk is established (unbroken

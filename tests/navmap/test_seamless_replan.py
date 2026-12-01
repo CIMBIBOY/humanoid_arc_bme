@@ -387,16 +387,66 @@ def test_plan_heading_stub_plans_from_a_point_ahead_along_the_heading_and_falls_
     svc._plan_heading((0.0, 0.0), math.pi / 2, (4.0, 0.0, 0.0), [], {})
     assert calls == [(0.0, 0.0)]                                                    # off = the old behaviour
 
+def test_route_corners_are_rounded_only_when_configured_and_the_map_allows():
+    svc, gw, pl, env, clock = mk(smooth_radius_m=1.0)
+    pl.segment_free = lambda a, b: True
+    start(svc, goal=(2.0, 3.0, 0.0))
+    pts = gw.routes[-1].waypoints
+    n_sharp = 3
+    assert len(pts) > n_sharp and math.dist(pts[-1], (2.0, 3.0)) < 1e-6      # the corners became arcs, the end is kept
+    svc2, gw2, pl2, env2, clock2 = mk()                                                         # default: sharp
+    pl2.segment_free = lambda a, b: True
+    start(svc2, goal=(2.0, 3.0, 0.0))
+    assert len(gw2.routes[-1].waypoints) == n_sharp
+    svc3, gw3, pl3, env3, clock3 = mk(smooth_radius_m=1.0)                                      # planner without segment_free: sharp
+    start(svc3, goal=(2.0, 3.0, 0.0))
+    assert len(gw3.routes[-1].waypoints) == n_sharp
 
-def test_live_cells_near_mapped_obstacles_are_not_painted_again():
-    """p50: live lidar cells of walls the map already has thickened them and closed every route; replan_live_map_margin_m drops live cells near a mapped obstacle."""
+
+def test_replan_paints_world_frame_evidence_not_raw_live_cells():
     from types import SimpleNamespace as NS
-    from humanoid_arc_bme.navmap.service import GoalConfig, GoalService
     svc = GoalService.__new__(GoalService)
-    svc.cfg = GoalConfig(replan_live_cells=True, replan_live_map_margin_m=0.25)
-    svc.dynamic_cells = lambda: [(1.0, 0.0), (2.0, 0.0), (3.0, 0.0)]
-    svc.planner = NS(turn_clear=lambda x, y, r: (x != 2.0, ""))          # (2, 0) is next to a mapped wall
+    svc.cfg = GoalConfig(evidence_min_hits=3, replan_live_map_margin_m=0.25)
+    svc.evidence, svc._ev_t = None, -1e9
+    now = [0.0]
+    svc.clock = lambda: now[0]
+    svc._t = lambda: (0.0, 0.0, 0.0)
+    svc._o2g = lambda p, t: (p[0], p[1])
+    svc.dynamic_cells = lambda: [(2.03, 0.02), (2.03, 1.02)] if now[0] < 0.25 else [(2.03, 0.02)]     # (2,1) is a one-sighting ghost
+    svc.planner = NS(turn_clear=lambda x, y, r: (True, ""))
+    for t in (0.0, 0.3, 0.6, 0.9):
+        now[0] = t
+        svc._observe_evidence(t, (0.0, 0.0))
     out = svc._live_cells((0.0, 0.0))
-    assert [(a, b) for a, b, _ in out] == [(1.0, 0.0), (3.0, 0.0)]
-    svc.cfg = GoalConfig(replan_live_cells=True, replan_live_map_margin_m=0.0)
-    assert len(svc._live_cells((0.0, 0.0))) == 3                           # 0 = paint all (the old behaviour)
+    assert [(round(a, 2), round(b, 2)) for a, b, _ in out] == [(2.05, 0.05)]                      # the steady cell only
+
+
+def test_confirmed_evidence_on_the_route_ahead_replans_and_off_route_evidence_does_not():
+    from humanoid_arc_bme.navmap.evidence import ObstacleEvidence
+    svc, gw, pl, env, clock = mk(evidence_min_hits=2, evidence_route_clear_m=0.45, evidence_min_span_s=0.1)
+    start(svc, goal=(2.0, 3.0, 0.0))
+    walking(svc, gw, env)                                              # phase path; route (0,0)->(2,0)->(2,2)->(2,3), the robot at (1, 0)
+    ev = svc.evidence = ObstacleEvidence(min_hits=2, min_span_s=0.1, memory_s=20.0)
+
+    def put(x, y):
+        k = ev._key(x, y)
+        ev.d[k] = [3, clock() - 1.0, clock()]
+    put(2.0, 5.0); put(2.1, 5.0)                                       # far from the route
+    svc.tick()
+    assert not any(e.get("kind") == "evidence_on_route" for e in svc.events)
+    put(1.5, 0.1); put(1.6, 0.12)                                      # on the first leg, 0.5 m ahead of the robot
+    svc.tick()
+    assert any(e.get("kind") == "evidence_on_route" for e in svc.events)          # the planner was asked for a new route (the fake one returns the same length: "no progress" ends it, which is not under test here)
+
+
+def test_a_longer_way_round_a_confirmed_obstacle_is_accepted_at_once():
+    from humanoid_arc_bme.navmap.evidence import ObstacleEvidence
+    svc, gw, pl, env, clock = mk(evidence_min_hits=2, evidence_route_clear_m=0.45, evidence_min_span_s=0.1)
+    start(svc, goal=(2.0, 3.0, 0.0))
+    walking(svc, gw, env)
+    ev = svc.evidence = ObstacleEvidence(min_hits=2, min_span_s=0.1, memory_s=20.0)
+    for x, y in ((1.5, 0.1), (1.6, 0.12)):
+        ev.d[ev._key(x, y)] = [3, clock() - 1.0, clock()]
+    pl.lengths = [8.0]                                                  # 4 m of the old route left: the new one is 4 m longer
+    svc.tick()
+    assert svc.s.state == RUNNING and svc.s.replans == 1               # accepted (the old route is known to be blocked), not "no progress"

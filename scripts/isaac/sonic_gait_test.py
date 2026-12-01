@@ -28,6 +28,10 @@ ap.add_argument("--video", default="", help="directory for per-run follow + topd
 ap.add_argument("--replay", default="/var/lib/sim-cache/work/scratch_audit/c2g_mB_planner_stream_replay.json")
 ap.add_argument("--runlog", default="/tmp/gait_run", help="Bench run dir; the deploy log is <runlog>.deploy.log")
 ap.add_argument("--out", required=True)
+ap.add_argument("--reboot-each", action="store_true", help="experiment R: reboot the SONIC deploy, re-arm and stand 3 s before every replay (as the c2g trials do)")
+ap.add_argument("--keep-scene", action="store_true", help="keep the scene walls / ceilings / objects (default: bare floor)")
+ap.add_argument("--replay-start", default="1.0,1.5", help="x,y of the replay start (experiment R)")
+ap.add_argument("--cmd-replay", default="", help="json list of {name, cmds:[[t, vx, vy, wz]...]} recorded from the stack (tick log, floored command) for experiment R")
 args, _ = ap.parse_known_args()
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -53,6 +57,8 @@ def main() -> dict:
     from humanoid_arc_bme.isaac.sonic import SONIC_DEFAULT, sonic_planner_controller_class
 
     def hook(b):                                         # a bare floor: walls, ceilings and objects off (house3 floors cover 8 x 6 m)
+        if args.keep_scene:
+            return
         import omni.usd
         st = omni.usd.get_context().get_stage()
         for p in ("/World/Scene/Structure/Walls", "/World/Scene/Structure/Ceilings", "/World/Scene/Objects"):
@@ -549,6 +555,179 @@ def main() -> dict:
             recover((0.6, 3.0))
         return out
 
+    def expK(rep):
+        """2026-11-30 FOLLOWER SPEC TEST (joystick-style commands, direct planner messages like the gamepad: movement direction + facing rotated
+        continuously, constant speed). K1 straight speed sweep; K2 circles (movement direction and facing both rotate at w rad/s); K3 S-curve.
+        Per run: speed (last 6 s), fitted circle radius vs v/w, mean/max heading error (yaw - commanded facing), tilt p95/max, falls, and for
+        K3 the deviation from the ideal open-loop path (the command integrated at the commanded speed). Everything is logged in the json."""
+        out = []
+
+        def walk_script(v, w, dur, ang0=0.0, lead=0.0, w2=None):
+            def c(t):
+                ww = w if (w2 is None or t < dur / 3) else (w2 if t < 2 * dur / 3 else w)
+                if w2 is None:
+                    ang = ang0 + w * t
+                else:                                            # piecewise: +w, -w, +w (S-curve)
+                    seg = dur / 3
+                    ang = ang0 + w * min(t, seg) + w2 * max(0.0, min(t - seg, seg)) + w * max(0.0, t - 2 * seg)
+                return WALK(ang, v, ang + lead)
+            return c
+
+        def one(name, v, w, dur, w2=None):
+            ws = walk_script(v, w, dur, w2=w2)
+            end_face = ws(dur)["face"]                        # IDLE keeps the LAST facing (an IDLE with facing 0 after a circle is a 100+ deg turn in place: gK1 test artifact)
+            T, fell = run(seq([(2.0, IDLE()), (dur, ws), (2.0, IDLE(end_face))]), 2.0 + dur + 2.2)
+            r = {"exp": "K", "name": name, "v_cmd": v, "w_cmd": w, "rep": rep, **common(T, fell)}
+            if len(T) > 20:
+                t0 = T[0, 0] + 2.0
+                m = (T[:, 0] >= t0) & (T[:, 0] <= t0 + dur)
+                W = T[m]
+                late = W[W[:, 0] >= t0 + min(4.0, dur / 2)]
+                r["speed_late"] = round(float(np.hypot(late[-1, 1] - late[0, 1], late[-1, 2] - late[0, 2]) / max(late[-1, 0] - late[0, 0], 1e-6)), 3) if len(late) > 5 and w == 0.0 else None
+                path_len = float(np.sum(np.hypot(np.diff(W[:, 1]), np.diff(W[:, 2]))))
+                r["mean_speed_along_path"] = round(path_len / max(W[-1, 0] - W[0, 0], 1e-6), 3)
+                # heading error: yaw minus the commanded facing angle (ang0 = 0, integrated w)
+                tt = W[:, 0] - t0
+                if w2 is None:
+                    face = w * tt
+                else:
+                    seg = dur / 3
+                    face = w * np.minimum(tt, seg) + w2 * np.clip(tt - seg, 0, seg) + w * np.clip(tt - 2 * seg, 0, None)
+                he = np.array([wrap(a - b) for a, b in zip(W[:, 4], face)])
+                r["heading_err_deg_mean_max_abs"] = [round(math.degrees(float(np.mean(he))), 1), round(math.degrees(float(np.max(np.abs(he)))), 1)]
+                r["tilt_p50_p95_p99_max"] = [round(float(np.percentile(W[:, 5], k)), 1) for k in (50, 95, 99, 100)]
+                if w != 0.0 and w2 is None and len(late) > 10:         # circle fit (Kasa) after the start-up
+                    A = np.c_[2 * late[:, 1], 2 * late[:, 2], np.ones(len(late))]
+                    b = late[:, 1] ** 2 + late[:, 2] ** 2
+                    sol = np.linalg.lstsq(A, b, rcond=None)[0]
+                    rad = math.sqrt(max(sol[2] + sol[0] ** 2 + sol[1] ** 2, 0.0))
+                    r["circle_radius_fit_m"] = round(rad, 2)
+                    r["circle_radius_ideal_m"] = round(v / abs(w), 2)
+                if w2 is not None:                                      # S-curve: deviation from the ideal open-loop path started at the first walking pose
+                    x, y, dev, i0 = W[0, 1], W[0, 2], [], 0
+                    for k in range(1, len(W)):
+                        dt_ = W[k, 0] - W[k - 1, 0]
+                        a = float(face[k - 1]) + W[0, 4]
+                        x += v * math.cos(a) * dt_
+                        y += v * math.sin(a) * dt_
+                        dev.append(math.hypot(W[k, 1] - x, W[k, 2] - y))
+                    r["scurve_dev_vs_ideal_m_rms_max"] = [round(float(np.sqrt(np.mean(np.square(dev)))), 2), round(float(np.max(dev)), 2)]
+                r["yaw_rate_rms_cmd_vs_meas"] = [round(abs(w), 2), round(float(np.sqrt(np.mean(np.square(np.diff(np.unwrap(W[:, 4])) / DT)))), 2)]
+            r["trace"] = np.round(T[:, [0, 1, 2, 3, 4, 5]], 3).tolist()      # t x y z yaw tilt
+            r["fell_at_s_into_run"] = round(float(T[-1, 0] - T[0, 0]), 1) if fell else None
+            out.append(r)
+            emit("EXPK", {k: v_ for k, v_ in r.items() if k != "trace"})
+            recover((0.6, 3.0))
+
+        for v in (0.20, 0.25, 0.30, 0.35, 0.40):
+            one(f"K1_straight_{v}", v, 0.0, 12.0)
+        for v, w in ((0.30, 0.15), (0.30, 0.30), (0.30, 0.50), (0.25, 0.30), (0.25, 0.50), (0.30, -0.30)):
+            one(f"K2_circle_v{v}_w{w}", v, w, 14.0)
+        one("K3_scurve_v0.30_w0.30", 0.30, 0.30, 18.0, w2=-0.30)
+        return out
+
+    def expS(rep):
+        """2026-11-30 SINK-PATH TEST: the same kind of commands as the follower sends, (vx, vy, wz) body frame, through the REAL GrootPlannerController
+        (ctrl.step: facing integrated from wz, direction rotated into the heading frame, min-walk / hold logic), no follower and no obstacle logic.
+        S1 straight, S2 right arc, S3 the follower's start pattern (crab 35 deg + yaw -0.3 for 3 s, then straight), S4 in-place turn then standing,
+        S5 start with an in-place turn then straight. Fall / tilt / yaw-rate ring-down after the turn are logged per run."""
+        out = []
+
+        def run_cmds(segs, tail=5.0):
+            rows = [read()]
+            t0 = rows[0][0]
+            total = sum(d for d, _ in segs) + tail
+            fell = False
+            for _ in range(round(total / DT)):
+                t = rows[-1][0] - t0
+                acc, cmd = 0.0, (0.0, 0.0, 0.0)
+                for dur, c in segs:
+                    if t < acc + dur - 1e-9:
+                        cmd = c
+                        break
+                    acc += dur
+                ctrl.step(sim.t, DT, sim.state, cmd)
+                sim.advance(DT)
+                rows.append(read())
+                if fallen(rows[-1]):
+                    fell = True
+                    break
+            return np.array(rows), fell
+
+        def one(name, segs, tail=5.0):
+            T, fell = run_cmds([(2.0, (0.0, 0.0, 0.0))] + segs, tail)
+            walk_s = sum(d for d, _ in segs)
+            r = {"exp": "S", "name": name, "rep": rep, **common(T, fell), "fell_at_s_into_run": round(float(T[-1, 0] - T[0, 0]), 1) if fell else None}
+            t0 = T[0, 0] + 2.0
+            W = T[T[:, 0] >= t0]
+            if len(W) > 10:
+                r["tilt_p50_p95_p99_max"] = [round(float(np.percentile(W[:, 5], k)), 1) for k in (50, 95, 99, 100)]
+                yr = np.diff(np.unwrap(W[:, 4])) / DT
+                r["yaw_rate_abs_max_rps"] = round(float(np.max(np.abs(yr))), 2)
+                after = W[W[:, 0] >= t0 + walk_s]
+                if len(after) > 10:
+                    yra = np.diff(np.unwrap(after[:, 4])) / DT
+                    r["after_cmd_end_yaw_rate_abs_max_rps"] = round(float(np.max(np.abs(yra))), 2)
+                    r["after_cmd_end_tilt_max"] = round(float(after[:, 5].max()), 1)
+                    r["after_cmd_end_yaw_settled_deg_total_move"] = round(math.degrees(abs(wrap(after[-1, 4] - after[0, 4]))), 1)
+                r["net_xy_m"] = round(float(math.hypot(W[-1, 1] - W[0, 1], W[-1, 2] - W[0, 2])), 2)
+                r["yaw_change_deg"] = round(math.degrees(wrap(W[-1, 4] - W[0, 4])), 1)
+            r["trace"] = np.round(T[:, [0, 1, 2, 3, 4, 5]], 3).tolist()
+            out.append(r)
+            emit("EXPS", {k: v_ for k, v_ in r.items() if k != "trace"})
+            recover((0.6, 3.0))
+
+        one("S1_straight_0.3", [(10.0, (0.3, 0.0, 0.0))])
+        one("S2_arc_right_0.3_-0.3", [(14.0, (0.3, 0.0, -0.3))])
+        one("S3_followerstart_crab35_yaw-0.3_3s_then_straight", [(3.0, (0.246, -0.172, -0.3)), (8.0, (0.3, 0.0, 0.0))])
+        one("S4_inplace_turn_-0.3_3s_then_stand", [(3.0, (0.0, 0.0, -0.3))], tail=6.0)
+        one("S5_inplace_turn_0.9rad_then_straight", [(3.0, (0.0, 0.0, -0.3)), (1.0, (0.0, 0.0, 0.0)), (8.0, (0.3, 0.0, 0.0))])
+        one("S6_arc_start_no_crab_yaw-0.3_3s_then_straight", [(3.0, (0.3, 0.0, -0.3)), (8.0, (0.3, 0.0, 0.0))])
+        return out
+
+    def expR(rep):
+        """2026-11-30 REPLAY of the commands the full stack sent to the sink in c2g trials (some of which ended in tilt trips) through the same sink on
+        the bare floor: do the recorded commands themselves make SONIC fall (jitter, sign flips), or is it the scene / runner?"""
+        out = []
+        recs = json.loads(Path(args.cmd_replay).read_text())
+        for rec in recs:
+            if args.reboot_each:
+                res["notes"].append(f"R: deploy reboot before {rec['name']}")
+                q0 = np.zeros(len(robot.dof_names))
+                q0[robot.i_motor] = SONIC_DEFAULT
+                art.set_joint_positions(q0[None])
+                art.set_joint_velocities(np.zeros((1, len(q0))))
+                art.set_world_poses(np.array([[START["xy"][0], START["xy"][1], 0.80]]), np.array([[1.0, 0, 0, 0]]))
+                art.set_velocities(np.zeros((1, 6)))
+                deploy.reboot()
+                ctrl.on_arm(sim.t, None)
+                hold(3.0, IDLE())
+            cm = rec["cmds"]
+            dur = float(cm[-1][0]) + 3.0
+            rows = [read()]
+            t0 = rows[0][0]
+            fell, k = False, 0
+            for _ in range(round((2.0 + dur) / DT)):
+                t = rows[-1][0] - t0 - 2.0
+                while k + 1 < len(cm) and cm[k + 1][0] <= t:
+                    k += 1
+                cmd = (cm[k][1], cm[k][2], cm[k][3]) if (t >= 0.0 and t <= cm[-1][0]) else (0.0, 0.0, 0.0)
+                ctrl.step(sim.t, DT, sim.state, cmd)
+                sim.advance(DT)
+                rows.append(read())
+                if fallen(rows[-1]):
+                    fell = True
+                    break
+            T = np.array(rows)
+            r = {"exp": "R", "name": rec["name"], "rep": rep, "c2g_end": rec.get("end"), "c2g_tilt": rec.get("tilt_c2g"), **common(T, fell),
+                 "fell_at_s_into_run": round(float(T[-1, 0] - T[0, 0]), 1) if fell else None, "net_xy_m": round(float(math.hypot(T[-1, 1] - T[0, 1], T[-1, 2] - T[0, 2])), 2),
+                 "x_range": [round(float(T[:, 1].min()), 2), round(float(T[:, 1].max()), 2)], "y_range": [round(float(T[:, 2].min()), 2), round(float(T[:, 2].max()), 2)]}
+            r["trace"] = np.round(T[:, [0, 1, 2, 3, 4, 5]], 3).tolist()
+            out.append(r)
+            emit("EXPR", {k_: v_ for k_, v_ in r.items() if k_ != "trace"})
+            recover(tuple(float(v) for v in args.replay_start.split(",")))
+        return out
+
     def expA0(rep):
         T, fell = runx("A0", rep, seq([(3.0, IDLE(0.0)), (4.0, WALK(0.0, 0.3, 0.0)), (1.5, IDLE(0.0))]), 9.0)
         r = cmd_metrics("A0", rep, T, fell, 3.0, 0.0, 7.0)
@@ -637,7 +816,9 @@ def main() -> dict:
         return []
 
     # ---------------------------------------------------------------- go
-    place(0.6, 3.0, yaw0=0.0)                                           # yaw 0 BEFORE the deploy captures its heading reference
+    BOOT_XY = tuple(float(v) for v in args.replay_start.split(",")) if args.keep_scene else (0.6, 3.0)
+    START["xy"] = BOOT_XY
+    place(BOOT_XY[0], BOOT_XY[1], yaw0=0.0)                              # yaw 0 BEFORE the deploy captures its heading reference
     res["boot"] = deploy.boot()
     arm_and_stand()
     r0 = read()
@@ -645,16 +826,18 @@ def main() -> dict:
     res["start_pos"] = [round(v, 3) for v in r0[1:4]]
     print("START", res["start_yaw_deg"], res["start_pos"], res["boot"], flush=True)
     t_wall = time.time()
-    table = {"0": exp0, "1": exp1, "2": exp2, "3": exp3, "4": exp4, "5": exp5, "6": exp6, "7": exp7, "A0": expA0, "T": expT, "B1": expB1,
+    table = {"0": exp0, "1": exp1, "2": exp2, "3": exp3, "4": exp4, "5": exp5, "6": exp6, "7": exp7, "A0": expA0, "T": expT, "K": expK, "S": expS, "R": expR, "B1": expB1,
              "B2": exp_pulses("B2", [(0.7, 1.0)]), "B3": exp_pulses("B3", [(0.7, 0.8), (0.9, 1.05), (1.15, 1.3)]), "C1": expC1}
     exps = [e for e in args.exps.split(",") if e]
     start_xy = {"4": (4.0, 3.0), "5": (2.0, 2.0)}
+    if args.keep_scene:
+        start_xy = {k_: BOOT_XY for k_ in ("0", "1", "2", "3", "4", "5", "6", "7", "A0", "T", "K", "S", "R", "B1", "B2", "B3", "C1")}
     for rep in range(1 if exps == ["0"] else args.repeats):
         for e in exps:
             if time.time() - t_wall > args.budget_s:
                 res["notes"].append(f"wall budget reached before exp {e} rep {rep}")
                 continue
-            recover(start_xy.get(e, (0.6, 3.0)))
+            recover(start_xy.get(e, BOOT_XY))
             res["runs"] += table[e](rep)
             Path(args.out).parent.mkdir(parents=True, exist_ok=True)
             Path(args.out).write_text(json.dumps(res, indent=1, default=str))

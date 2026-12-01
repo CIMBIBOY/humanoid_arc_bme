@@ -10,6 +10,8 @@ and the command gateway (`StackCommandService` under the autonomy loop's lock), 
 from __future__ import annotations
 
 import io
+import json
+import os
 import math
 import queue
 import threading
@@ -97,6 +99,8 @@ class LiveSim:
         self.b, self.det, self.head_det = bench, detector, head_detector
         self.ses, self.sim = bench.ses, bench.sim
         self.ses.external_heartbeat = True
+        if os.environ.get("HAB_FINE_LOG"):
+            self.sim.every(0.05, self._fine_cb)
         self._q: queue.Queue = queue.Queue()
         self._lock = threading.Lock()
         self.snap: dict = {"frame": -1, "state": {"ready": False}, "images": {}, "cloud": None}
@@ -169,6 +173,29 @@ class LiveSim:
         self.view.step(self.sim.t - self._view_t)
         self._view_t = self.sim.t
         self._publish()
+
+    _fine_t = -1.0
+
+    def _fine_cb(self, sim) -> None:
+        """diagnostics only (HAB_FINE_LOG=<file>): runs in the physics callback every 0.05 s of SIM time: IMU tilt, gyro, localizer pose and the command, so the first half second of a tilt trip is visible (the 2 Hz truth log is too coarse)."""
+        path = os.environ.get("HAB_FINE_LOG")
+        st = sim.state
+        if not path or st is None:
+            return
+        try:
+            from humanoid_arc_bme.onboard.geometry import quat_to_matrix
+            R = quat_to_matrix(st.quat)
+            tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(R[2, 2])))))
+            e = self.ses.localizer.estimate(sim.t)
+            gy = np.asarray(st.gyro, float)
+            row = {"t": round(sim.t, 3), "tilt": round(tilt, 1), "gyro": [round(float(v), 2) for v in gy], "gz": round(float(gy[2]), 2),
+                   "x": None if e is None else round(float(e.pose.position[0]), 3), "y": None if e is None else round(float(e.pose.position[1]), 3),
+                   "yaw": None if e is None else round(math.degrees(e.pose.yaw()), 1), "cmd": [round(float(v), 3) for v in self.ses.rt.last_cmd],
+                   "face": round(math.degrees(self.ses.ctrl.yaw), 1), "mode": self.ses.rt.mode}
+            with open(path, "a") as f:
+                f.write(json.dumps(row) + "\n")
+        except Exception:  # noqa: BLE001
+            pass
 
     def _pose(self):
         e = self.ses.localizer.estimate(self.sim.t)

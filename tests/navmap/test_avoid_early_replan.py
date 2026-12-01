@@ -136,3 +136,4 @@ def test_stage_cut_that_ends_resets_the_clock_and_a_runner_stop_is_not_double_ha
         clock.t += 0.4
         svc.tick()
     assert svc.s.replans == 0
+

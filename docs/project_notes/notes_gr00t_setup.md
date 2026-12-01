@@ -1,0 +1,10 @@
+# GR00T N1.7 setup notes
+- Repo: /var/lib/sim-cache/work/Isaac-GR00T (editable install, --no-deps). Venv: /var/lib/sim-cache/work/gr00t_env (torch 2.9.0+cu128, transformers 4.57.3, numpy 1.26.4; pins from pyproject). Logs: work/logs/gr00t_torch.log, gr00t_deps.log.
+- Not installed: flash-attn (sdpa fallback is automatic), deepspeed, tensorrt, uv, ffmpeg (no sudo; not needed for policy inference).
+- Backbone loaded: Cosmos-Reason2-2B (Qwen3-VL). Evidence: config.json model_name, GR00T config default, backbone_embedding_dim 2048, code (get_backbone_cls only accepts nvidia/Cosmos-Reason2* or Qwen/Qwen3-VL*). The 8B link on the model page is not used by the code.
+- IMPORTANT: base checkpoint has NO unitree_g1_sonic entry (processor_config/statistics only cover real_g1_*, r1_pro, xdof, droid). Official Gr00tPolicy raises "posttrain tag requires finetuned checkpoint". Projector slot 11 is probably untrained. Workaround for the sanity test: /var/lib/sim-cache/work/gr00t_sonic_ckpt (symlinked weights + my config copy pointing backbone to local dir + synthetic modality config and dummy stats [-1,1], mean0 std1). Outputs are therefore shape/plumbing checks only, not meaningful actions.
+- Local backbone: model_name must contain "nvidia/Cosmos-Reason2", so symlink work/gr00t_local_models/nvidia/Cosmos-Reason2-2B -> hf_models/nvidia__Cosmos-Reason2-2B; set model_name in BOTH config.json and processor_config.json processor_kwargs.
+- Run: cd /var/lib/sim-cache/work; source gr00t_env/bin/activate; python gr00t_test/make_ckpt.py; HF_HUB_OFFLINE=1 python gr00t_test/run_test.py
+- Obs: video.ego_view uint8 (1,1,H,W,3) (test used 480x640; processor resizes); state float32 (B,1,D): left_leg 6, right_leg 6, waist 3, left_arm 7, right_arm 7, left_hand 7, right_hand 7, projected_gravity 3; language.annotation.human.task_description [[str]].
+- Result: action motion_token (1,40,64) f32, left_hand_joints (1,40,7), right_hand_joints (1,40,7); finite; ~0.048 s/call (warm); peak GPU 6.4 GB.
+- Values clipped to exactly [-1,1] because of my dummy stats, so boundedness proves nothing about real latent range.

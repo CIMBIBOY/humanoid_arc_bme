@@ -45,6 +45,9 @@ class MapPlanner:
         return NS(ok=True, reason="", code=getattr(r, "code", "ok"), path=path, length_m=length, unseen_frac=unseen, relaxations=[],
                   narrow=list(getattr(r, "narrow", [])))
 
+    def segment_free(self, p, q):
+        return bool(self.planner.segment_free(p, q))
+
     def turn_clear(self, x, y, radius_m):
         ok, clearance = self.planner.turn_ok(x, y, radius_m)
         return bool(ok), ("" if ok else f"only {clearance:.2f} m clear of the map's obstacles")

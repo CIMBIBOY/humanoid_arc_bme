@@ -73,9 +73,10 @@ C4G = ((5.2, 5.0, math.pi), (1.2, 4.0))             # kitchen -> through the ope
 C5 = ((2.0, 5.0, 0.0), (6.5, 4.0))                  # living room -> back through the open door -> kitchen, 4.6 m
 C6 = ((6.5, 3.0, math.pi), (4.6, 5.0))              # kitchen diagonal, 2.8 m
 C7 = ((4.7, 1.2, 0.0), (7.5, 1.5))                  # kitchen, open floor, 2.8 m east (2026-11-29: the box tests: a box ~1.5 m ahead on the line leaves room to steer)
+C8 = ((4.4, 1.2, 0.0), (7.0, 1.5))                  # 2026-11-30: C7 with the goal 0.5 m further from the east wall (C7's goal sits 0.15 m from the planner's clearance band: any extra cell there makes it "never seen"); box tests put the box at (6.0, 1.35): 1.45 m ahead of the start (start moved from 4.7 to 4.4)
 RS_START = C1[0]
 CLEAR_STARTS = json.loads(Path(args.clear_starts).read_text()) if args.clear_starts else None
-SCEN = {"c7": C7, "c1": C1, "c2": C2, "c3": C3, "c4g": C4G, "c5": C5, "c6": C6}
+SCEN = {"c8": C8, "c7": C7, "c1": C1, "c2": C2, "c3": C3, "c4g": C4G, "c5": C5, "c6": C6}
 REFUSALS = [("wall", "real", (3.5, 3.4)), ("unseen_or_outside", "real", (-3.0, -3.0)), ("outside_map_far", "real", (30.0, 30.0)),
             ("gap_0.70", "synthetic", (2.0, 5.0)), ("stairs", "synthetic", (6.5, 1.5))]
 
@@ -336,6 +337,7 @@ def main() -> dict:
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     sonic = args.controller == "sonic"
+    os.environ.setdefault("HAB_FINE_LOG", out.with_suffix("").as_posix() + "_fine.jsonl")      # 20 Hz sim-time truth/tilt/command (live.py _fine_log, diagnostics only)
     os.environ.setdefault("HAB_TICK_LOG", out.with_suffix("").as_posix() + "_ticks.jsonl")      # the stack writes one decision line per tick (diagnostics only)
     OBST = [tuple(float(v) for v in o.split(",")) for o in args.add_obstacles.split(";") if o.strip()]
 

@@ -88,15 +88,13 @@ executor:
   path_hard_dir_err_rad: 1.3    # backstop: error to the carrot itself above this (1.3 rad) turns in place, whatever the facing reference says
   path_diagonal: true          # SONIC takes a movement direction independent of facing: command (vx, vy) toward the carrot (vx > 0 always, lateral
                                # only together with forward) and turn the body toward it with wz (cap servo.wz_max). false = vy 0, steer by wz only
-  path_diag_max_rad: 0.61      # command direction clamped to 35 deg off the body axis (the guard corridor is along body x); more error: body turns
+  path_diag_max_rad: 0.2       # command direction clamped to 35 deg off the body axis (the guard corridor is along body x); more error: body turns
   # WIDER DIAGONAL (round 3, EVIDENCE.md item 2; default = off, equal to path_diag_max_rad). The limit is state dependent: path_diag_max_rad, rising
   # (ramped path_diag_wide_rate rad/s, falling twice as fast) toward path_diag_wide_rad ONLY while the walk is established (translation commanded
   # without a break for path_diag_wide_after_s) and the last yaw-rate command was small (|wz| <= path_diag_wide_wz). Capped by the permit vy envelope
   # (asin(vy_max / 0.3 m/s): never binding at 0.3 m/s with vy_max 0.3). The local avoidance reads the same current limit. Sim: 0.79 (45 deg).
   # SONIC's direction-vs-facing tracking is measured in Isaac only (45-90 deg bearings walked, tilt <= 8.2 deg): the real-robot GANTRY TEST comes first.
-  path_start_ramp_s: 0.0          # >0 (sim 2.0): gentle walk start, diagonal and yaw rate scaled from path_start_floor to 1 over this many seconds
-  path_start_floor: 0.4
-  path_diag_wide_rad: 0.61     # = path_diag_max_rad: off. Range path_diag_max_rad .. 1.0
+  path_diag_wide_rad: 0.2      # = path_diag_max_rad: off. Range path_diag_max_rad .. 1.0
   path_diag_wide_after_s: 1.0
   path_diag_wide_wz: 0.2
   path_diag_wide_rate: 0.5
@@ -156,12 +154,22 @@ door:                          # "open the door" (onboard/skills/door.py). Remov
   dry_run: true                # true: compute and log every command, send none (docs/door_robot_protocol.md stage 0)
   log: ~/g1_runs/door_log.jsonl
 nav:                           # click-to-go goal service (navmap/service.py GoalConfig.from_autonomy)
+  evidence_min_hits: 0         # >0 (sim 3): replans paint world-frame obstacle EVIDENCE (navmap/evidence.py) instead of raw live cost-map cells; 0 = off
+  evidence_min_span_s: 0.4
+  evidence_max_yaw_rate: 0.25  # rad/s: no evidence while the robot turns faster (the cost map smears)
+  evidence_route_clear_m: 0.0  # >0 (sim 0.30 = the body radius: the planner keeps >= 0.45 m from painted cells, so a fresh route never re-triggers itself): confirmed evidence this close to the route ahead (<= evidence_route_ahead_m) replans around it; 0 = off
+  evidence_route_ahead_m: 2.5
+  evidence_route_min_cells: 2
+  evidence_route_gap_s: 2.0
+  evidence_detour_max_m: 6.0   # a replan caused by evidence on the route may be this much longer than the blocked old route
+  evidence_memory_s: 20.0
+  smooth_radius_m: 0.0         # >0 (sim 1.0): arcs of this radius at the route's corners (navmap/smooth.py); 0 = sharp polyline
+  smooth_arc_step_rad: 0.3
   avoid_replan_s: 0.0          # 0 = off (default). > 0 (e.g. 0.5; sim 1.0): when the executor's local avoidance reports "boxed" (steering cannot clear what is
                                # ahead), OR the obstacle stage has cut the walk to zero (stopdist / blocked / hold, status stage_cut) while the executor wants
                                # to walk, this long, replan at once (the cell is painted blocked) instead of waiting for a runner stop + blocked_s
   plan_heading_stub_m: 0.0        # >0 (sim 0.5): a replan plans from a point this far ahead along the heading (the planner takes only a position)
   plan_heading_min_rad: 0.35
-  replan_live_cells: false        # true (sim 2026-11-29): every replan also plans around the fresh live cost-map cells near the robot (off-path replans used to see no box at all)
   replan_live_radius_m: 3.0
   replan_live_max: 2500
   replan_live_map_margin_m: 0.25   # live cells within this of an obstacle the map already has are not painted again (0 = paint all)

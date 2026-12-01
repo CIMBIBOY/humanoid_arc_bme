@@ -172,6 +172,10 @@ class Planner:
         ix, iy = self._cell(x, y)
         return bool(self.trav.in_bounds(ix, iy) and self._base["passable"][iy, ix])
 
+    def segment_free(self, p, q) -> bool:
+        """the straight piece p->q (gmap) stays on passable cells (clearance already applied)."""
+        return self._los(p, q, self._base["passable"])
+
     def turn_ok(self, x, y, radius=0.30):
         cl = self.clearance_at(x, y)
         return (cl >= radius, cl)
