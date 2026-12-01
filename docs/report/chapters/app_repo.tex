@@ -1,0 +1,37 @@
+\chapter{Repository layout and experiment ids}
+
+\section{Layout}
+\begin{center}\small
+\begin{tabular}{p{4.6cm}p{2.4cm}p{6.2cm}}
+\toprule
+Directory (under \code{humanoid_arc_bme/}) & Size & Content \\
+\midrule
+\code{onboard} & 118 files, about 24\,100 lines & The onboard stack: command, runtime, pipeline, nav, perception, sensors, skills, task, manipulation, deploy \\
+\code{isaac} & 27 files, about 4\,800 lines & Isaac bridge: session, DDS link, SONIC and stand-in and WBC controllers, sensors, lidar, UI server and static page \\
+\code{navmap} & 17 files, about 3\,500 lines & Map, traversability, planner, goal service, evidence, smoothing, nav API \\
+\code{envs}, \code{tasks}, \code{robots}, \code{policies}, \code{skills} & about 2\,000 lines & Isaac Lab environments (table tour, lower body), pick-and-place task, G1 assets, navigator and tour policies \\
+\code{cpusim} & 4 files & CPU simulator used in tests and demos \\
+\code{config/}, \code{deploy/}, \code{scripts/}, \code{tests/} & 141 test files & Configuration, Jetson scripts, experiment and utility scripts, tests \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Experiment ids used in this report}
+\begin{center}\small
+\begin{tabular}{p{2.6cm}p{10.6cm}}
+\toprule
+Id & Meaning \\
+\midrule
+p10 to p85 & Click-to-go batches in the simulator (c1 plain route, c7/c8 box tests); log in \code{docs/click_to_go_experiments.md} \\
+gT1, gK1, gK2 & SONIC gait tests directly to the deploy: straight speeds and circles \\
+gS1 & Gait test through the real controller sink \\
+gR1 to gR3 & Replay of recorded stack commands, bare floor and kitchen scene \\
+gL1, gL2 & Replay in the sensor-load roles (``physics'' role, then ``full'' role) \\
+sw2, sw3 & Scripted door sweeps (pull and push, 22 varied doors each) \\
+sk2 to sk5 & Onboard door-skill rounds under SONIC \\
+pk, pk3 & Onboard pick rounds under SONIC \\
+x1r, X2, X4, X5 & Stand-in rerun of the skills; CPU experiments on SONIC arm tracking, Decoupled WBC in MuJoCo and the stop-guard replay \\
+nav\_sonic\_N & Navigation scenarios S1 to S11 under SONIC \\
+\bottomrule
+\end{tabular}
+\end{center}

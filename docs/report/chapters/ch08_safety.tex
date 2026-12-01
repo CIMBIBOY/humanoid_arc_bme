@@ -1,0 +1,44 @@
+\chapter{Safety layer and its review}\label{ch:safety}
+
+\section{How the layer works}
+The safety layer has four parts, described in \code{docs/onboard.md}, \code{docs/safety_bench.md} and \code{docs/safety_stop_review.md}.
+\begin{enumerate}
+\item \textbf{Operator runtime.} Arming with a typed code, hold-to-run with a heartbeat deadman (0.3 s), S1 limits (speed, acceleration, joint rate), and a supervisor that disarms on tilt, link loss, stale state, motor error or temperature, a frozen low-level tick, low disk and controller faults.
+\item \textbf{Pipeline runner.} Every reason except ``speed capped'' is hard: the command becomes zero within one tick, held for 3 ticks (0.15 s at 20 Hz) after the cause clears. There is no ramp: a walking robot goes from 0.3 m/s to an IDLE planner message in one tick. After a hard stop the robot stays armed and standing and resumes by itself, so a stop is a pause.
+\item \textbf{Obstacle stage.} A stop-distance table from the measured braking of SONIC, a turn clearance (0.45 m), an obstacle memory with a release rule, and a separate guard process that fails closed.
+\item \textbf{Stand hold and the deploy.} STOP, disarm, deadman, tilt trip or fault stream IDLE at 20 Hz so that SONIC keeps balancing; the layer never sends the deploy's stop command (what the motors do then on the G1 is unknown); if the process dies the deploy goes to IDLE after 1 s.
+\end{enumerate}
+
+\section{Measured stop distances}
+In Isaac with the SONIC deploy (\code{docs/project_notes/obstacle_measured_sim.md}, N=5, 0 falls) the worst-case braking distances after a stop command were 0.162, 0.196 and 0.337 m from 0.3, 0.4 and 0.5 m/s. With a reaction time of 0.4 s and a 0.15 m margin the required stop distances (reading from the pelvis axis) are 0.43, 0.51 and 0.69 m; the old ramp rule was more conservative by about 0.22--0.26 m. The turn clearance of 0.45 m was found about right (measured need 0.40--0.45 m plus 0.05 m). The numbers are Isaac only; the notes say they must be confirmed on the robot before shipping. The stop-distance mode (\code{stopdist}) is not the default.
+
+\section{Reviews}
+Independent read-only reviews (done by reviewer subagents; the user's rule is that safety-critical changes need the user's approval and a Sonnet review before anything goes to the robot) produced ranked findings. Highlights, each with its status as far as the sources say:
+\begin{center}\small
+\begin{tabular}{p{2.6cm}p{6.9cm}p{3.8cm}}
+\toprule
+Finding & Content & Status in sources \\
+\midrule
+Package review, BLOCKER-1 & A re-arm resets the integrated facing to zero; the deploy keeps its first heading, so the robot would turn in place after arming with no operator input & Addressed according to the section ``Package safety review fixes'' of \code{onboard.md} (deploy identity and facing file); that the fix is complete \tbc \\
+Package review, HIGH-1 & The safety bench arms a stack whose deploy may be running; no interlock & Bench refuses unless it can show the deploy is stopped \\
+Package review, HIGH-2/3 & The lidar guard is blind to low obstacles inside about 0.6--0.8 m and a fresh but empty scan reads as clear (fail open) & Obstacle memory added; P4 and P6 then re-opened parts of this (memory released while standing, turn memory release) \\
+P4, BLOCKER-A & A wrong initial yaw by more than 0.5 rad makes the robot spin in place with zero command & Addressed in ``Review P4 fixes'' of \code{onboard.md}; \tbc \\
+P6, HIGH-1 & A facing file without a deploy identity disables the identity check for good & Reported in review P6; fix status \tbc \\
+Click-to-go spec review & Spec claims checked against the code; two user decisions (Q1, Q2) reversed spec defaults & Spec to be updated; \tbc \\
+Plan review & Four big decisions ranked; SONIC upper-body manipulation first & Discussed in Chapters~\ref{ch:research} and~\ref{ch:skills} \\
+\bottomrule
+\end{tabular}
+\end{center}
+These reviews (\code{package_safety_review*.md}, \code{spec_review.md}, \code{plan_review.md}) are in the working folder next to the repository, not in it; the repository holds the resulting fixes and \code{docs/onboard.md} sections ``Package safety review fixes'', ``Review P4 fixes'' and ``Review P6 fixes''.
+
+\section{Safety stop review of 2026-11-30}
+\code{docs/safety_stop_review.md} (first pass by reading; the obstacle stage and the sink's walk-hold logic are not yet reviewed) lists every trigger that can stop or disarm the robot mid-walk and the real-robot risk of each. Key points:
+\begin{itemize}
+\item \textbf{\code{pose_jump} is more often a symptom than a cause.} In simulation it had 11 mid-walk onsets in 79 trials, 4 of them in the 14 trials that tilted at least 25 degrees; in 10 of 14 falls there was no safety stop before the tilt rose. The gate cannot tell a localiser failure from the robot's own stumble.
+\item \textbf{Single-sample triggers.} \code{tilt_limit} disarms on one sample above 20 degrees (walking tilt 99th percentile is about 7 degrees); \code{bad_stamp} latches until reset after one 1 s scheduler stall; stale pose, depth or lidar stop the walk at once; the ground check fails after one bad tick and recovers after one, which makes stop-and-go; \code{motor_error} triggers on any bit although the meaning of the bits is unknown.
+\item \textbf{Proposals, in order of value:} measure first (log reason counts on every robot run); a grace period of 0.3--0.5 s for stale pose, depth or lidar (never for obstacle stops); debounce the tilt limit over 3 samples; unlatch \code{bad_stamp} after N good ticks; and a simulation-only experiment that loosens the pose-jump limits to see whether the abrupt mid-stride stop worsens stumbles.
+\end{itemize}
+On 2026-11-30 the user approved these fixes (``Fix these all''). As of the handoff, \emph{nothing had been edited}; the grace, unlatch, debounce and motor-error changes are open work, each to become a config key with tests, a Sonnet review and the user's approval. Already fine in the shipped configuration: the ground check (3/3 ticks) and the deadman action \code{inhibit}.
+
+\section{Safety bench}
+\code{scripts/safety_bench.py} automates the day-1 checks against a running stack with the SONIC deploy stopped: S-1 disarmed, no messages for 10 s; S-2 armed without hold gives only IDLE at about 20 Hz; S-3 hold plus a small velocity moves only while held and zeroes within 0.3 s of release; S-4 and S-5 STOP with and without token within 0.2 s; S-6 heartbeat loss (deadman); S-7 kill of the serve process. It is tested against a fake stack (\code{tests/onboard/test_safety_bench.py}). Whether and with what result it was run on the Jetson is not stated in the repository.

@@ -1,0 +1,37 @@
+\chapter{Introduction and goals}
+
+\section{What the project began as}
+The repository history starts on 2026-10-08 with a public release named ``legged-G1 demos on IsaacLab''. It contained demonstrations on a simulated Unitree G1 humanoid (29 degrees of freedom, three-finger hands) in Isaac Lab: a hierarchical \emph{table tour} (a navigator commands the AGILE lower-body policy to walk between four tables and a scripted skill picks and places a box at each), a lower-body policy trained with PPO under arm motion, walking trained from scratch, parallel-training infrastructure, and behaviour cloning from scripted and Mimic-generated demonstrations (\code{README.md}, \code{results.md}). The motivation in \code{docs/literature.md} is the then-dominant two-layer architecture: a low-level whole-body or lower-body controller trained with massively parallel reinforcement learning, and a task level learned by imitation.
+
+From November the goal moved to a real robot. The scope stated in the project notes (\code{docs/project_notes/handoff.md}) is:
+\begin{itemize}
+\item open doors \emph{by grasping the handle} (push or pull as given by the task; shoving the panel does not count);
+\item go through the door;
+\item basic pick and place of boxes and mugs;
+\item walk around campus with click-to-go on a 3D map;
+\item run the Python code on the robot's Jetson Orin NX (Python 3.10, numpy-only onboard code), with NVIDIA GR00T SONIC as the whole-body controller.
+\end{itemize}
+The user's standing decisions are recorded in the project memory notes and are used as design rules in this report: handle grasping is always required; no teleoperated manipulation (autonomous manipulation only; teleoperating the \emph{base} for tests and mapping is fine); the whole door motion is planned up front and SONIC tracks it; navigation commands are forward speed plus yaw rate with at most a small sideways (crab) angle; and every experiment is logged with its configuration and result.
+
+\section{Time frame and constraints}
+The user stated on 2026-11-25 that the project would be finished in less than two weeks (about 2026-12-09), and that the robot would be deployed. That moved reliability and measurement before breadth: the vision-language-action (VLA) fine-tune and the MotionBricks generator stayed as documented demos and plans. Further constraints were practical. The GPU machine was shared with another user's research batches (load of 15--27 delayed or killed several runs); Isaac jobs went through a guard process that pauses them under load. The real robot was available only on a few session days, and the user decided not to deploy navigation until it works ``optimally''.
+
+\section{Goals as the sources define them, and where they stand}
+\begin{center}
+\small
+\begin{tabular}{p{4.2cm}p{3.1cm}p{6.2cm}}
+\toprule
+Goal & Status & One-line reason \\
+\midrule
+Open a door, handle grasped & Scripted sim only; onboard skill 0 successes & Chapter~\ref{ch:skills}: arm tracking under SONIC is loose, waist limits abort the skill \\
+Pick and place & Scripted AGILE sim 8/8; onboard skill 0 successes & Chapter~\ref{ch:skills} \\
+Click-to-go on a map & Sim only; plain route about 20--40\,\% & Chapter~\ref{ch:nav}: tilt trips, replan problems \\
+Safety layer & Implemented, reviewed, partly changed & Chapter~\ref{ch:safety} \\
+Run on the real robot & Teleoperated base drives and a guard process only & Chapter~\ref{ch:robot} \\
+Natural-language commands & Grammar parser plus optional ``Jev'' classifier & Chapter~\ref{ch:arch} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Structure of this report}
+Chapter~\ref{ch:timeline} gives the timeline. Chapter~\ref{ch:research} summarises what was read and tried before building, and the decisions that followed. Chapters~\ref{ch:arch}--\ref{ch:skills} describe the system, the simulation work and the skills. Chapter~\ref{ch:nav} is the longest: the click-to-go design and the experiment series. Chapters~\ref{ch:safety} and~\ref{ch:robot} cover the safety layer and the real-robot status. Chapter~\ref{ch:status} lists what works, what does not and what is open; Chapter~\ref{ch:who} the division of work; Chapter~\ref{ch:other} is a placeholder for work done on a second computer; Chapter~\ref{ch:lessons} gives the lessons.

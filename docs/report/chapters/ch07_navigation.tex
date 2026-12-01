@@ -1,0 +1,82 @@
+\chapter{Click-to-go navigation}\label{ch:nav}
+
+\emph{Status: simulation only. Nothing in this chapter has run on the real robot.} The shipped defaults in \code{config/autonomy.yaml} keep every new key off.
+
+\section{Goal and design}
+The user's goal (\code{docs/project_notes/spec_click_to_go.md}) is a persistent global 3D map built from the localiser DLIO, a click in a 3D view, and the robot walking there by itself, without teleoperation. The starting problem, recorded in the specification, was that the simulator's ``Go to'' tool called a waypoint follower under the global 0.2 m/s cap, below SONIC's walking floor (scenario S9 passed 0 of 6); what did walk under SONIC were floored Moves and Routes (turn in place plus line-following legs at 0.3 m/s); the route frame was DLIO's odometry frame, which restarts at the origin on every DLIO start; and on the real robot no map, goal endpoint or lidar feed reached the operator UI.
+
+The design (Figures~\ref{fig:arch} and~\ref{fig:c2gflow}): a map builder and a 2.5D traversability grid (floor, obstacle, carved, unknown; ramps and stairs planned), a relocaliser for restarts, an A* planner (0.10 m stride, string pulling) that refuses passages narrower than twice the body half-width, a goal session that confirms once, submits routes, replans and detects arrival and getting stuck, and the existing executor to follow the route. Two user decisions (2026-11-26) shaped it: automatic replanning under one Confirm, and unseen floor allowed in the planner with a runtime ground check and a local guard on every leg. The schedule in the specification planned robot recording days on 1--2 December and a robot click-to-go with a spotter on 5--6 December; the sources do not report that these took place, and the handoff states that deployment was postponed until navigation works (Chapter~\ref{ch:robot}).
+
+Own stack against Nav2: see Chapter~\ref{ch:research}. The code is the \code{navmap} package (17 files), its tests (17 files) and the sim harness \code{scripts/isaac/c2g_sim.py}.
+
+\section{First gate runs, 2026-11-27 and 2026-11-28}
+A gate for the first robot navigation test was defined as at least 4 of 5 goals reached within 0.30 m, no collision, no guard override. It failed three times: 0 of 10 trials (6 goals, 2026-11-27), 0 of 14 (rerun with the coordinator's fixes) and 0 of 13 (2026-11-28 rerun with clearance None and a camera box). Ranked blockers over the three: (1) phantom obstacles from the robot's own hands (7 of 10 trials), (2) tilt-limit trips of 20.0--21.5 degrees right after a scenario reset or a few seconds into a walk, which also made the next trial refuse to arm (6 of 14), (3) the runner's fail-closed clearance of 0.0 stopping walks, (4) start cells that the map marks as 0.05--0.23 m from obstacles. An analysis of ``the robot went opposite to the plan'' showed that it was not a frame offset: the SONIC start transient after the HTTP arm (gyro 2--5 rad/s for about 10 s) moved the robot while the command was zero, and the goal was confirmed about 4.5 s after arming, inside the transient. The harness then waited for the transient to calm before the goal was set.
+
+\section{Experiment series p10 to p85}
+Figure~\ref{fig:c1} shows the plain-route batches. Every run of the series is logged with configuration and result in \code{docs/click_to_go_experiments.md}. Success is ``within the strict tolerance at the goal''. Batches are small: ten trials cannot separate 30 from 60 per cent (Fisher p about 0.14 for 5/10 against 1/10), so decisions used 20 against 20 interleaved A/B comparisons.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{figures/fig_c1_batches.pdf}
+\caption{Strict successes per batch on the plain route c1 (no obstacle), in the order the batches were run. Labels give successes over trials. p17--p19 are three batches of 6 combined; p59+61 is the baseline and p60+62 the start-ramp variant of the 20 against 20 comparison. Source: \texttt{click\_to\_go\_experiments.md}. Batches ran with different code, so the plot shows the noise level, not a trend.}\label{fig:c1}
+\end{figure}
+
+Selected findings, in order:
+\begin{description}
+\item[Tilt trips from a heading limit cycle (p13--p20).] The tilt trips of 20--38 degrees were a heading limit cycle (yaw rate $\pm$0.3 every 1.5 s at yaw gain 1.5, sideways speed $\pm$0.17). It was found by reading commands at 10 Hz (0.5 s samples aliased it; the first guess ``yaw-rate sign flips'' was wrong). Yaw gain 0.5 (p20) cut the maximum tilt to 8--9 degrees (one 16) and became the setting. Tilt statistics of steady walking from p13--p18: median 4.6, 95th percentile 13 degrees, 1.9\,\% above 20.
+\item[Silent configuration keys (p14, p20--p33).] Three classes of ignored keys were caught (one by the user): a turn-anticipation key missing from the loader list; navigation keys that the simulator never read (the glue read the default YAML); and \code{camera_obstacles}, \code{lidar_self_bands}, \code{ground_fail_ticks} and \code{ground_recover_ticks}, which never reached the runner configuration in \code{build_stack}. The last affected the real robot configuration too.
+\item[Rejected ideas.] Facing resync (p12: 0 of 5, tilt trips and a fault, reverted); a lead cap of 0.2 (stalls turns); output filters and slew limits on the yaw rate (p17--p19: 1 of 6 each, no gain); cruise 0.4 m/s (the user: 0.3 is enough); G1Pilot and MotionMamba as replacements (not usable). The start ramp (p59--p62: 0 of 20 against 1 of 20, no effect) and yaw feedforward (p68: worse) were removed from the code.
+\item[The raw live cost map in the planner (p59--p63).] Every ``floor never seen'', ``narrow passage'' and ``too close'' failure followed a replan that painted 600--1500 live cost-map cells into the planner, with no obstacle in the scene. The messages were misleading: the goal cell itself became lethal. With the option off (p63) the same configuration reached the goal in 5 of 10 (3 strict, 2 stopped 0.31 and 0.35 m away) against 1 strict of 40 with it on (p59--p62). The option was removed. The realistic plain-route rate stays around 20--40\,\% (p67 2 strict of 10, p84 and p85 2 of 10 each; the handoff also lists p83 as 4 of 8), not yet good. The handoff of 2026-11-30 lists p81 1 of 10; the experiment log records p81 as 0 strict with one run ending 0.39 m from the goal; the log entry is used here.
+\end{description}
+
+\section{Box test: obstacle not in the map}
+A 0.3 m box that is not in the map sits on the route (c7, then c8). Result: \textbf{no repeatable pass}. Of all batches p36 to p77, only p46 had a strict success (1 of 3, 0.067 m); all others 0 of 4 to 0 of 10. The chain of measured causes, each found and partly fixed: (1) the planner was never asked to use what the lidar sees (replans ran only on stop, off-path, stuck or boxed); (2) the body-frame cost map with 1 s memory is not ego-motion compensated and smears while the robot yaws (59\,\% of cells near the box were more than 0.2 s old; cells up to 0.4 m off the box in arcs); (3) the avoidance heading bias saturates at 0.6 rad from 1.7 m out and overshoots by 0.7--1 m sideways, and plan and avoidance then fight; (4) an evidence trigger distance equal to the planner's own clearance made every new route re-trigger itself; (5) replans caused by evidence must be accepted even if longer. The resulting design (shipped off): a world-frame evidence layer (\code{navmap/evidence.py}: a 0.1 m cell counts after at least 3 sightings over at least 0.4 s, no collection while the yaw rate exceeds 0.25 rad/s, expiry 20 s), a trigger at 0.30 m (body radius), a detour cap of 6 m, route smoothing with arcs (\code{navmap/smooth.py}, harmless on c1: p67), and one global route with no avoidance bias. In p75 the trajectory plots show the planner routing left around the box with 0.8 m clearance and the robot following, but the trials still failed on the replan cap; p76, the run with the final trigger distance, was killed by the user before a result. The box test with the current configuration has not been rerun.
+
+The cost of the zigzag was measured: walked path over straight distance 1.15--1.6 on a plain route and 1.4--2.3 with the box; average speed 0.1--0.25 m/s against the 0.3 commanded; 15--18\,\% of ticks in a trial have a zero translation command (the settle gate waiting on a spiky yaw-rate signal, plus in-place turns).
+
+\section{SONIC gait tests (gT1, gK1, gK2, gS1, gR1--gR3)}\label{sec:gait}
+To separate the controller from the follower, the walking was tested directly on a bare floor (\code{scripts/isaac/sonic_gait_test.py}; K = joystick-style messages sent straight to SONIC, S = the same commands through the real sink, R = replay of recorded stack commands).
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{figures/fig_gait.pdf}
+\caption{SONIC on a bare floor (Isaac). Left: speed late in a 12 s straight walk against the command (gK1 blue, gK2 mean of two repeats red; ranges in the text). Right: fitted against ideal radius of circles walked with a continuously rotating facing and movement direction (gK1).}\label{fig:gait}
+\end{figure}
+
+Figure~\ref{fig:gait} gives the main results.
+\begin{itemize}
+\item gT1 (24 runs, 5 s walks): command 0.25 m/s delivers 0.18--0.19 (about 73\,\%), 0.30 gives 0.21--0.26, 0.20 gives 0.05--0.13 (erratic); 0 falls, tilt maximum 5.7 degrees.
+\item gK1/gK2 straight 12 s: command 0.20, 0.25, 0.30, 0.35, 0.40 delivers 0.12, 0.16, 0.23, 0.29, 0.35 m/s (gK2 repeats 0.11--0.12, 0.13--0.15, 0.21--0.22, 0.27, 0.33--0.34); 0 falls, tilt maximum 5.4--6.7 degrees. The shortfall is 0.05--0.08 m/s.
+\item Circles: fitted radii 1.96/2.0, 1.13/1.0, 0.61/0.6, 0.79/0.83, 0.50/0.5 and 0.98/1.0 m (fitted/ideal) for combinations of 0.25--0.30 m/s and 0.15--0.50 rad/s, so SONIC follows a smoothly rotating command within about 13\,\% down to a radius of 0.5 m. Yaw trails the commanded facing by about 2 degrees at 0.15 rad/s, 7 at 0.3 and 16 at 0.5.
+\item Falls in gK1/gK2 (4 of 12 and 9 of 24 runs) all began where the robot reached the \emph{edge} of the bare floor; an earlier analysis was misled by this for hours. Runs that stayed on the floor had 0 falls and tilt 95th percentile at most 8 degrees. The arena test must keep paths 0.5 m inside the floor.
+\item gS1 (through the real sink): straight walk 0 of 3 falls; in-place turn then stand 0 of 3; turn then straight 0 of 3; forward arc from standing 0 of 3; even the old 35 degree crab start 0 of 2 on the floor.
+\item gR1 (replay of the recorded commands of 8 full-stack trials through the sink on the bare floor, 2 repetitions): the 6 runs of trials that had ended in tilt trips and stayed on the floor did not fall (tilt at most 8.6 degrees).
+\end{itemize}
+\textbf{Conclusion at this point:} SONIC is not the problem. The command stream alone does not make it fall, which contradicts the first hypotheses (crab angle, facing lead, controller sink; p78 measured a mean facing lead of 0.135 rad, 0 per cent at the cap, so that hypothesis was rejected).
+
+\section{The tilt-trip investigation and its current finding}\label{sec:stall}
+In the full click-to-go stack about 30--50\,\% of walk starts ended in a tilt trip or a fall (tilt above 25 degrees in the simulator, 2--9.5 s after the walk started) across the whole route, with every follower variant tried (p77, p79, p80, p84, p85). The 20 Hz fine log (p84, p85) showed pelvis yaw-rate bursts of $\pm$3--4 rad/s in 0.1 s steps with tilt rising 10--19 degrees in the first 2--3 s of walking, also with the 0.2 rad crab limit (mean 3.5 bursts per trial against 3.0 at 0.61 rad), so the large crab angle is not the cause. In 4 of 14 falling trials the safety layer issued a \code{pose_jump} stop (command 0.294 to 0 in one tick) shortly before the fall; in 10 of 14 there was no safety stop before the tilt rose.
+
+Elimination, each step logged: scenes and open-loop commands (gR2, gR3: the same 8 recorded command streams replayed through the sink inside the house scene, with and without a freshly booted deploy: 0 falls in 16 runs each), video recording (p81: not the cause), the sink (gS1), the facing lead (p78).
+
+\textbf{Current finding (gL1, gL2, 2026-12-01).} The deploy logs a \emph{LowState age}: how old the robot state is when SONIC uses it.
+\begin{itemize}
+\item In the full c2g runs the median is 62--80 ms (p63 80, p84 62, p85 64), with 91--95\,\% of samples above 40 ms: SONIC works on a robot state that is 3--4 control ticks old. In the plain gait harness it is 4--18 ms (gR3 7, gS1 18, gL1 4). Physical cause (noted in \code{scenarios.py}): each camera and lidar frame stalls the physics by about 80 ms, and the real-time deploy tolerates that only about every 0.5 s; injected stalls every 0.17 s fell, every 0.5 s passed.
+\item gL1 (replay with the sensors flag in the ``physics'' role) did not reproduce the load: LowState age median 4 ms, 0 falls in 16 runs. Its first reading, ``sensor load is not the cause'', was wrong and is withdrawn.
+\item gL2 (the same replay in the \emph{full} role: lidar and D435 rendered, stack ticking, as in c2g): the guard timeout ended it after 9 of 16 replays; \textbf{3 of the 9 fell}, against 0 of 64 plain replays (48 in gR1--gR3, 16 in gL1). LowState age 90th percentile 110 ms, maximum 122 ms, 21\,\% of samples above 40 ms. The falling streams were not the ones that fell in c2g, so this is not a replay of the same falls, but it shows that the full role makes SONIC fall where the plain role never did.
+\end{itemize}
+Figure~\ref{fig:stall} summarises both numbers.
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{figures/fig_stall.pdf}
+\caption{Left: median LowState age in the full simulator runs (p63, p84, p85) and the plain gait harness (gR3, gS1, gL1). Right: falls in replays of recorded command streams (gR1--gR3 and gL1 together against gL2).}\label{fig:stall}
+\end{figure}
+
+\textbf{Reading.} The falls come with the simulator's sensor and stack load (late robot state delivered to the real-time deploy); it is a simulator artefact, not a property of the walking commands, and not evidence about the real robot. This is \emph{not proven}: a controlled stall-injection test (80 ms stalls every 0.5 s and every 0.17 s injected into the physics role, with the fall rate measured against the stall interval) is still running and its result is \emph{pending}. If it confirms the explanation, the planned remedies are a lower sensor rate or moving rendering to a separate process (a ``render'' role and a two-process mode exist; two concurrent Kit jobs need the user's approval under the current one-job rule). Until then, all plain-route and box success rates in this chapter are lower bounds on what the navigation logic could do without the stall.
+
+\section{Follower specification and the safety stop as a symptom}
+A draft specification (\code{docs/follower_spec.md}, acceptance numbers still to be filled) defines the route follower: align first, constant speed 0.3 m/s, the movement direction toward a carrot on the route, facing slewed, no avoidance bias, stop at the route end with IDLE, a logged reason for every deviation. The pose-jump stop in the falling trials (Chapter~\ref{ch:safety}) turned out to be a symptom: the pose gate flagged a pelvis yaw change of about 26 degrees in 0.1 s, which is the pelvis's real motion during a stumble, not a localiser fault.
+
+\section{What navigation delivered}
+\begin{itemize}
+\item A complete stack from click to route to executor to sink, with 234 navmap tests passing in the last targeted run, a world-frame evidence layer, route smoothing, seamless replan, and a measured stop-distance model for the guard.
+\item A measured picture of SONIC's walking and an experiment log with configuration for every run.
+\item No result that justifies running click-to-go on the robot: plain-route success 20--40\,\% in the simulator, box avoidance never repeatable, and an unresolved simulator timing effect that dominates the failures.
+\end{itemize}

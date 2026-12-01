@@ -1,0 +1,73 @@
+\documentclass[11pt,a4paper]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{url}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\emergencystretch=3em
+\renewcommand{\arraystretch}{1.12}
+
+% inline code / ids / paths. Do not put a percent sign or a hash inside.
+\DeclareUrlCommand\code{\urlstyle{tt}}
+% status markers
+\newcommand{\tbc}{\textcolor{red!60!black}{\textit{to be confirmed by the authors}}}
+\newcommand{\unmeasured}{\textcolor{red!60!black}{\textbf{(unmeasured)}}}
+\newcommand{\placeholder}[1]{\par\medskip\noindent\fbox{\parbox{0.95\linewidth}{\textbf{PLACEHOLDER.} #1}}\medskip}
+
+\title{Autonomous door opening, pick and place and click-to-go navigation\\
+for a Unitree G1 humanoid with Dex3 hands\\[0.4em]
+\large Semester project report\\
+\large Whole-body control with NVIDIA GR00T SONIC, Isaac Sim / Isaac Lab, and an onboard stack for a Jetson Orin NX}
+\author{Authors: the project team (two students; names to be inserted)\\
+Work mate: M\'ark \quad Report draft prepared from the project repository}
+\date{Repository branch \texttt{isaac6}, state of 2026-12-01\\Draft of 2026-12-02}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent This report covers the whole semester (2026-10-08 to 2026-12-01 in the repository history) of a two-person project on a Unitree G1 EDU humanoid with Dex3 three-finger hands. The aim was an autonomous robot that opens doors by grasping the handle, does basic pick and place, and walks to a point clicked on a 3D map, with NVIDIA GR00T SONIC as the whole-body controller. Most of the work was done in simulation (Isaac Sim / Isaac Lab), together with an onboard Python stack meant for the robot's Jetson Orin NX, a safety layer, and an operator interface. The report states what was researched, built and measured, which decisions were taken and why, and what failed. The honest summary is: the stack, the safety layer, the tools and the measurements exist and are tested; in simulation the scripted door skill opens doors with the handle held in some cases, but the onboard door and pick skills under SONIC did not succeed in any logged batch, and click-to-go navigation reaches its goal in only a minority of plain-route trials. A tilt-trip problem in the full simulator was traced to a timing effect (late robot state caused by sensor rendering) rather than to the walking commands; the last controlled test of that explanation is still running. Almost nothing of the autonomy has been run on the real robot. Parts that depend on information only the authors have (who did what in detail, work on a second computer) are marked as placeholders.
+\end{abstract}
+
+\tableofcontents
+
+\chapter*{How to read this report}
+\addcontentsline{toc}{chapter}{How to read this report}
+Every number comes from a log or a document in the repository; the experiment id (for example \code{p63}, \code{gL2}, \code{sw2}) is given next to it so that it can be looked up in \code{docs/click_to_go_experiments.md} or \code{docs/project_notes/notes_sim.md}. A number marked \unmeasured{} was not measured and appears only as a plan or a placeholder in the sources. Text in \tbc{} marks something the sources cannot tell (mainly authorship). Sections that were not written because the information is missing are boxed and called PLACEHOLDER.
+
+Terms used throughout: \emph{SONIC} is NVIDIA's whole-body motion-tracking controller; the \emph{deploy} is its C++ runtime that owns the motor commands; a \emph{planner message} is what our code sends to it (mode, movement direction, facing, speed) at about 20 Hz; \emph{c2g} is the click-to-go test harness; \emph{c1} is the standard test route from $(5.0,1.0)$ to $(7.0,3.3)$ in the simulated house, and \emph{c8} the box test route from $(4.4,1.2)$ to $(7.0,1.5)$; a \emph{tilt trip} is the safety supervisor disarming the robot because the pelvis tilt exceeded its limit (20 degrees shipped, 25 degrees in the simulator experiments).
+
+\input{chapters/ch01_intro}
+\input{chapters/ch02_timeline}
+\input{chapters/ch03_research}
+\input{chapters/ch04_architecture}
+\input{chapters/ch05_simulation}
+\input{chapters/ch06_skills}
+\input{chapters/ch07_navigation}
+\input{chapters/ch08_safety}
+\input{chapters/ch09_robot}
+\input{chapters/ch10_status}
+\input{chapters/ch11_whodidwhat}
+\input{chapters/ch12_othercomputer}
+\input{chapters/ch13_lessons}
+
+\appendix
+\input{chapters/app_repo}
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

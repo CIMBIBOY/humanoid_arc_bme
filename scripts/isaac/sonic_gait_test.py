@@ -28,6 +28,8 @@ ap.add_argument("--video", default="", help="directory for per-run follow + topd
 ap.add_argument("--replay", default="/var/lib/sim-cache/work/scratch_audit/c2g_mB_planner_stream_replay.json")
 ap.add_argument("--runlog", default="/tmp/gait_run", help="Bench run dir; the deploy log is <runlog>.deploy.log")
 ap.add_argument("--out", required=True)
+ap.add_argument("--stall", default="", help="STALL TEST: 'ms,every_s' = block the physics thread ms milliseconds every every_s of sim time (what a camera/lidar frame does in the full role)")
+ap.add_argument("--sensors", action="store_true", help="LOAD TEST: run the bench in the full role (lidar + d435 rendered at sensor_hz, the full stack ticking) as the click-to-go run does, instead of the bare physics role")
 ap.add_argument("--reboot-each", action="store_true", help="experiment R: reboot the SONIC deploy, re-arm and stand 3 s before every replay (as the c2g trials do)")
 ap.add_argument("--keep-scene", action="store_true", help="keep the scene walls / ceilings / objects (default: bare floor)")
 ap.add_argument("--replay-start", default="1.0,1.5", help="x,y of the replay start (experiment R)")
@@ -39,7 +41,7 @@ for _p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pat
     sys.path.insert(0, _p)
 from humanoid_arc_bme.isaac.app import make_app  # noqa: E402
 
-app = make_app("sonic_gait_test", lidar=False)
+app = make_app("sonic_gait_test", lidar=bool(args.sensors))
 DT = 0.05
 D2R = math.pi / 180.0
 
@@ -66,8 +68,8 @@ def main() -> dict:
             if pr:
                 pr.SetActive(False)
 
-    bench = Bench(args.scene, args.runlog, realtime=True, controller="sonic", role="physics", deploy_dir=args.deploy_dir,
-                  deploy_ld=args.deploy_ld, defer_boot=True, setup_hook=hook)
+    bench = Bench(args.scene, args.runlog, realtime=True, controller="sonic", role=("full" if args.sensors else "physics"), deploy_dir=args.deploy_dir,
+                  deploy_ld=args.deploy_ld, defer_boot=True, setup_hook=hook, cameras=(("d435",) if args.sensors else None))
     sim, robot, deploy = bench.sim, bench.robot, bench.deploy
     art = robot.art
     view = art._physics_view
@@ -108,6 +110,10 @@ def main() -> dict:
             env["g"] = max(env["g"], float(np.linalg.norm(st.gyro)))
             env["a"] = max(env["a"], float(np.linalg.norm(st.accel)))
     sim.every(0.02, _env)
+    if args.stall:
+        import time as _t
+        _ms, _ev = (float(v) for v in args.stall.split(","))
+        sim.every(_ev, lambda _s: _t.sleep(_ms / 1000.0))
 
     # ---------------------------------------------------------------- measurement (PhysX tensor view)
     def read():

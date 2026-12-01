@@ -1,0 +1,87 @@
+\chapter{System architecture}\label{ch:arch}
+
+The onboard stack is described in \code{docs/onboard.md}. It is a standalone Python package (\code{humanoid_arc_bme/onboard}, 118 source files, about 24\,000 lines) that does not import any private package (a test enforces this) and that is meant to run on the robot's Jetson Orin NX. The same stack runs unchanged in two simulators: a CPU simulator without a GPU (\code{humanoid_arc_bme/cpusim}) and the Isaac simulation bridge (\code{humanoid_arc_bme/isaac}), where only the input/output layer and the sensors are replaced.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  blk/.style={draw,rounded corners=2pt,align=center,minimum height=0.9cm,text width=2.8cm,font=\footnotesize,fill=blue!6},
+  sim/.style={draw,rounded corners=2pt,align=center,minimum height=0.9cm,text width=2.8cm,font=\footnotesize,fill=orange!12},
+  saf/.style={draw,rounded corners=2pt,align=center,minimum height=0.9cm,text width=2.8cm,font=\footnotesize,fill=red!8},
+  arr/.style={-{Stealth[length=2mm]},thick}]
+\node[blk] (ui) at (0,0) {Operator web UI,\\command gateway\\(token, Confirm, STOP)};
+\node[blk] (cmd) at (4.4,0) {Command parser\\grammar + optional Jev};
+\node[blk] (nav) at (8.8,0) {Navmap: map, planner,\\goal service};
+\node[blk] (perc) at (0,-2.0) {Perception: YOLO-seg,\\handle detector,\\costmap};
+\node[blk] (exe) at (4.4,-2.0) {Task executor\\Move, Turn, Route,\\Pick, Place, Door};
+\node[blk] (skills) at (8.8,-2.0) {Skills: door,\\pick object\\(arm/hand targets)};
+\node[saf] (run) at (4.4,-4.0) {Safety stage (runner):\\depth/lidar/pose gates,\\obstacle stage, speed caps};
+\node[saf] (op) at (8.8,-4.0) {Operator runtime:\\arm, hold-to-run, deadman,\\S1 limits, supervisor};
+\node[blk] (sink) at (8.8,-6.0) {Controller sink:\\planner messages\\over ZMQ, about 20 Hz};
+\node[blk] (deploy) at (4.4,-6.0) {GR00T SONIC deploy\\(owns the motor commands)};
+\node[sim] (io) at (0,-6.0) {Robot I/O: Unitree DDS\\\textit{or} Isaac bridge\\\textit{or} CPU simulator};
+\draw[arr] (ui) -- (cmd);
+\draw[arr] (cmd) -- (nav);
+\draw[arr] (cmd) -- (exe);
+\draw[arr] (nav) -- (exe);
+\draw[arr] (exe) -- (skills);
+\draw[arr] (perc) -- (run);
+\draw[arr] (exe) -- (run);
+\draw[arr] (skills) -- (op);
+\draw[arr] (run) -- (op);
+\draw[arr] (op) -- (sink);
+\draw[arr] (sink) -- (deploy);
+\draw[arr] (deploy) -- (io);
+\draw[arr] (io) -- (perc);
+\end{tikzpicture}
+\caption{Architecture of the onboard stack. Blue: autonomy and interfaces; red: the safety layer; orange: the layer that differs between robot and simulators. Arrows show the main data direction; the sensor and state feed from the robot I/O to the stages is drawn once.}\label{fig:arch}
+\end{figure}
+
+\section{Layers}
+\paragraph{Command interface.} A FastAPI command gateway (\code{onboard/runtime/command_gateway.py}) accepts a sentence, returns the understood command, and executes only after an explicit Confirm; STOP needs no token. The parser is a deterministic grammar; no language model is used. An optional intent classifier named Jev (a cloud decision model with documented latency 70--500 ms, \code{docs/jev.md}) is asked only about sentences the grammar rejected, can only choose among six intents, and never touches numbers, objects or colours or the stop path. The schema in the code is a placeholder: the real API (URL, authentication, fields, probabilities) must be supplied. Offline, \code{FakeJev} and \code{ReplayJev} are used, so tests never touch the network.
+
+\paragraph{Operator runtime and S1 limits.} The robot moves only while the operator has armed it \emph{and} holds the hold-to-run input; a heartbeat deadman (0.3 s) and the S1 limits file (\code{config/g1_limits.yaml}, flag \code{validated_on_robot: false}) bound every command. A disarm, STOP or trip cancels the running task; re-arming never resumes it. After any exit from the armed state the controller sink streams IDLE planner messages at about 20 Hz (``stand hold'') until re-arm; the stack never sends the deploy's own stop command, and if the whole process dies the deploy falls back to IDLE after one second.
+
+\paragraph{Perception.} A YOLO segmentation detector (\code{onboard/perception/yolo_seg.py}, export scripts under \code{scripts/export}), a numpy handle detector working on the depth image (\code{handle_detect.py}), a colour and scene memory, and a body-frame cost map. Perception is ground-referenced while the arm is pelvis-referenced; a configured pelvis height converts between them (0.788 m under SONIC).
+
+\paragraph{Safety stage and obstacle stage.} The pipeline runner (\code{onboard/pipeline/runner.py}) applies depth, lidar and pose gates and zeroes the command for any ``hard'' reason; the obstacle stage (\code{onboard/nav/obstacle_stage.py}, 676 lines) applies a stop-distance table measured in simulation (Chapter~\ref{ch:safety}). The obstacle guard can also run in a separate process (\code{guard_process.py}, UNIX datagram socket) that fails closed.
+
+\paragraph{Navmap and executor.} The navmap package (\code{humanoid_arc_bme/navmap}, 17 files, about 3\,500 lines) builds a voxel map and a 2.5D traversability grid, plans with A* on a 0.10 m grid with string pulling, and runs a goal session that confirms, submits, replans and detects arrival. The executor (\code{onboard/task/executor.py}) follows a route with a pure-pursuit law (carrot distance 0.7 m, yaw gain 0.5, yaw rate cap 0.3 rad/s).
+
+\paragraph{Controller sink.} \code{onboard/runtime/groot_controller.py} turns body-frame commands $(v_x, v_y, w_z)$ into SONIC planner messages: it integrates $w_z$ into a facing target (clamped to the measured heading plus or minus 0.5 rad), rotates the walk direction by that facing, and sends upper-body and hand targets in SONIC's own slot order (a mismatch found in the day-1 audit of 2026-11-26: before the fix every arm task would have moved the wrong joints on the robot).
+
+\section{Data flow of click-to-go}
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+  node distance=0.5cm and 0.55cm,
+  b/.style={draw,rounded corners=2pt,align=center,minimum height=0.85cm,text width=2.2cm,font=\scriptsize,fill=blue!6},
+  s/.style={draw,rounded corners=2pt,align=center,minimum height=0.85cm,text width=2.2cm,font=\scriptsize,fill=red!8},
+  arr/.style={-{Stealth[length=2mm]},thick}]
+\node[b] (click) {Click on 3D map};
+\node[b,right=of click] (plan) {Planner: A*, rounded route};
+\node[b,right=of plan] (conf) {Operator Confirm (once)};
+\node[b,right=of conf] (follow) {Follower: carrot, $v_x$, $w_z$};
+\node[s,below=of follow] (stage) {Runner + obstacle stage};
+\node[b,left=of stage] (sink) {Sink: facing + movement};
+\node[b,left=of sink] (sonic) {SONIC deploy};
+\node[b,above=of plan] (ev) {Evidence layer (lidar cells, 3 hits)};
+\draw[arr] (click) -- (plan);
+\draw[arr] (plan) -- (conf);
+\draw[arr] (conf) -- (follow);
+\draw[arr] (follow) -- (stage);
+\draw[arr] (stage) -- (sink);
+\draw[arr] (sink) -- (sonic);
+\draw[arr] (ev) -- node[right,font=\scriptsize] {replan} (plan);
+\end{tikzpicture}
+\caption{Click-to-go data flow. The evidence layer watches lidar-confirmed obstacle cells on the route ahead and triggers a replan; a replan is accepted without a new Confirm (user decision of 2026-11-26) but under a cap.}\label{fig:c2gflow}
+\end{figure}
+
+\section{Configuration}
+Behaviour is set through YAML files in \code{config/}: \code{autonomy.yaml} (executor, runner, navigation, door), \code{robot_runtime.yaml} (controller, deadman), \code{g1_limits*.yaml} (S1 limits; variants for day 1, the first walk and doors), \code{sensor_mounts.yaml} (camera and the inverted Mid-360 mount), \code{door_skill.yaml}, \code{door_task.yaml}, \code{timing.yaml}. Every new key ships \emph{off}. A recurring bug class was configuration keys that were silently ignored because they were missing from a loader key list; three such cases affected the simulation (and two of them would have affected the robot) and are now guarded by \code{CONFIG_CHECK} in the harness and by \code{tests/onboard/test_yaml_reaches_config.py}.
+
+\section{Deployment tooling}
+\code{deploy/scripts} holds install, build, preflight, run and test scripts for the Jetson (a policy pack builder, a parity checker, an inventory suite), and \code{deploy/ros2} a ROS 2 bridge package. \code{scripts/safety_bench.py} automates the day-1 safety checks S-1 to S-7 against a running stack without the SONIC deploy (Chapter~\ref{ch:robot}).
+
+\section{Tests}
+The repository has 141 test files (109 under \code{tests/onboard}, 17 navmap, 4 simulated-robot, 4 export, 2 CPU simulator and a few top-level ones). The handoff of 2026-11-30 reports 2633 tests passed in the last full run of onboard and navmap tests (about 6 minutes), with 2 known failures (one needs \code{uvicorn}) and 3 files not collectable without \code{fastapi}; the README quotes about 1\,900 tests for an earlier state. These runs are not repeated for this report.

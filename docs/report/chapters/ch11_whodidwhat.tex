@@ -1,0 +1,60 @@
+\chapter{Who did what}\label{ch:who}
+
+\section{What can and cannot be known from the sources}
+Both team members committed under the same GitHub account, so the git history shows no split of the work, and the notes in the repository do not name authors; many of them are labelled by role (for example ``sim engineer'', ``robot-code engineer'') rather than by person. The only attribution available is the statement of the user (called ``the user'' below; they/them), reproduced as given:
+\begin{quote}
+The user worked on the robot itself, on training policies in simulation, and made the simulator UI 3D. The work mate, M\'ark, set up the Isaac Lab pick-and-place tour, ``jev'', the UI control of the robot, and the YOLO segmentation. The user adds that there is much more work that they still have to go through themselves.
+\end{quote}
+The table below lists the repository's areas. The column ``attributed to'' is filled \emph{only} from that statement; where an area matches a phrase of the statement only by interpretation, the interpretation is shown and flagged. Everything else is ``to be confirmed by the authors''. No other attribution is implied.
+
+\section{Attribution table}
+{\small
+\begin{longtable}{p{4.5cm}p{4.6cm}p{4.4cm}}
+\toprule
+Area / module / document & What it is & Attributed to \\
+\midrule
+\endfirsthead
+\toprule
+Area / module / document & What it is & Attributed to \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Table tour: \code{envs/g1_table_tour}, \code{policies/table_tour.py}, \code{scripts/run_table_tour.py} & Isaac Lab pick-and-place tour over four tables & M\'ark (statement: ``the Isaac Lab pick-and-place tour'') \\
+Jev adapter: \code{onboard/command/jev.py}, \code{docs/jev.md} & Optional cloud intent classifier with placeholder schema & M\'ark (statement: ``jev'') \\
+YOLO segmentation: \code{onboard/perception/yolo_seg.py}, \code{scripts/export/export_yolo_onnx.py} & Detector and ONNX export & M\'ark (statement: ``the YOLO segmentation'') \\
+Operator web UI: \code{onboard/runtime/web}, \code{command_gateway.py}, \code{docs/ui_latency.md} & Browser UI that drives and commands the robot & M\'ark, if ``the UI control of the robot'' means this UI; mapping \tbc \\
+3D simulator UI: \code{humanoid_arc_bme/isaac/ui}, \code{docs/sim_ui.md} & three.js 3D view of the robot, house, goal, path, door tools & The user (statement: ``made the simulator UI 3D'') \\
+Lower-body PPO policy: \code{envs/g1_lower_body}, \code{scripts/lower_body}; walking from scratch: \code{scripts/locomotion}; parallel-training tests: \code{scripts/infra} & Policies trained in simulation, throughput and isolation checks & The user, if these are what ``training policies in simulation'' refers to; mapping to modules \tbc \\
+Robot inventory and robot sessions: \code{docs/robot-inventory.md}, \code{deploy/scripts/inventory}, \code{docs/safety_bench.md}, \code{scripts/safety_bench.py}, day-1 sections of \code{docs/onboard.md} & Inspecting and driving the real G1 & The user, in so far as it is ``work on the robot itself''; which scripts and notes \tbc \\
+Behaviour cloning and Mimic: \code{scripts/bc}, \code{scripts/bc_chunked}, \code{docs/bc_chunked.md}, \code{results.md} rows & BC-RNN, action chunking (negative result) & To be confirmed by the authors \\
+Package base: \code{robots}, \code{tasks/pick_place}, \code{skills}, \code{docs/audit.md}, \code{docs/literature.md} & Self-contained package, scripted skill, audit and literature notes & To be confirmed by the authors \\
+Onboard runtime, operator, safety: \code{onboard/runtime}, \code{onboard/api}, \code{onboard/pipeline}, \code{onboard/nav}, \code{docs/safety_stop_review.md} & Arming, deadman, runner, obstacle stage, guard process & To be confirmed by the authors \\
+GR00T adapter: \code{onboard/runtime/groot_controller.py}, \code{isaac/sonic.py} & Planner-message sink, upper-body slot order & To be confirmed by the authors \\
+Navmap and click-to-go: \code{humanoid_arc_bme/navmap}, \code{onboard/task/executor.py}, \code{docs/click_to_go_experiments.md}, \code{docs/follower_spec.md}, \code{docs/project_notes/spec_click_to_go.md} & Planner, goal service, evidence layer, executor, experiments & To be confirmed by the authors \\
+Isaac harness and scenarios: \code{humanoid_arc_bme/isaac} (except \code{ui}), \code{scripts/isaac}, \code{cpusim} & Simulated G1 with the onboard stack, sensors, DDS link, scenario and gait tests & To be confirmed by the authors \\
+Door skill: \code{onboard/skills/door*.py}, \code{scripts/isaac/door_*.py}, \code{docs/door_robot_protocol.md} & Scripted and onboard door opening & To be confirmed by the authors \\
+Pick-and-place skill: \code{onboard/skills/pick_object.py}, \code{pick_safety.py}, \code{scripts/isaac/pick_*.py} & Grasp checks, slip monitor, sim scenarios & To be confirmed by the authors \\
+Decoupled WBC: \code{isaac/wbc.py}, \code{docs/project_notes/notes_wbc.md}, \code{notes_exp.md} & Second whole-body controller and CPU experiments & To be confirmed by the authors \\
+Research notes: \code{notes_vla_research.md}, \code{notes_motionbricks.md}, \code{notes_gr00t_setup.md}, \code{feasibility_learned_route.md} & VLA candidates, MotionBricks, GR00T N1.7 set-up, feasibility study & To be confirmed by the authors \\
+Configuration and deployment: \code{config/*.yaml}, \code{deploy/}, \code{setup.sh} & Limits, mounts, autonomy settings, Jetson scripts & To be confirmed by the authors \\
+Tests: \code{tests/} (141 files) & Unit, integration and fake-stack tests & To be confirmed by the authors \\
+\end{longtable}
+}
+
+\section{Work still to attribute}
+The statement above does not cover the following repository areas, which hold most of the code volume (the onboard package alone is about 24\,000 lines and the whole package about 35\,000):
+\begin{itemize}
+\item the whole navigation line: navmap, executor, evidence layer, the 50-run click-to-go experiment series, the follower specification;
+\item the onboard safety layer, the operator runtime, the obstacle stage and the guard process, and their reviews;
+\item the door and pick-and-place skills, the scripted door controller and the sweeps;
+\item the Isaac harness other than the 3D UI (scenarios, DDS link, lidar port to Isaac 6, timing analysis, SONIC gait tests);
+\item Decoupled WBC and the CPU experiments X2, X4 and X5;
+\item the research notes on VLA models, MotionBricks, GR00T N1.7 and the learned-route feasibility;
+\item behaviour cloning and the action-chunking negative result; the package base and its audit;
+\item configuration files, deployment scripts and the test suite.
+\end{itemize}
+The authors should state, for each item, who did it and what share, and whether it was a joint effort. A useful method: go through the 27 commits and the notes of each phase and record the author of each section.
+
+\section{Note on the working method and assistance}
+The notes in the repository show that large parts of the analysis, code and review were produced in sessions with AI assistants working in named roles (a simulation engineer role, a robot-code engineer role, independent reviewers, and a main session that coordinated them); the handoff note is addressed to the next such assistant. The user's rules for that collaboration are recorded in the project memory (for example: reviews only by Sonnet-class reviewers, check key plots in the main session, no unlogged claims, the user alone commits and pushes). The authors should state this assistance in the form their course or institution requires; this report does not decide how it is credited.

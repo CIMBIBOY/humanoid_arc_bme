@@ -1,0 +1,45 @@
+\chapter{Simulation work}\label{ch:sim}
+
+\section{Early results: the Isaac Lab demos}\label{sec:early-results}
+The numbers of the first phase are in \code{results.md}, which marks for each row whether its log was kept. The most important ones, all on one RTX 5090 with Isaac Lab 2.3.2 on Isaac Sim 5.1:
+\begin{center}\small
+\begin{tabular}{p{6.2cm}p{4.2cm}p{3.2cm}}
+\toprule
+Result & Number & Evidence \\
+\midrule
+Scripted pick and place, one table, 4 envs $\times$ 2 episodes & 8/8 placed, 7 mm & re-run 2026-10-08 \\
+Replay of 16 recorded demos from actions alone & 16/16, at most 2.6 mm & re-run 2026-10-08 \\
+Table tour, 1 lap, four tables & 4/4 placed, 7--31 mm, 0 drops & re-run 2026-10-08 \\
+Mimic generation, 16 to 1\,000 demos & 96.9\,\% success & dataset kept \\
+BC-RNN, noise and 50-step context & reported 45/48 & one run kept; the two-seed claim is unverified \\
+Action-chunking policy & 0/24 (negative result) & log kept \\
+Lower body, height tracking 0.62--0.78 m & 0.3--1.1 cm error & log kept \\
+Lower body, pitch swing under arm motion & 8.1--9.1 degrees; target under 3 degrees \textbf{not met} (AGILE 11.3) & log kept \\
+Walking from scratch, 8\,192 envs & 27.8 min; 0.059 m/s tracking vs 0.098 pretrained & training log kept; eval log and final checkpoint missing \\
+\bottomrule
+\end{tabular}
+\end{center}
+The 0.059 versus 0.098 m/s comparison is explicitly not a fair win in the source: that run saw twice the samples of the stock recipe and is one seed. The audit (\code{docs/audit.md}) records the bugs found when generalising the one-table demo to four tables, the most severe being a heading convention mismatch that left the object unmoved.
+
+\section{The Isaac harness for the onboard stack}
+On 2026-11-16 the Isaac bridge (\code{humanoid_arc_bme/isaac}, 27 files, about 4\,800 lines) made the simulated G1 speak the robot's own interfaces: a DDS link carries LowState and LowCmd, a SONIC deploy (or a stand-in) owns the motor commands, and the onboard stack runs on top with simulated cameras (D435, head camera) and a lidar. Test scenarios (\code{scripts/isaac/run_scenarios.py}) run on top of it. As far as the notes describe them: S1 is the standing start (drift and start transient after arming), S2 a move to a goal, S3 a walk to and through an open door, S4 a map goal plus teleoperation and STOP behaviour, S5 a pick target (not applicable, the scene has no pickable objects), S6 and S7 fault tests (depth dropout, stale frames, localiser unhealthy or silent, state link lost, policy exit, Jev outage), and later S8 (STOP from a walk), S9 (a 10.4 m route), S10 (the same route as seven operator Moves) and S11 (a route request).
+
+Points worth recording:
+\begin{itemize}
+\item \textbf{Isaac 6.} On 2026-11-22 the project moved from Isaac Sim 5.1 to 6.0.1. The Mid-360 lidar profile was ported as an OmniLidar prim taken as whole scans, and DDS reads and writes after close were made safe.
+\item \textbf{Inverted lidar.} The user reported on 2026-11-26 that the real Mid-360 is mounted inverted on the robot (vertical field of view about $-52$ to $+7$ degrees instead of $-7$ to $+52$). The mount rotation became a single source in \code{config/sensor_mounts.yaml}, the lidar near band and arm masks were adapted, and a floor-fit check gates the lidar at start-up.
+\item \textbf{Simulator truth.} The notes list where the simulation uses simulator truth (handle pose, hinge, pelvis pose, door angle, detector) and a switch for each, so that results can be marked as truth-fed or robot-style. The localiser in simulation is truth plus noise; DLIO is not run.
+\item \textbf{Timing.} A timing analysis (2026-11-26) showed that a 20 s lag was the machine guard pausing the whole job under other users' load, which invalidated two navigation runs; without a pause the harness runs in real time (real-time factor 0.998--1.014). Short stalls remain: each sensor render stops the physics; 3--6\,\% of physics steps lag more than 50 ms. That finding returns in Section~\ref{sec:stall}.
+\item \textbf{Other controllers.} The stand-in controller (AGILE legs, arm targets straight to the motors) and Decoupled WBC are selectable (Chapter~\ref{ch:research}).
+\end{itemize}
+
+\section{The 3D simulator UI}
+The simulator UI (\code{docs/sim_ui.md}, \code{humanoid_arc_bme/isaac/ui}) is one web page with a side panel and a three.js 3D view showing ground truth: the house and the G1 as meshes read once from the USD stage (the robot reduced to about 107\,000 triangles, 1.9 MB), every link and door panel posed from PhysX at 20 Hz, and both cameras' depth as points. What the robot \emph{believes} is drawn on top: estimated pose, lidar map, trail, goal and path. Tools: Look, Go to (click the floor), Path (several points), Doors (click a door to swing it). Layers: depth points, lidar map, pose, trail, cut walls at 0.6 m, ceiling. Views: Follow, Top, Chase, Free. Panels: Drive (arm, disarm, reset, hold-to-run, a WASD teleop pad, obstacle-stage state), Tell (the command gateway), See (camera images and the detector's masks), World, Tests (fault injection).
+
+Design points: the simulator's main thread owns Kit; HTTP threads only read the newest snapshot; meshes are sent once and body poses at 20 Hz; the page needs a token and binds only to loopback or a Tailscale address; the door tool sets the hinge angle kinematically and is a simulation tool, not a robot skill. The page lists what is real and what is a stand-in (the locomotion policy behind the SONIC interface, simulator-truth pose, a fake Jev).
+
+\section{Sensors, scenes and scenarios}
+The house scene is a three-room generated scene (\code{wg0.2.0-house3-001208}) with authored doors and windows; it has no pickable objects, so pick scenarios add scratch objects. A map of it is built from the lidar (\code{scripts/isaac/build_map_sim.py}). Click-to-go scenarios: \code{c1} (diagonal of about 3 m with a pillar near the goal), \code{c2} doorway, \code{c3} wall side, \code{c4g}, \code{c5}, \code{c6}, \code{c7} (invalid baseline: the goal is 0.15 m from the planner's clearance band) and \code{c8} (box test, box at 6.0, 1.35 unless noted). Videos were dropped on 2026-11-30 because they ran at about one frame per second and were not useful; logs and plots are used instead.
+
+\section{Isaac training and parallel infrastructure}
+The training side (own lower-body policy, walking from scratch, throughput and isolation tests) is summarised in Chapter~\ref{ch:research} and Section~\ref{sec:early-results}. It shows a capable training set-up (178\,685 steps per second at 8\,192 environments) but also that the lower body missed its own pitch-swing target, that one headline checkpoint was deleted by mistake, and that several BC numbers have no kept logs; \code{results.md} states each of these openly.

@@ -1,0 +1,57 @@
+\chapter{Skills: doors and pick and place}\label{ch:skills}
+
+\section{Door opening}
+\subsection{Requirement and definition of success}
+The user's requirement is that the robot always grasps the handle; push or pull is set by the task. The experiments therefore use a \emph{strict} success: the handle bar must be held in the hand's pocket (at most 2 cm across and 4.5 cm along) without a break while the door moves, and the door angle counts only while the bar is held. Early scripted runs that reported opening angles above 90 degrees were found to be shoves (the hand 28--41 cm from its setpoint at the close) and were recounted as failures: an old push tally of 88/5/91 degrees became 1 of 3 grasped openings.
+
+\subsection{Scripted door controller in Isaac (\texttt{door\_plan.py})}
+The scripted controller (\code{scripts/isaac/door_plan.py}, with variation, fault injection, a stance ranking rule and logs of every sampled value) plans a stance, closes the hand on the handle and walks an arc under SONIC. Variation sweeps changed hinge friction, damping, panel mass (nominal 13.24 N\,m, 5, 31.9 kg, each plus or minus 30\,\%), handle height and start-pose error.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.58\linewidth]{figures/fig_door_sweep.pdf}
+\caption{Scripted door sweeps in Isaac under SONIC, strict definition (handle held through the motion). Pull: \texttt{sw3} runs 1--15 plus \texttt{sw2} runs 16--22, per-tick definition; push: \texttt{sw2}, N=22. 0 falls in all runs. Source: \texttt{notes\_sim.md}.}\label{fig:door}
+\end{figure}
+
+Results (Figure~\ref{fig:door}; 0 falls everywhere; maximum tilt median about 15 degrees for pull, 10 for push):
+\begin{itemize}
+\item Pull, per-tick strict (\code{sw3} plus \code{sw2}, N=22): 16 of 22 at 30 degrees or more, 2 of 22 at 80 degrees or more. The earlier 18/22 and 0/22 mixed two ways of counting; the reruns of the same seeds differ by tens of degrees. Failure classes below 80 degrees in the \code{sw3} part alone (N=15): arm stretch (the arm at its reach limit with the base ahead of the door) 7, grip slip 4, stall 1, no grasp 1.
+\item Push (\code{sw2}, N=22): 13 of 22 at 30 degrees, 9 of 22 at 80 degrees. Failures: arm stretch 7, no grasp 4, stall 2.
+\item Variants: a rigid-arc law gave 0 of 12; a longer 26 s pull gave 11 of 12 at 30 degrees but only 1 of 12 at 80 degrees (``too slow'' explains 1 of 12, the rest ``cannot''). The tilt peaks of 15--22 degrees come from the base walking bursts at 0.30--0.47 m/s, not from the arm load alone (a nearly standing run had a median tilt of 5.6 degrees).
+\item A latch-jamb risk was confirmed in the numbers: the pelvis centre came within 0.058 m of the latch jamb during push. The simulation lets the robot through (contact is not scored); on a real doorway this is a collision. A release-and-pass-through variant (\code{pt70}) passed the door in 12 of 12 runs but met the strict criterion (including jamb distance at least 0.22 m for the whole run) in only 1 of 12.
+\end{itemize}
+The pull sweep also shows how unreliable single numbers are: the scene sets the hinge friction to 13.24 N\,m, not the 7.78 N\,m of the asset manifest, which earlier notes had used.
+
+\subsection{The onboard door skill and why it fails under SONIC}
+The robot-side skill (\code{onboard/skills/door.py}, with handle detection from depth, door task geometry, a dry-run mode and a staged hardware protocol) was ported from the scripted controller. It was run in Isaac under SONIC in rounds. Strict success was 0 in every logged batch:
+\begin{center}\small
+\begin{tabular}{p{2.4cm}p{1.6cm}p{9.2cm}}
+\toprule
+Round (ids) & N & Outcome \\
+\midrule
+sk3 & 12 & 12/12 abort on pelvis tilt over 20 degrees during the walk; 1 fall. Tilt began in the pure turn in place (10 of 12). \\
+sk4 (after moving the stance search to a worker thread) & 12 & Walk phase passed 12/12, 0 falls; aborts in the grasp phases: arm error over 8 cm 6, waist near its limit 4, pregrasp timeout 2. \\
+sk5 (arm error judged after a 5 s correction window) & 12 & 0/12; furthest phase: open 1, approach 3, pregrasp 8. Aborts: pregrasp timeout 4, arm error 3, waist limit 3. \\
+x1r (same skill, stand-in controller) & 12 & 0/12; approach reached 6, close 3, open 2; one push opened the door to 42.2 degrees with the strict grasp held to 21.3 degrees. \\
+WBC push & 6 & 0/6; waist yaw or roll within 0.02 rad of its limit in 5. \\
+\bottomrule
+\end{tabular}
+\end{center}
+The plan review (2026-11-26) summarises the same pattern: about 20 rounds of fixes each moved the failure one stage further without changing the outcome (onboard door about 0 of 46), and it traced the cause to the controller: SONIC's \code{upper_body_position} overwrites the arm part of the motion reference that the policy imitates; the policy outputs all 29 joint actions itself, so the arm tracks loosely by design (7 of 16 single-joint cases within 0.02 rad). Under the stand-in controller, where arm targets go straight to the motors, arm tracking error was 0.3--0.5 cm instead of 9.6--16.6 cm, and the skills went further, but still not to success because of skill logic (convergence timeouts, an assumed cylinder pocket geometry, a clearance abort).
+
+\subsection{Decision: plan the whole motion up front}
+On 2026-11-25 the user and the assistant agreed to stop live arm-only reaching. The live reach stood upright 0.4 m from the door, arm-only, with the arm lagging 15--20 cm, and 2 of 6 recorded pulls fell. The agreed method: plan the full-body motion (step in, lean the torso, reach, grasp, straighten, step back along the arc; push is grasp then walk forward) with a whole-body solver, and let SONIC track it as a reference motion; grasp direction comes from a grasp-quality heat map over the real handle geometry, not from a vertical or horizontal rule. The scene's handle affordance is flagged synthetic and may not match the visible mesh. This is the stated method; the notes do not report that the whole-body planner reached a successful run.
+
+\subsection{Hardware protocol (not run)}
+\code{docs/door_robot_protocol.md} defines a staged test: preflight, stage 0 dry run (computes and logs commands, sends none), stage 1 reach in free air, stage 2 touch the handle without pulling, stage 3 open. Four former blockers (S1 speed cap below SONIC's walking floor, reverse walking for a pull, the guard stopping in front of the door, no handle in the camera view) are relaxed only per task through an expiring permit (240 s from the Confirm, revoked by STOP, disarm, fault or the end of the task, hard ceilings in code), with the relaxations listed to the operator before Confirm. The document states that nothing in the skill has run on hardware and lists what is unverified, including the Mid-360 field of view and its rear coverage, DLIO's published frame, the inverted mount, and the hinge geometry.
+
+\section{Pick and place}
+\paragraph{Scripted skill in Isaac Lab (AGILE legs).} The scripted skill with Pink IK is the success of the first phase: 8 of 8 placed at 7 mm on one table, 4 of 4 on the table tour, 16 of 16 recorded demos replayed (Section~\ref{sec:early-results}). The same robot and simulator under SONIC is the contrast.
+
+\paragraph{Onboard skill under SONIC.} The onboard \code{PickObjectSkill} (a one-hand palm-first side grasp of a cup or bottle and a two-hand box lift, with grasp checks and a slip monitor) was run with object pose and size given as truth. First round N=14 and second round (\code{pk3}, after dock-pose and margin fixes) N=14: 0 of 28 strict successes, 0 falls, no object moved. In round 2 the cup on a 0.76 m table (N=6) hit waist limits in 4, pelvis tilt aborts in 2, and the waist-pitch lean tilted the pelvis by 11.6--30.5 degrees; the two-hand box (N=4) aborted on arm error 15.6--16.6 cm in 4 of 4. The only robust cup placement from an offline reach sweep is 0.275 m ahead and 0.25 m to the right with the table top at 0.76 m; nothing on the floor is reachable.
+
+\paragraph{Stand-in and WBC.} Under the stand-in controller, pick was 0 of 12 (cup: reached the close phase in 2 of 6 and closed on nothing, closure 1.00, probably the assumed pocket geometry); a separate stand-in series gave 2 of 3 strict successes for a small box side grasp (lift 0.10--0.107 m, place error 0.02--0.024 m). Under Decoupled WBC the cup was 0 of 6 (approach reached 6 of 6, waist-roll abort 6 of 6, tilt at most 7.9 degrees).
+
+\paragraph{Reading.} Manipulation through SONIC is the weak part of the project in simulation. The consistent causes are the loose arm tracking, the waist reaching its joint limits during leaning, and pelvis tilt during the lean. No manipulation result exists on the robot.
+
+\section{Hand and grasp probes}
+Probes of Dex3 hand collisions and grasp factors (\code{hand_contact_probe.py}, \code{hand_grasp_sweep.py}, \code{hand_grasp_factors.py}) and the handle detector bridge (\code{handle_from_depth.py}, centre within 0.1 cm on a noisy old depth frame) exist as scripts; the notes record that the URDF and the deploy's MJCF disagree on the Dex3 dimensions (0.119/0.0458 against 0.1415/0.0528), and that the closed preset swings a thumb joint to $-1.05$ rad.

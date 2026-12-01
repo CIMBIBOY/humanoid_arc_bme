@@ -1,0 +1,66 @@
+\chapter{What works, what does not, and open work}\label{ch:status}
+
+\section{What works}
+\begin{center}\small
+\begin{tabular}{p{4.3cm}p{9.2cm}}
+\toprule
+Item & Evidence \\
+\midrule
+Scripted pick and place, AGILE legs, Isaac Lab & 8/8 placed at 7 mm; table tour 4/4, 7--31 mm; 16/16 demo replays (\code{results.md}, re-run 2026-10-08) \\
+Mimic data generation & 1\,000 successes in 1\,032 attempts (96.9\,\%), dataset kept \\
+Parallel RL infrastructure & 178\,685 env-steps/s at 8\,192 envs; isolation check passes with filtering on \\
+Onboard stack in simulation & Runs in the CPU simulator and in Isaac; 2633 tests passed in the last full run (handoff 2026-11-30); 2 known failures \\
+Command interface & Deterministic grammar, Confirm step, STOP without token, optional Jev classifier with fail-safe behaviour (fake in tests) \\
+Operator UI & Drive, Sensors, Safety tests screens; low-latency key handling; a 3D simulator view with goal, path and door tools \\
+SONIC walking facts & Straight 0.2--0.4 m/s with no fall on a bare floor; circles within 13\,\% down to radius 0.5 m; stop with IDLE within 0.5--0.6 s (gT1, gK1, gK2, gS1) \\
+Safety layer design & Stand hold, deadman, guard process failing closed, stop-distance model; three independent reviews and their fixes \\
+Click-to-go, plain route in simulation & 20--40\,\% of trials at the goal (p63 5/10, 3 strict); scripted route follower and planner work as designed \\
+Scripted door controller in simulation & Pull 16/22 and push 13/22 at 30 degrees with the handle held; push 9/22 at 80 degrees; 0 falls \\
+Experiment discipline & Every navigation run has a logged configuration and result; configuration keys are checked to reach the code \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{What does not work (yet)}
+\begin{center}\small
+\begin{tabular}{p{4.3cm}p{9.2cm}}
+\toprule
+Item & Evidence and reason \\
+\midrule
+Onboard door skill under SONIC & 0 strict successes in every logged round (sk3 to sk5: 0/12 each); arm error 8--22 cm, waist at its joint limit, pelvis tilt in the lean \\
+Onboard pick under SONIC & 0/28 in two rounds; 0/12 under the stand-in; 0/6 under WBC \\
+Door through the doorway & Pull reaches 80 degrees in 2/22 sim runs; push jamb distance below 0.22 m in most runs \\
+Click-to-go with an unmapped obstacle & Box test 0 strict in all batches except p46 (1/3) \\
+Click-to-go reliability & Tilt trips or falls in 30--50\,\% of walk starts in the full simulator, explained so far by late robot state, not yet proven \\
+Learned door opening & Not feasible from available data (no G1 with Dex3 handle-grasp data) \\
+Behaviour cloning with action chunks & 0/24, negative result \\
+Lower body pitch-swing target & 8.1--9.1 degrees measured against under 3 degrees targeted \\
+Real-robot autonomy & None run (Chapter~\ref{ch:robot}) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Withdrawn and corrected conclusions}
+The experiment log contains several corrections, kept here because they are part of the result.
+\begin{itemize}
+\item ``Wz sign flips'' as the cause of tilt trips (first guess, wrong): the cause was a heading limit cycle at yaw gain 1.5, found by reading commands at 10 Hz.
+\item ``Plain c1 is about 5 per cent'' (p59--p62, 1 of 40 with live cells in the planner), then corrected: with the live cells off (p63) 5 of 10 at the goal. The earlier 5 of 6 of p35 was attributed in the log either to luck or to code without the live cells.
+\item ``The crab angle causes the falls'' (35 degrees, then 0.2 rad): bare-floor tests disproved it (gS1, gR1) and the yaw-rate bursts persist at 0.2 rad (p85).
+\item ``Sensor load is not the cause'' (gL1): withdrawn, because gL1 did not render the sensors (LowState age 4 ms against 62--80 ms in the full runs); gL2 then showed 3 of 9 falls in the full role.
+\item ``SONIC falls on the bare floor'': these were falls at the edge of the arena; the earlier analysis was misled for hours.
+\item Scripted door and push numbers: shoves counted as successes until the strict definition (handle held) was applied; pull counts changed from 18/22 and 0/22 to 16/22 and 2/22 when one definition was used throughout.
+\item The Decoupled WBC first nav/pick/push batch (wbc\_nav\_1..3 and others) was superseded by the final controller after start-diagnostic runs found two causes (waist integrator during release; the pick harness's table inside the hand's rest pose).
+\end{itemize}
+
+\section{Open work}
+In the order of the handoff and the notes:
+\begin{enumerate}
+\item \textbf{Finish the tilt-trip explanation.} The controlled stall-injection test (80 ms stalls every 0.5 s and 0.17 s in the physics role) is running; its result is pending. Then lower the sensor rate or render in a second process, and re-measure the plain-route and box success with 20 against 20 batches.
+\item \textbf{Implement the safety fixes} (grace for stale sensors, \code{bad_stamp} unlatch, tilt debounce, motor-error handling, optional pose-jump keys), each as a config key with tests, a Sonnet review and the user's approval.
+\item \textbf{Rerun the c8 box test} with the current configuration (p76 was killed) and view the plots.
+\item \textbf{Follower specification:} fill the acceptance numbers from the gait data; filter the yaw rate used by the settle gate; consider removing the diagonal walk.
+\item \textbf{Door and pick:} the whole-body plan with a solver and a grasp heat map (agreed method; no result in the notes), a stiffer waist mode or skills that keep the waist away from its limits, logging the commanded waist.
+\item \textbf{Robot:} DLIO drift test, gantry checklist (start transient, braking, heading, arrival tolerance 0.45 m, lidar blind inside about 1 m), the decision on the obstacle memory release time (audit recommended 0 for the first session, shipped 3.0, unanswered), rebuild the robot package only when navigation is chosen, wire \code{forget_carry} to disarm, safety bench on the Jetson.
+\item \textbf{Open user decisions:} detour limit, reverse speed, turn cap, gantry type, SONIC checkpoint, which doors and handles, approval to download public G1 datasets for an open-loop check of the pretrained GR00T slot (route 1 of the feasibility study).
+\item \textbf{Hygiene:} keep the copy of the experiment log in the repository in step with the working log, and never edit the generated simulator YAML by hand (edit the generator's settings instead).
+\end{enumerate}
