@@ -56,6 +56,7 @@ class RuntimeConfig:
     tick_frozen_samples: int = 3  # SR-08 / T-STATE: lowstate `tick` unchanged over this many new samples -> fault
     deadman_action: str = "disarm"  # heartbeat loss > deadman_timeout_s: "disarm" (old) or "inhibit" (stay armed + standing, command zero,
     #                                 IDLE now, motion only after a released heartbeat); robot_runtime.yaml sets inhibit for the day-1 package
+    inhibit_max_s: float = 8.0     # deadman_action inhibit: heartbeats absent this long -> disarm (the operator is gone)
     min_loop_hz: float = 30.0      # preflight 'loop_rate' and the UI's "No control loop" threshold. Real robot 2026-11-27: 44-46 Hz with the
     #                                map service on failed the old 0.9 x control_hz (45) rule. A slow loop alone never refuses heartbeats:
     #                                only a STALLED loop does (last good tick older than tick_deadline_s)
@@ -66,7 +67,7 @@ class RuntimeConfig:
     @staticmethod
     def from_dict(d: dict) -> "RuntimeConfig":
         keys = {"control_hz", "camera_hz", "plot_seconds", "min_free_disk_gb", "motor_temp_max_c", "external_cmd_timeout_s",
-                "tick_deadline_s", "future_stamp_tolerance_s", "tick_frozen_samples", "min_loop_hz"}
+                "tick_deadline_s", "future_stamp_tolerance_s", "tick_frozen_samples", "min_loop_hz", "inhibit_max_s"}
         if "deadman_action" in d:
             if d["deadman_action"] not in ("disarm", "inhibit"):
                 raise ValueError("deadman_action: disarm | inhibit")
@@ -109,6 +110,7 @@ class OperatorRuntime:
         self.lock = threading.RLock()
         self.sup = Supervisor(op_limits, on_transition=self._on_transition)
         self.sup.deadman_action = str(getattr(self.cfg, "deadman_action", "disarm"))
+        self.sup.inhibit_max_s = float(getattr(self.cfg, "inhibit_max_s", 8.0))
         self._factories = dict(controllers)
         self._built: dict[str, Controller] = {}
         self.controller_name = default_controller or next(iter(self._factories))

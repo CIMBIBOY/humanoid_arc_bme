@@ -192,6 +192,7 @@ class Supervisor:
         self.deadman_action = "disarm"
         self.inhibited = False
         self.inhibit_since: float | None = None
+        self.inhibit_max_s = 8.0          # review HIGH-2: inhibit is bounded; nobody back after this long -> the old deadman disarm
         self.target = (0.0, 0.0, 0.0)
         self.source = "teleop"
         self.ramp = RateLimiter((limits.ax, limits.ay, limits.awz), limits.stop_factor)
@@ -219,6 +220,17 @@ class Supervisor:
         return self.state == ARMED
 
     # ---------------------------------------------------------------- heartbeat (the deadman)
+    def _inhibit(self, now: float) -> None:
+        """Heartbeat lost with deadman_action inhibit: stay armed and standing. Command zero NOW, a released (held=false) heartbeat is needed
+        before any motion. Used by check() (every tick) AND heartbeat() (a late heartbeat that arrives between two ticks must not resume motion)."""
+        if self.inhibited:
+            return
+        self.inhibited, self.inhibit_since = True, now
+        self.ramp.reset()
+        self.target = ZERO
+        self.held = False
+        self._need_neutral = True
+
     def heartbeat(self, now: float, target=ZERO, source: str = "teleop", held: bool = False,
                   validated: bool = False) -> tuple[float, float, float]:
         """Feed the deadman and set the target command. Returns the applied target.
@@ -228,6 +240,9 @@ class Supervisor:
         tgt = tuple(target) if validated else self.lim.validate(*target)
         if not isinstance(held, bool):
             raise ValueError("held must be true or false")
+        if (self.armed and self.deadman_action == "inhibit" and self._hb_last is not None and not self.inhibited
+                and now - self._hb_last > self.lim.deadman_timeout_s):
+            self._inhibit(now)                           # review HIGH-1: the gap ended between two ticks, check() never saw it
         if self.inhibited:                               # heartbeats are back: motion still needs a released heartbeat first
             self.inhibited = False
             self.heartbeat_back = (now, now - (self._hb_last if self._hb_last is not None else now))
@@ -354,13 +369,9 @@ class Supervisor:
         hb = self.heartbeat_age(now)
         lost = hb is None or not (0.0 <= hb <= self.lim.deadman_timeout_s)   # a heartbeat "from the future" is a clock fault
         if lost and self.deadman_action == "inhibit" and hb is not None and hb >= 0.0:
-            if not self.inhibited:                       # stay armed and standing: zero now, a released heartbeat before any motion
-                self.inhibited, self.inhibit_since = True, now
-                self.ramp.reset()
-                self.target = ZERO
-                self.held = False
-                self._need_neutral = True
-            lost = False                                 # not a disarm reason in this mode; the checks below still run
+            self._inhibit(now)                           # stay armed and standing: zero now, a released heartbeat before any motion
+            if self.inhibit_since is not None and now - self.inhibit_since <= self.inhibit_max_s:
+                lost = False                             # not a disarm reason (yet); the checks below still run. Past inhibit_max_s: the old disarm
         if lost:
             why = "deadman_timeout"
         elif state_age is None or not math.isfinite(state_age) or state_age > self.lim.link_loss_s:
@@ -402,7 +413,7 @@ class Supervisor:
         return {"state": self.state, "reason": self.reason, "stop_latched": self.stop_latched, "controller": self.controller,
                 "target": list(self.target), "ramped": list(self.ramp.value), "source": self.source,
                 "held": self.held, "need_neutral": self._need_neutral and self.armed,
-                "inhibited": self.inhibited and self.armed, "deadman_action": self.deadman_action,
+                "inhibited": self.inhibited and self.armed, "deadman_action": self.deadman_action, "inhibit_max_s": self.inhibit_max_s,
                 "deadman_timeout_s": self.lim.deadman_timeout_s,
                 "inhibit_message": "NO HEARTBEAT: motion inhibited (armed, standing); release every key once to drive again"
                 if self.inhibited and self.armed else None,

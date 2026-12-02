@@ -1,5 +1,6 @@
 # Settings of the on-robot operator runtime (python -m humanoid_arc_bme.onboard.runtime serve). Not safety limits: those are in g1_limits.yaml.
 deadman_action: inhibit       # UI heartbeat lost > deadman_timeout_s (limits file, 0.3 s): inhibit = stay ARMED and standing, command zero + IDLE now,
+inhibit_max_s: 8.0            # inhibit lasts at most this long without a heartbeat, then the old deadman disarm (the operator is gone)
                               # motion again only after a released (held=false) heartbeat; disarm = the old behaviour. STOP / tilt / faults still disarm.
 min_loop_hz: 30.0             # preflight loop_rate and the UI "No control loop" threshold (operator decision; the real loop runs 44-49 Hz,
                               # dt p99 37 ms); heartbeats are refused only for a STALLED loop (tick age > tick_deadline_s 0.2 s)

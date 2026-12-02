@@ -36,6 +36,7 @@ ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--costmap-corridor", default="footprint", choices=("", "inflated", "footprint"))
 ap.add_argument("--nav-permit", action="store_true")
 ap.add_argument("--cameras", default="d435")
+ap.add_argument("--sensor-hz", type=float, default=None, help="SIM EXPERIMENT: camera + lidar frame rate of the one-process bench (default 2.0). Each frame stalls the physics ~80 ms; fewer frames = fewer stalls for the real-time SONIC deploy")
 ap.add_argument("--trial-wall-s", type=float, default=420.0)
 ap.add_argument("--lidar-mount", default=os.environ.get("HUMANOID_ARC_LIDAR_MOUNT", "inverted"), choices=("inverted", "upright"))
 ap.add_argument("--stage-cfg", default=None, help="yaml with an `obstacle_stage:` block applied to the SIM session's ObstacleStage only (shipped configs untouched)")
@@ -349,7 +350,7 @@ def main() -> dict:
 
     bench = Bench(args.scene, out.with_suffix("").as_posix() + "_runlog", seed=args.seed, controller=args.controller, deploy_dir=args.deploy_dir, deploy_ld=args.deploy_ld,
                   realtime=sonic, defer_boot=True, setup_hook=(_obst_hook if OBST else None), costmap_corridor=args.costmap_corridor or None, nav_permit=args.nav_permit,
-                  cameras=tuple(args.cameras.split(",")) if args.cameras else None,
+                  cameras=tuple(args.cameras.split(",")) if args.cameras else None, sensor_hz=args.sensor_hz,
                   ctrl_extra=({"facing_state_path": out.with_suffix("").as_posix() + "_facing_state.json"}) if sonic else None)   # yaw0 known -> facing lead clamp + facing_resync act (2026-11-28)
     det = RecordingSemantics(None, "simulator segmentation (stand-in)")
     det.inner = bench.ses.stack.semantics
