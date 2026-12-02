@@ -54,6 +54,7 @@ class OperatorLimits:
     link_loss_s: float
     arm_challenge_ttl_s: float
     max_tilt_deg: float
+    stop_factor: float = 1.0      # deceleration toward zero = accel x this (config accel.stop_factor); 1 = symmetric (the old behaviour)
 
     def __post_init__(self):
         if not (self.vx_min <= 0.0 <= self.vx_max) or self.vy_max < 0 or self.wz_max < 0:
@@ -73,7 +74,8 @@ class OperatorLimits:
                        ax=_f(a, "vx", "accel.vx"), ay=_f(a, "vy", "accel.vy"), awz=_f(a, "wz", "accel.wz"),
                        deadman_timeout_s=_f(d, "deadman_timeout_s"), heartbeat_min_hz=_f(d, "heartbeat_min_hz"),
                        state_stale_s=_f(d, "state_stale_s"), link_loss_s=_f(d, "link_loss_s"),
-                       arm_challenge_ttl_s=_f(d, "arm_challenge_ttl_s"), max_tilt_deg=_f(d, "max_tilt_deg"))
+                       arm_challenge_ttl_s=_f(d, "arm_challenge_ttl_s"), max_tilt_deg=_f(d, "max_tilt_deg"),
+                       stop_factor=float(a.get("stop_factor", 1.0)))
         except (KeyError, TypeError) as e:
             raise ValueError(f"operator limits: malformed ({type(e).__name__}: {e})") from e
         if base_vel_max is not None:
@@ -130,11 +132,20 @@ def load_operator_limits(limits_yaml, base_vel_max=None) -> OperatorLimits:
 
 
 class RateLimiter:
-    """Moves the output toward the target by at most accel * dt per axis and call."""
+    """Moves the output toward the target by at most accel * dt per axis and call; toward zero (slowing down, a released HOLD) by
+    at most accel * stop_factor * dt (stop_factor >= 1: stopping is never slower than speeding up)."""
 
-    def __init__(self, accel: tuple[float, float, float]):
+    def __init__(self, accel: tuple[float, float, float], stop_factor: float = 1.0):
         self.accel = tuple(float(a) for a in accel)
+        if not (math.isfinite(stop_factor) and stop_factor >= 1.0):
+            raise ValueError("stop_factor must be >= 1")
+        self.stop_factor = float(stop_factor)
         self.value = (0.0, 0.0, 0.0)
+        # WALK START (2026-11-28 command audit): from standing, a translation request starts AT start_floor (m/s), in the request's direction,
+        # instead of at accel * dt (0.03 m/s): SONIC steps in place below ~0.3 m/s and its mode-1 range starts at 0.1 m/s, so the 0.03 / 0.09
+        # messages were noise. The ramp shapes only the speed ABOVE the start speed. A request below the floor starts at the floor too and then
+        # slows to the request (the obstacle stage and S1 act AFTER this ramp and can only lower it). 0 = off (the old ramp from zero).
+        self.start_floor = 0.0
 
     def reset(self) -> None:
         self.value = (0.0, 0.0, 0.0)
@@ -143,9 +154,18 @@ class RateLimiter:
         if not (math.isfinite(dt) and dt > 0):
             raise ValueError("dt must be positive and finite")
         out = []
-        for cur, tgt, a in zip(self.value, target, self.accel):
+        floor_start = None
+        if self.start_floor > 0.0:
+            c, t = math.hypot(self.value[0], self.value[1]), math.hypot(target[0], target[1])
+            if c <= 1e-9 and t > 1e-9:
+                floor_start = (target[0] * self.start_floor / t, target[1] * self.start_floor / t)
+        for i, (cur, tgt, a) in enumerate(zip(self.value, target, self.accel)):
+            if floor_start is not None and i < 2:
+                out.append(floor_start[i])
+                continue
             d = tgt - cur
-            m = a * dt
+            slowing = abs(tgt) < abs(cur) and tgt * cur >= 0.0
+            m = a * dt * (self.stop_factor if slowing else 1.0)
             out.append(tgt if abs(d) <= m else cur + math.copysign(m, d))
         self.value = tuple(out)
         return self.value
@@ -167,9 +187,15 @@ class Supervisor:
         self._hb_times: list[float] = []
         self.held = False  # the latest heartbeat said an operator input (pad / key / HOLD button) is pressed
         self._need_neutral = False  # UI-03: set at arming; cleared by the first heartbeat with the input released
+        # Heartbeat loss (2026-11-27, real robot: 4 deadman disarms of a STANDING robot when the browser went quiet). "disarm" = the old
+        # behaviour; "inhibit" = stay ARMED and standing (IDLE), command zero at once, motion only after a released (held=false) heartbeat.
+        self.deadman_action = "disarm"
+        self.inhibited = False
+        self.inhibit_since: float | None = None
+        self.inhibit_max_s = 8.0          # review HIGH-2: inhibit is bounded; nobody back after this long -> the old deadman disarm
         self.target = (0.0, 0.0, 0.0)
         self.source = "teleop"
-        self.ramp = RateLimiter((limits.ax, limits.ay, limits.awz))
+        self.ramp = RateLimiter((limits.ax, limits.ay, limits.awz), limits.stop_factor)
         self.armed_since: float | None = None
 
     # ---------------------------------------------------------------- transitions
@@ -177,10 +203,13 @@ class Supervisor:
         old = self.state
         self.state, self.reason = new_state, reason
         if new_state != ARMED:
+            self.disarm_detail = str(extra.get("detail") or reason)     # R22 (d): the cause with its value, for the task status
+        if new_state != ARMED:
             self.ramp.reset()
             self.target = ZERO
             self.held = False
             self.armed_since = None
+            self.inhibited = False
         else:
             self.armed_since = now
         self.on_transition({"t": now, "from": old, "to": new_state, "reason": reason, "controller": self.controller,
@@ -191,6 +220,17 @@ class Supervisor:
         return self.state == ARMED
 
     # ---------------------------------------------------------------- heartbeat (the deadman)
+    def _inhibit(self, now: float) -> None:
+        """Heartbeat lost with deadman_action inhibit: stay armed and standing. Command zero NOW, a released (held=false) heartbeat is needed
+        before any motion. Used by check() (every tick) AND heartbeat() (a late heartbeat that arrives between two ticks must not resume motion)."""
+        if self.inhibited:
+            return
+        self.inhibited, self.inhibit_since = True, now
+        self.ramp.reset()
+        self.target = ZERO
+        self.held = False
+        self._need_neutral = True
+
     def heartbeat(self, now: float, target=ZERO, source: str = "teleop", held: bool = False,
                   validated: bool = False) -> tuple[float, float, float]:
         """Feed the deadman and set the target command. Returns the applied target.
@@ -200,14 +240,28 @@ class Supervisor:
         tgt = tuple(target) if validated else self.lim.validate(*target)
         if not isinstance(held, bool):
             raise ValueError("held must be true or false")
+        if (self.armed and self.deadman_action == "inhibit" and self._hb_last is not None and not self.inhibited
+                and now - self._hb_last > self.lim.deadman_timeout_s):
+            self._inhibit(now)                           # review HIGH-1: the gap ended between two ticks, check() never saw it
+        if self.inhibited:                               # heartbeats are back: motion still needs a released heartbeat first
+            self.inhibited = False
+            self.heartbeat_back = (now, now - (self._hb_last if self._hb_last is not None else now))
         if self.armed and self._need_neutral:
             if not held:
                 self._need_neutral = False  # released: from now on a NEW press may move the robot
             tgt = ZERO
         elif not held:
             tgt = ZERO  # the heartbeat alone keeps the link; it never authorises motion
+        if self._hb_last is not None:                    # arrival gaps on the SERVER clock (the deadman's own time base)
+            gap = now - self._hb_last
+            self._hb_gaps = [(t, g) for t, g in getattr(self, "_hb_gaps", []) if now - t <= 10.0] + [(now, gap)]
         self._hb_last = now
         self._hb_times = [t for t in self._hb_times if now - t <= 1.0] + [now]
+        # RELEASE = BRAKE (UI-LAT 1): the operator let go (held false or an all-zero target after a non-zero one): no deceleration ramp,
+        # the command is zero now (the planner adapter sends IDLE at once). Only ever reduces the command.
+        self.braked = bool(self.armed and source == "teleop" and any(abs(v) > 1e-9 for v in self.target) and all(v == 0.0 for v in tgt))
+        if self.braked:
+            self.ramp.reset()
         self.held = held
         self.target = tgt
         self.source = source
@@ -219,11 +273,12 @@ class Supervisor:
         return (self.armed and not self._need_neutral and self.held and hb is not None
                 and 0.0 <= hb <= self.lim.deadman_timeout_s)
 
-    def set_target(self, target, source: str, now: float | None = None) -> tuple[float, float, float]:
+    def set_target(self, target, source: str, now: float | None = None, envelope: "OperatorLimits | None" = None) -> tuple[float, float, float]:
         """Target from a source the runtime recomputes every tick (waypoints, ROS cmd_vel). Does NOT feed the deadman:
         the operator's heartbeat must keep arriving, and (hold-to-run) its input must be held, else the target is zero.
-        A non-finite target raises."""
-        tgt = self.lim.clip(*(finite_number(x, "target") for x in target))
+        A non-finite target raises. `envelope`: the clip envelope of an active skill permit (runtime only); default the operator
+        limits. The acceleration ramp is never changed."""
+        tgt = (envelope or self.lim).clip(*(finite_number(x, "target") for x in target))
         if now is not None and not self.motion_authorised(now):
             tgt = ZERO
         self.target = tgt
@@ -235,6 +290,10 @@ class Supervisor:
         if self._hb_last is None or now - self._hb_last > self.lim.deadman_timeout_s:
             return 0.0
         return float(sum(1 for t in self._hb_times if now - t <= 1.0))
+
+    def heartbeat_max_gap(self, now: float, window_s: float = 10.0) -> float:
+        """Largest gap between consecutive heartbeat arrivals (server clock) in the last window_s; 0 without two heartbeats."""
+        return max((g for t, g in getattr(self, "_hb_gaps", []) if now - t <= window_s), default=0.0)
 
     def heartbeat_age(self, now: float) -> float | None:
         return None if self._hb_last is None else now - self._hb_last
@@ -308,7 +367,12 @@ class Supervisor:
             return None
         why = None
         hb = self.heartbeat_age(now)
-        if hb is None or not (0.0 <= hb <= self.lim.deadman_timeout_s):  # a heartbeat "from the future" is a clock fault
+        lost = hb is None or not (0.0 <= hb <= self.lim.deadman_timeout_s)   # a heartbeat "from the future" is a clock fault
+        if lost and self.deadman_action == "inhibit" and hb is not None and hb >= 0.0:
+            self._inhibit(now)                           # stay armed and standing: zero now, a released heartbeat before any motion
+            if self.inhibit_since is not None and now - self.inhibit_since <= self.inhibit_max_s:
+                lost = False                             # not a disarm reason (yet); the checks below still run. Past inhibit_max_s: the old disarm
+        if lost:
             why = "deadman_timeout"
         elif state_age is None or not math.isfinite(state_age) or state_age > self.lim.link_loss_s:
             why = "link_lost"
@@ -321,8 +385,21 @@ class Supervisor:
         elif controller_fault:
             why = f"controller_fault:{controller_fault}"
         if why:
-            self._transition(now, DISARMED, why, heartbeat_age=hb, state_age=state_age)
+            detail = why
+            if why == "tilt_limit":
+                detail = f"tilt_limit: {tilt_deg:.1f} deg > {self.lim.max_tilt_deg:.0f} deg"
+            elif why in ("deadman_timeout",):
+                detail = f"deadman_timeout: heartbeat age {'none' if hb is None else f'{hb:.2f} s'}"
+            elif why in ("link_lost", "state_stale"):
+                detail = f"{why}: state age {'none' if state_age is None else f'{state_age:.2f} s'}"
+            self._transition(now, DISARMED, why, heartbeat_age=hb, state_age=state_age, tilt_deg=tilt_deg, detail=detail)
         return why
+
+    def brake(self) -> None:
+        """Arrival brake (SONIC): the ramped command goes to zero NOW (no deceleration ramp through the slow-walk speeds SONIC steps in place
+        at), so the planner adapter sends IDLE on the next tick. Stays armed. Braking is always allowed: it only reduces the command."""
+        self.ramp.reset()
+        self.target = ZERO
 
     def command(self, dt: float) -> tuple[float, float, float]:
         """The ramped command for this tick; zero (and the ramp reset) while disarmed."""
@@ -336,6 +413,10 @@ class Supervisor:
         return {"state": self.state, "reason": self.reason, "stop_latched": self.stop_latched, "controller": self.controller,
                 "target": list(self.target), "ramped": list(self.ramp.value), "source": self.source,
                 "held": self.held, "need_neutral": self._need_neutral and self.armed,
+                "inhibited": self.inhibited and self.armed, "deadman_action": self.deadman_action, "inhibit_max_s": self.inhibit_max_s,
+                "deadman_timeout_s": self.lim.deadman_timeout_s,
+                "inhibit_message": "NO HEARTBEAT: motion inhibited (armed, standing); release every key once to drive again"
+                if self.inhibited and self.armed else None,
                 "heartbeat_age_s": self.heartbeat_age(now), "heartbeat_hz": self.heartbeat_rate(now),
                 "arm_pending": bool(ch and now <= ch[1]), "armed_for_s": None if self.armed_since is None else now - self.armed_since}
 

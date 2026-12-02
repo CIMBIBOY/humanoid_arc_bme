@@ -161,6 +161,15 @@ class WebApp:
                     c = (fr, png_from_frame(fr))
                     self._png[name] = c
                 return 200, "image/png", c[1]
+            if path == "/api/lidar3d":                       # what the obstacle guard sees: the thinned scan + the returns behind its reading (read-only)
+                dist = getattr(getattr(rt, "obstacle", None), "distance", None)
+                if dist is None or not hasattr(dist, "view3d"):
+                    return self._json({"error": "no lidar guard (start serve with a lidar obstacle source)", "available": False}, 404)
+                try:
+                    mx = int((query.get("max") or ["12000"])[0])
+                except ValueError:
+                    return self._json({"error": "max must be an integer"}, 400)
+                return self._json(dist.view3d(max_points=max(500, min(20000, mx))))
             if path == "/api/map":
                 mv = getattr(rt, "mapview", None)
                 if mv is None:

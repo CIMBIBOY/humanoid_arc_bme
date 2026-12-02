@@ -239,3 +239,74 @@ def test_tilt_from_quat():
     assert tilt_deg_from_quat((1, 0, 0, 0)) == pytest.approx(0.0)
     a = math.radians(30)
     assert tilt_deg_from_quat((math.cos(a / 2), math.sin(a / 2), 0, 0)) == pytest.approx(30.0)
+
+
+# ---------------------------------------------------------------- deadman_action = inhibit (2026-12-02: 8+ disarms of a walking robot on 0.30-0.32 s heartbeat gaps)
+def inhibit_sup(t=0.0, **over):
+    s, log = armed_sup(t, **over)
+    s.deadman_action = "inhibit"
+    s.heartbeat(t, (0.3, 0.0, 0.0), held=False)          # neutral first
+    return s, log
+
+
+def walk(s, t0, t1, hz=20.0):
+    t = t0
+    while t <= t1 + 1e-9:
+        s.heartbeat(t, (0.3, 0.0, 0.0), held=True)
+        s.check(t, 0.01)
+        t += 1.0 / hz
+    return t1
+
+
+def test_inhibit_stops_at_once_and_stays_armed():
+    s, _ = inhibit_sup()
+    t = walk(s, 0.1, 1.0)
+    assert s.target[0] > 0.0
+    assert s.check(t + 0.31, 0.01) is None                     # 0.31 s without a heartbeat: not a disarm
+    assert s.armed and s.inhibited and s.target == (0.0, 0.0, 0.0)
+
+
+def test_late_heartbeat_between_two_ticks_does_not_resume_motion():
+    """review HIGH-1: the gap ends between two control ticks, so check() never saw it; the held=true heartbeat must still give ZERO."""
+    s, _ = inhibit_sup()
+    t = walk(s, 0.1, 1.0)
+    s.heartbeat(t + 0.31, (0.3, 0.0, 0.0), held=True)          # no check() in between
+    assert s.target == (0.0, 0.0, 0.0) and s.armed
+    s.check(t + 0.32, 0.01)
+    assert s.target == (0.0, 0.0, 0.0)
+
+
+def test_motion_only_after_a_released_heartbeat():
+    s, _ = inhibit_sup()
+    t = walk(s, 0.1, 1.0)
+    s.check(t + 0.31, 0.01)
+    s.heartbeat(t + 0.4, (0.3, 0.0, 0.0), held=True)
+    assert s.target == (0.0, 0.0, 0.0)                         # still held: no motion
+    s.heartbeat(t + 0.5, (0.0, 0.0, 0.0), held=False)          # released
+    s.heartbeat(t + 0.6, (0.3, 0.0, 0.0), held=True)           # a NEW press
+    assert s.target[0] > 0.0
+
+
+def test_inhibit_is_bounded_then_the_old_disarm():
+    """review HIGH-2: nobody comes back -> after inhibit_max_s the supervisor disarms with deadman_timeout."""
+    s, _ = inhibit_sup()
+    s.inhibit_max_s = 2.0
+    t = walk(s, 0.1, 1.0)
+    assert s.check(t + 0.5, 0.01) is None and s.inhibited
+    assert s.check(t + 2.4, 0.01) is None                      # 1.9 s after the loss was seen... still inside
+    assert s.check(t + 3.0, 0.01) == "deadman_timeout" and not s.armed
+
+
+def test_inhibit_does_not_hide_other_disarm_reasons():
+    s, _ = inhibit_sup()
+    t = walk(s, 0.1, 1.0)
+    assert s.check(t + 0.31, 0.6) == "link_lost" and not s.armed          # state link lost while inhibited
+    s2, _ = inhibit_sup()
+    t = walk(s2, 0.1, 1.0)
+    assert s2.check(t + 0.05, 0.01, tilt_deg=30.0) == "tilt_limit"
+
+
+def test_default_is_still_the_old_disarm():
+    s, _ = armed_sup()
+    s.heartbeat(0.0, (0.0, 0.0, 0.0))
+    assert s.check(0.4, 0.01) == "deadman_timeout" and not s.armed

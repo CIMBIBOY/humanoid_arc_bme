@@ -26,9 +26,8 @@
     const timer = setTimeout(() => ac.abort(), timeoutMs || 2000);
     opt.signal = ac.signal;
     let r;
-    try { r = await fetch(path, opt); } finally { clearTimeout(timer); }
     let j = null;
-    try { j = await r.json(); } catch (e) { j = null; }
+    try { r = await fetch(path, opt); j = await r.json(); } catch (e) { if (!r) throw e; j = null; } finally { clearTimeout(timer); }   // the abort timer also covers the body read (review LOW-5)
     if (r.status === 401) $("tokencard").hidden = false;
     return { status: r.status, ok: r.ok, data: j };
   }
@@ -145,19 +144,20 @@
   }
 
   // ------------------------------------------------------------ heartbeat (the deadman): 10 Hz while this tab is visible
-  let hbBusy = false, loopDown = false, needNeutral = false;
+  let hbSeq = Date.now(), hbInFlight = 0, loopDown = false, needNeutral = false;   // up to 3 heartbeats in flight: ONE slow request must not leave a gap (2026-12-02: 8+ deadman disarms on 0.30-0.32 s gaps)
   setInterval(async () => {
     drawPad();
-    if (!token || hbBusy || document.visibilityState !== "visible") return;
+    if (!token || hbInFlight >= 3 || document.visibilityState !== "visible") return;
     let body = mode === "teleop" ? teleopCmd() : mode === "curvature" ? curvatureCmd() : { mode: mode, held: holdNow() };
-    hbBusy = true;
+    body.seq = ++hbSeq;                                        // monotonic per page: the server drops a reordered older frame (a late held=true never moves the robot)
+    hbInFlight++;
     try {
-      const r = await api("/api/heartbeat", body, 250);
+      const r = await api("/api/heartbeat", body, 600);
       if (r.status === 503) loopDown = true;
       else if (r.ok) { loopDown = false; needNeutral = !!(r.data && r.data.need_neutral); }
       if (!r.ok && r.data && !String($("armmsg").className).includes("stop")) $("armmsg").textContent = r.data.error || "";
     } catch (e) { /* link indicator handles it */ }
-    hbBusy = false;
+    hbInFlight--;
   }, 100);
 
   // ------------------------------------------------------------ arm / disarm / damp / controller
@@ -204,7 +204,7 @@
   function render(s) {
     const sup = s.supervisor, armed = sup.state === "armed";
     const b = $("badge");
-    const noLoop = loopDown || s.loop_hz < 45 || (s.loop_age_ms !== null && s.loop_age_ms > 200);
+    const noLoop = loopDown || s.loop_hz < (s.loop_hz_min || 40) || (s.loop_age_ms !== null && s.loop_age_ms > 200);
     b.textContent = noLoop ? "NO CONTROL LOOP" : s.fault ? "FAULT: " + s.fault : armed ? (needNeutral ? "ARMED: release input" : sup.held ? "ARMED: MOVING" : "ARMED") : sup.stop_latched ? "STOP LATCHED" : "DISARMED";
     b.className = "badge " + (noLoop || s.fault ? "lost" : armed ? "armed" : sup.stop_latched ? "latched" : "disarmed");
     $("ctl").textContent = s.controller; $("age").textContent = s.state_age_ms === null ? "none" : fmt(s.state_age_ms, 0) + " ms";
@@ -373,6 +373,7 @@
       const s = Math.max(1.5, Math.min(9, mapVoxel * cam.fpx / pd[k]));
       mctx.fillRect(px[k] - s / 2, py[k] - s / 2, s, s);
     }
+    drawScan(zf, pose);
     if (mapData && mapData.trail && mapData.trail.length > 1) line3(mapData.trail.map(([x, y]) => [x, y, zf + 0.03]), "#ffffff", 2);
     if (mapData && mapData.goal && mapData.goal.length > 1) line3(mapData.goal.map(([x, y]) => [x, y, zf + 0.05]), "#2fa86b", 3, [8, 6]);
     if (mapGoal) {                                                       // the clicked, not yet sent goal: a pole with a ring
@@ -390,6 +391,69 @@
     }
     mctx.fillStyle = "#9aa3ad"; mctx.font = "12px system-ui";
     mctx.fillText("drag: orbit   wheel: zoom   click: place goal on the floor   colour = height above the floor", 8, h - 8);
+  }
+
+  // ---- live lidar scan + what the obstacle guard sees (2 Hz, read-only): the thinned scan in the body frame, the guard's zone, the returns behind
+  // its reading (red; the ones it USED are big), and the returns it IGNORES because they are closer than min_range (magenta: the robot's own body / arms)
+  let scan = null, scanBusy = false;
+  async function pollScan() {
+    if (!token || scanBusy || document.visibilityState !== "visible" || !$("scanon").checked) return;
+    scanBusy = true;
+    try {
+      const r = await api("/api/lidar3d", undefined, 1500);
+      if (r.ok) { scan = r.data; showScanInfo(); } else if (r.status === 404) { scan = null; $("scaninfo").textContent = "no lidar guard on this server (start serve with the lidar obstacle source)"; }
+    } catch (e) { /* link indicator handles it */ }
+    scanBusy = false;
+    drawMap();
+  }
+  setInterval(pollScan, 500);
+  const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : "clear");
+  function showScanInfo() {
+    if (!scan || !scan.scan) { $("scaninfo").textContent = "no lidar scan yet"; return; }
+    const z = scan.zone, ob = status && status.obstacle;
+    $("scaninfo").textContent = `GUARD  forward ${fmtD(scan.fwd)}  rear ${fmtD(scan.rear)}${ob ? "  stage: " + ob.reason + (ob.cap !== null && ob.cap !== undefined ? " cap " + Number(ob.cap).toFixed(2) + " m/s" : "") : ""}` +
+      `   | scan ${scan.stale ? "STALE " : ""}${Number(scan.age_s).toFixed(2)} s old, ${scan.n_points} pts` +
+      `   | ignored (closer than ${z.min_range} m: own body?) ${scan.ignored_near_count || 0}` +
+      `   | zone x ${z.min_range}-${z.max_range} m, half width ${z.half_width} m, height ${z.z_min}-${z.z_max} m, needs ${z.min_hits} returns`;
+  }
+  function drawScan(zf, pose) {
+    if (!scan || !scan.scan || !$("scanon").checked) return;
+    const c = pose ? Math.cos(pose.yaw) : 1, sn = pose ? Math.sin(pose.yaw) : 0, ox = pose ? pose.x : 0, oy = pose ? pose.y : 0;
+    const W = (x, y, z) => [ox + x * c - y * sn, oy + x * sn + y * c, zf + z];      // body frame (x forward, y left, z up from the ground) -> view frame
+    const P = scan.points || [], n = Math.floor(P.length / 3), px = [], py = [], pd = [], pb = [], order = [];
+    for (let i = 0; i < n; i++) {
+      const z = P[3 * i + 2] / 100, w = W(P[3 * i] / 100, P[3 * i + 1] / 100, z), q = proj(w[0], w[1], w[2]);
+      if (!q || q[0] < -4 || q[0] > cam.w + 4 || q[1] < -4 || q[1] > cam.h + 4) continue;
+      px.push(q[0]); py.push(q[1]); pd.push(q[2]); pb.push(Math.max(0, Math.min(11, Math.floor(z / 0.25)))); order.push(px.length - 1);
+    }
+    order.sort((a, b) => pd[b] - pd[a]);
+    let last = -1;
+    for (const k of order) {                                                        // small points, about the real 3 cm cell: a clear cloud, not blocks
+      if (pb[k] !== last) { mctx.fillStyle = heightColors[pb[k]]; last = pb[k]; }
+      const sz = Math.max(1.5, Math.min(4, 0.03 * cam.fpx / pd[k]));
+      mctx.fillRect(px[k] - sz / 2, py[k] - sz / 2, sz, sz);
+    }
+    const z0 = scan.zone, ob = status && status.obstacle, st = ob && ob.reason;
+    const zc = st === "blocked" ? "#ff4d4d" : st === "capped" ? "#fbbf24" : "#4ade80";
+    for (const dir of [1, -1]) {                                                    // the guard's zone, forward and rear
+      const x0 = dir * z0.min_range, x1 = dir * z0.max_range, hw = z0.half_width;
+      const ring = (x, zz) => [[x, -hw, zz], [x, hw, zz]];
+      const lo = [[x0, -hw, z0.z_min], [x1, -hw, z0.z_min], [x1, hw, z0.z_min], [x0, hw, z0.z_min], [x0, -hw, z0.z_min]];
+      const hi = lo.map(([x, y]) => [x, y, z0.z_max]);
+      const wl = (pts) => line3(pts.map(([x, y, z]) => W(x, y, z)), zc, dir === 1 ? 2 : 1, dir === 1 ? [] : [5, 5]);
+      wl(lo); wl(hi);
+      for (const [x, y] of lo.slice(0, 4)) wl([[x, y, z0.z_min], [x, y, z0.z_max]]);
+    }
+    const dot = (arr, col, size) => { mctx.fillStyle = col; for (const h of arr || []) { const w = W(h[0] / 100, h[1] / 100, h[2] / 100), q = proj(w[0], w[1], w[2]); if (q) mctx.fillRect(q[0] - size / 2, q[1] - size / 2, size, size); } };
+    dot(scan.ignored_near, "#e879f9", 4);                                           // returns inside min_range: ignored by the guard
+    for (const g of [scan.fwd, scan.rear]) if (g) dot(g.hits, "#ff6b6b", 5);        // returns in the zone
+    for (const g of [scan.fwd, scan.rear]) {
+      if (!g || !g.used || !g.used.length) continue;
+      dot(g.used, "#ffffff", 9); dot(g.used, "#ff1f1f", 6);                          // the returns the reading is made of
+      const u = g.used[g.used.length - 1], w = W(u[0] / 100, u[1] / 100, u[2] / 100), a = W(0.2, 0, u[2] / 100), q = proj(w[0], w[1], w[2]);
+      line3([a, w], "#ff1f1f", 2, [4, 4]);
+      if (q) { mctx.fillStyle = "#ffffff"; mctx.font = "bold 13px system-ui"; mctx.fillText(g.distance.toFixed(2) + " m", q[0] + 8, q[1] - 8); }
+    }
   }
 
   async function pollMap() {

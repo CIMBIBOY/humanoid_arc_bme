@@ -23,6 +23,7 @@ Fail-safe rules (docs/audit/2026-10-30_safety_review.md, UI-01/UI-07, SR-05/SR-0
 from __future__ import annotations
 
 import collections
+import dataclasses
 import math
 import sys
 import os
@@ -32,7 +33,7 @@ import time
 from dataclasses import dataclass, field
 
 from humanoid_arc_bme.onboard.api.contract import BaseVelocity
-from humanoid_arc_bme.onboard.api.safety import SafetyLayer
+from humanoid_arc_bme.onboard.api.safety import SafetyLayer, clamp_base
 
 from .controllers import Controller
 from .operator import ARMED, ZERO, OperatorLimits, Supervisor, finite_number, tilt_deg_from_quat
@@ -57,12 +58,25 @@ class RuntimeConfig:
     tick_deadline_s: float = 0.2  # UI-01: no completed tick for this long while armed -> the supervisor thread disarms
     future_stamp_tolerance_s: float = 0.005  # SR-08: a state stamped further in the future is not fresh
     tick_frozen_samples: int = 3  # SR-08 / T-STATE: lowstate `tick` unchanged over this many new samples -> fault
+    deadman_action: str = "disarm"  # heartbeat loss > deadman_timeout_s: "disarm" (old) or "inhibit" (stay armed + standing, command zero,
+    #                                 IDLE now, motion only after a released heartbeat); robot_runtime.yaml sets inhibit for the day-1 package
+    inhibit_max_s: float = 8.0     # deadman_action inhibit: heartbeats absent this long -> disarm (the operator is gone)
+    min_loop_hz: float = 30.0      # preflight 'loop_rate' and the UI's "No control loop" threshold. Real robot 2026-11-27: 44-46 Hz with the
+    #                                map service on failed the old 0.9 x control_hz (45) rule. A slow loop alone never refuses heartbeats:
+    #                                only a STALLED loop does (last good tick older than tick_deadline_s)
+    upright_settle_s: float = 0.5  # preflight 'upright': the tilt must have stayed within the limit this long (a robot that is settling,
+    #                                e.g. right after a sim teleport, reads "settling", not "not upright"; arming waits either way)
     extra: dict = field(default_factory=dict)
 
     @staticmethod
     def from_dict(d: dict) -> "RuntimeConfig":
         keys = {"control_hz", "camera_hz", "plot_seconds", "min_free_disk_gb", "motor_temp_max_c", "external_cmd_timeout_s",
-                "tick_deadline_s", "future_stamp_tolerance_s", "tick_frozen_samples"}
+                "tick_deadline_s", "future_stamp_tolerance_s", "tick_frozen_samples", "min_loop_hz", "inhibit_max_s"}
+        if "deadman_action" in d:
+            if d["deadman_action"] not in ("disarm", "inhibit"):
+                raise ValueError("deadman_action: disarm | inhibit")
+            return RuntimeConfig(**{k: float(v) for k, v in d.items() if k in keys}, deadman_action=str(d["deadman_action"]),
+                                 extra={k: v for k, v in d.items() if k not in keys | {"deadman_action"}})
         return RuntimeConfig(**{k: float(v) for k, v in d.items() if k in keys}, extra={k: v for k, v in d.items() if k not in keys})
 
 
@@ -99,6 +113,8 @@ class OperatorRuntime:
         self._disk_free = disk_free or (lambda p: shutil.disk_usage(p).free)
         self.lock = threading.RLock()
         self.sup = Supervisor(op_limits, on_transition=self._on_transition)
+        self.sup.deadman_action = str(getattr(self.cfg, "deadman_action", "disarm"))
+        self.sup.inhibit_max_s = float(getattr(self.cfg, "inhibit_max_s", 8.0))
         self._factories = dict(controllers)
         self._built: dict[str, Controller] = {}
         self.controller_name = default_controller or next(iter(self._factories))
@@ -113,6 +129,7 @@ class OperatorRuntime:
         self._last_state_stamp = None
         self._state_times = collections.deque(maxlen=400)
         self._tick_times = collections.deque(maxlen=400)
+        self._tilt_bad_t = None       # last tick time the pelvis tilt was above the limit (preflight upright settle)
         self.max_period = 0.0
         self.ticks = 0
         self.last_cmd = (0.0, 0.0, 0.0)
@@ -133,6 +150,9 @@ class OperatorRuntime:
         self._pending_trip: str | None = None  # set by the supervisor thread when it could not take the lock
         self._disk_cache: tuple | None = None  # (clock time, free bytes or None, error)
         self._tick_seen: tuple | None = None  # (lowstate tick, repeats over new samples)
+        self._permit = None                   # api.skill_permit.SkillPermit of the running skill task, or None (the global envelope)
+        self._permit_revoked: set = set()     # task ids revoked (STOP, disarm, fault, expiry, mode change): never granted again
+        self._rear_used = 0.0                 # metres of reverse travel commanded under the current permit
         self.select_controller(self.controller_name)
 
     # ---------------------------------------------------------------- logging
@@ -189,10 +209,19 @@ class OperatorRuntime:
                 return False, "disarm first"
             if name not in self._factories:
                 return False, f"unknown controller {name!r}"
+            f = self._factories[name]
+            built_from = self.__dict__.setdefault("_built_from", {})
+            if name in self._built and built_from.get(name) is not f:     # the factory was replaced (tests, the bench): rebuild
+                old = self._built.pop(name)
+                if old is not f and hasattr(old, "close"):
+                    try:
+                        old.close()
+                    except Exception:  # noqa: BLE001
+                        pass
             if name not in self._built:
-                f = self._factories[name]
                 try:
                     self._built[name] = f() if not isinstance(f, Controller) else f
+                    built_from[name] = f
                 except Exception as e:  # noqa: BLE001 - e.g. onnxruntime missing: report, keep the old one
                     self._select_error = f"{name}: {type(e).__name__}: {e}"
                     self._log_event("controller_select_failed", {"name": name, "error": self._select_error})
@@ -229,7 +258,7 @@ class OperatorRuntime:
         UI-04: everything is validated before anything changes; a malformed heartbeat does not feed the deadman.
         UI-03: motion only while `held` is true (hold-to-run), and after arming only once a released heartbeat arrived.
         UI-01: while armed and the control loop is down, heartbeats are refused (ControlLoopDown), so the UI shows it."""
-        with self._locked():
+        with self._locked(timeout=max(0.1, float(self.cfg.tick_deadline_s))):   # a slow tick must not refuse a heartbeat: only a stalled loop
             now = self.clock()
             if self.sup.armed and client != self.owner:
                 raise PermissionError(f"armed by another client ({self.owner}); this one may only STOP")
@@ -244,6 +273,32 @@ class OperatorRuntime:
             held = payload.get("held", False)
             if not isinstance(held, bool):
                 raise ValueError("held must be true or false")
+            # review MEDIUM-1: a monotonic `seq` per client; an OLDER frame (reordered on the wire) never feeds the deadman nor moves the
+            # robot: a late held=true frame is dropped, a late release still zeroes the target (the safe direction)
+            seq = payload.get("seq")
+            seqs = self.__dict__.setdefault("_hb_seq", {})
+            if seq is None:
+                if client in seqs and client not in self.__dict__.setdefault("_hb_seq_dropped", set()):
+                    self._hb_seq_dropped.add(client)          # P4 LOW-B: a client that sent seq stopped sending it: unchecked from now
+                    self._safe_log("heartbeat_seq_dropped", {"client": client, "last_seq": seqs[client]})
+                if client not in self.__dict__.setdefault("_hb_noseq", set()):
+                    self._hb_noseq.add(client)
+                    self._safe_log("heartbeat_without_seq", {"client": client})
+            else:
+                if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+                    raise ValueError("seq must be a non-negative integer")
+                hb_age = self.sup.heartbeat_age(now)
+                if (client in seqs and seq < seqs[client] - 5000 and (not self.sup.armed or self.sup.inhibited
+                                                                       or hb_age is None or hb_age > self.lim.deadman_timeout_s)):
+                    # a RESTARTED client (new epoch-ms base far below the old one) after a deadman / while disarmed: a new session
+                    self._safe_log("heartbeat_seq_reset", {"client": client, "old": seqs[client], "new": seq})
+                    seqs.pop(client)
+                if client in seqs and seq <= seqs[client]:
+                    if not held and self.sup.armed:
+                        self.sup.brake()
+                    return {"target": list(self.sup.target), "state": self.sup.state, "held": self.sup.held, "stale_seq": True,
+                            "need_neutral": self.sup.status(now)["need_neutral"]}
+                seqs[client] = seq
             if mode == "teleop":
                 tgt = self.lim.validate(payload.get("vx", 0.0), payload.get("vy", 0.0), payload.get("wz", 0.0))
             elif mode == "curvature":
@@ -254,6 +309,15 @@ class OperatorRuntime:
                 self._log_event("input_mode", {"from": self.mode, "to": mode})
                 self.mode = mode
             applied = self.sup.heartbeat(now, tgt, mode, held=held, validated=True)
+            back = getattr(self.sup, "heartbeat_back", None)
+            if back is not None:
+                self.sup.heartbeat_back = None
+                self._safe_log("heartbeat_back", {"gap_ms": round(1000 * back[1], 1), "need_release": True})
+            gaps = getattr(self.sup, "_hb_gaps", None)
+            if gaps and gaps[-1][1] > 0.2 and self.sup.armed:
+                self._safe_log("heartbeat_gap", {"gap_ms": round(1000 * gaps[-1][1], 1), "deadman_s": self.lim.deadman_timeout_s})
+            if getattr(self.sup, "braked", False) and hasattr(self.controller, "brake_now"):
+                self.controller.brake_now(now)                  # UI-LAT 1: IDLE now, not at the next 50 ms send slot
             return {"target": list(applied), "state": self.sup.state, "held": self.sup.held,
                     "need_neutral": self.sup.status(now)["need_neutral"]}
 
@@ -267,6 +331,32 @@ class OperatorRuntime:
             return (0.0, 0.0, 0.0) if c is None else tuple(c)
         return (0.0, 0.0, 0.0)
 
+    def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
+        """Operator action (Sim P4 d4): release the obstacle stage's short-term memory after the operator has SEEN the way is clear.
+        Typed confirmation 'CLEAR MEMORY'; logged with what was held; never automatic (not on STOP, reset or re-arm)."""
+        with self._locked():
+            if confirm != "CLEAR MEMORY":
+                raise ValueError("type exactly: CLEAR MEMORY")
+            if self.sup.armed:
+                # Review P6 MEDIUM-1: never while the robot is (asked to be) moving: the release would be an instant start toward the object
+                moving = (any(abs(v) > 1e-9 for v in self.sup.target) or any(abs(v) > 1e-9 for v in self.sup.ramp.value)
+                          or any(abs(v) > 1e-9 for v in self.last_cmd))
+                if moving or self.sup.held:
+                    raise PermissionError("clear the obstacle memory only while standing: release every key / the HOLD button and wait "
+                                          "until the robot stands (target zero), or disarm first")
+            held = self.obstacle.clear_memory() if hasattr(self.obstacle, "clear_memory") else {}
+            if self.sup.armed:
+                self.sup._need_neutral = True              # like after STOP: a released heartbeat before any new motion
+            self._safe_log("obstacle_memory_cleared", {"client": client, "held": {str(k): v for k, v in held.items()}})
+            return {"cleared": True, "held": {str(k): v for k, v in held.items()}}
+
+    def brake(self) -> None:
+        """Arrival brake from the autonomy stack: zero the external command and the supervisor's ramp at once (IDLE next tick)."""
+        with self.lock:
+            self._external = (self.clock(), (0.0, 0.0, 0.0))
+            self.sup.brake()
+            self._safe_log("arrival_brake", {})
+
     def set_external_cmd(self, vx: float, vy: float, wz: float) -> None:
         """ROS /cmd_vel (or another planner). Used only in mode 'ros', and only while the UI heartbeat keeps arriving
         with the HOLD input pressed. A non-finite value raises and clears the external command (zero)."""
@@ -278,6 +368,57 @@ class OperatorRuntime:
                 self._external = None
                 raise
             self._external = (self.clock(), cmd)
+
+    # ---------------------------------------------------------------- skill permit (api/skill_permit.py)
+    def set_skill_permit(self, permit, now: float | None = None) -> bool:
+        """The autonomy loop passes the running skill task's permit every tick (None when no such task runs). Granted only while armed,
+        within the hard ceilings, and never again for a task id that was revoked. Returns True when `permit` is the active one."""
+        with self.lock:
+            now = self.clock() if now is None else now
+            cur = self._permit
+            if permit is None:
+                if cur is not None:
+                    self._revoke("task ended", now)
+                return False
+            if cur is not None and cur.task_id == permit.task_id:
+                return self._active_permit(now) is not None
+            if cur is not None:
+                self._revoke("replaced by another task", now)
+            if permit.task_id in self._permit_revoked:
+                return False
+            why = permit.problems()
+            if not self.sup.armed:
+                why.append("not armed")
+            if permit.expired(now):
+                why.append("expired before it was applied")
+            if why:
+                self._permit_revoked.add(permit.task_id)
+                self._safe_log("skill_permit_refused", {**permit.describe(), "why": why})
+                return False
+            self._permit, self._rear_used = permit, 0.0
+            self._safe_log("skill_permit_granted", permit.describe())
+            return True
+
+    def _revoke(self, why: str, now: float) -> None:
+        p = self._permit
+        if p is None:
+            return
+        self._permit = None
+        self._permit_revoked.add(p.task_id)
+        self._safe_log("skill_permit_revoked", {"task_id": p.task_id, "why": why, "rear_used_m": round(self._rear_used, 3)})
+
+    def _active_permit(self, now: float):
+        """The permit if it applies on this tick: armed, input mode "ros", unexpired. Anything else revokes it for good."""
+        p = self._permit
+        if p is None:
+            return None
+        if not self.sup.armed:
+            self._revoke("disarmed / STOP / fault", now)
+        elif self.mode != "ros":
+            self._revoke(f"input mode changed to {self.mode}", now)
+        elif p.expired(now):
+            self._revoke("expired", now)
+        return self._permit
 
     def request_arm(self) -> dict:
         with self._locked():
@@ -460,29 +601,44 @@ class OperatorRuntime:
                     if self.sink is not None:
                         self.sink.frame(fr)
         tilt = self._tilt()
+        if tilt is not None and tilt > self.lim.max_tilt_deg:
+            self._tilt_bad_t = now
         if self.sup.armed:
             rf = self._runtime_fault(now)
             if rf:
                 self._pending_trip = None
                 self._trip(rf, now=now)
+        permit = self._active_permit(now)
         if self.mode in ("ros", "waypoints") and self.sup.armed:
-            self.sup.set_target(self._source_target(now), self.mode, now=now)
+            env = None if permit is None else dataclasses.replace(self.lim, vx_min=permit.vx_min, vx_max=permit.vx_max,
+                                                                   vy_max=permit.vy_max, wz_max=permit.wz_max)
+            self.sup.set_target(self._source_target(now), self.mode, now=now, envelope=env)
+        was_inhibited = self.sup.inhibited
         self.sup.check(now, self.state_age, tilt, self.controller.fault() if self.controller else "no controller")
+        if self.sup.inhibited and not was_inhibited:          # heartbeat lost, deadman_action inhibit: IDLE now, stay armed
+            if hasattr(self.controller, "brake_now"):
+                self.controller.brake_now(now)
+            hb = self.sup.heartbeat_age(now)
+            self._safe_log("heartbeat_lost", {"heartbeat_age_ms": None if hb is None else round(1000 * hb, 1),
+                                              "deadman_s": self.lim.deadman_timeout_s, "action": "inhibit"})
         cmd = self.sup.command(self.dt)
+        permit = self._active_permit(now)                  # a trip in check() revokes it before anything is sent
         if self.sup.armed:
-            base, events = self.safety.filter_base(BaseVelocity(*cmd))
+            base, events = (self.safety.filter_base(BaseVelocity(*cmd)) if permit is None else clamp_base(BaseVelocity(*cmd), permit.limits))
             for e in events:
                 self._log_event("s1_" + e.rule, {"subject": e.subject, "requested": e.requested, "applied": e.applied})
             cmd = (base.vx, base.vy, base.wz)
-            cmd = self._obstacle_stage(now, cmd)  # tightening only; a stop is an explicit zero step (streaming continues)
+            cmd = self._obstacle_stage(now, cmd, permit)  # tightening only; a stop is an explicit zero step (streaming continues)
             self.last_cmd = cmd
             info = self.controller.step(now, self.dt, self.state, cmd)
             self.runlog.command({"t": now, "controller": self.controller_name, "target": list(self.sup.target),
                                  "cmd": list(cmd), "source": self.sup.source, "held": self.sup.held,
+                                 "permit": None if permit is None else permit.task_id,
                                  "obstacle": self.obstacle_info, **(info or {})})
         else:
             self.last_cmd = cmd
-            self.controller.idle(now, self.state)
+            if self.controller is not None:                 # MEDIUM-5: no controller selected is not a tick fault
+                self.controller.idle(now, self.state)
         if self.shadow is not None and self.state is not None and self.state_age is not None and 0 <= self.state_age <= self.lim.state_stale_s:
             try:
                 self.last_shadow = self.shadow.step(self.state, cmd)
@@ -492,19 +648,86 @@ class OperatorRuntime:
             self._last_plot = now
             self._plot.append(self._plot_row(now, tilt))
 
-    def _obstacle_stage(self, now: float, cmd: tuple) -> tuple:
+    def _obstacle_stage(self, now: float, cmd: tuple, permit=None) -> tuple:
+        if permit is not None and not self.obstacle.has_sensor and math.hypot(cmd[0], cmd[1]) > 0.0:
+            return self._permit_no_sensor(now, cmd, permit)
+        if permit is not None and cmd[0] < 0.0:             # a wired rear sensor decides first; the operator's rear budget still caps it
+            cmd = self._rear_budget(cmd, permit)
+        if hasattr(self.obstacle, "measured_yaw"):        # P6 HIGH-2: the memory's turn release uses the MEASURED heading (IMU)
+            self.obstacle.measured_yaw = self._measured_yaw()
         try:
             res = self.obstacle.apply(cmd)
         except Exception as e:  # noqa: BLE001 - a broken stage fails closed
             from humanoid_arc_bme.onboard.nav.obstacle_stage import StageResult
             res = StageResult((0.0, 0.0, 0.0), 0.0, "bad_reading", None, 0.0, 0, f"stage error: {type(e).__name__}")
         self.obstacle_info = res.to_dict()
+        if hasattr(self.controller, "guard_limited"):      # walk-hold (groot): a command the guard limited is never raised by the controller
+            self.controller.guard_limited = bool(res.scale < 1.0 or res.reason in ("hold", "release_hold", "stopdist", "blocked", "turn_only"))
         key = (res.reason, res.warning, res.scale < 1.0)
         if key != self._obstacle_key:  # log state changes only, not every tick
             self._obstacle_key = key
             self._safe_log("obstacle_cap" if res.scale < 1.0 else "obstacle_state", {**self.obstacle_info, "requested": list(cmd)})
         out = res.cmd
         # defence in depth: whatever the stage returned, never exceed the input magnitude or flip a sign
+        if not all(math.isfinite(o) and abs(o) <= abs(c) + 1e-12 and o * c >= 0 for o, c in zip(out, cmd)):
+            out = (0.0, 0.0, 0.0)
+        return tuple(out)
+
+    def _obstacle_source_status(self):
+        src = getattr(self.obstacle, "distance", None)
+        fn = getattr(src, "peek", None) or getattr(src, "status", None)     # peek: no socket reads from the status thread
+        if not callable(fn):
+            return None
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001 - status only
+            return {"error": type(e).__name__}
+
+    def _measured_yaw(self):
+        """IMU yaw of the current state when it is fresh (<= state_stale_s), else None (the stage then never releases by turning)."""
+        try:
+            age = self.state_age
+            if self.state is None or age is None or not (0.0 <= age <= self.lim.state_stale_s):
+                return None
+            from humanoid_arc_bme.onboard.geometry import yaw_from_quat
+            y = float(yaw_from_quat(self.state.imu.quat))
+            return y if math.isfinite(y) else None
+        except Exception:  # noqa: BLE001 - no IMU: unknown heading (fail closed)
+            return None
+
+    def _rear_budget(self, cmd: tuple, permit) -> tuple:
+        """Reverse under a permit: at most rear_speed_max, in total at most rear_budget_m (counted here), else zero."""
+        vx, vy, wz = cmd
+        left = permit.rear_budget_m - self._rear_used
+        if left <= 0.0 or permit.rear_speed_max <= 0.0:
+            return (0.0, 0.0, 0.0)
+        k = min(1.0, permit.rear_speed_max / math.hypot(vx, vy))
+        self._rear_used += abs(vx * k) * self.dt
+        return (vx * k, vy * k, wz * k)
+
+    def _permit_no_sensor(self, now: float, cmd: tuple, permit) -> tuple:
+        """No obstacle distance source and a skill permit: forward/lateral translation capped at the permit's profile speed (instead of the
+        global S1 speed); reverse only inside the operator's rear budget at the rear speed cap, counted every tick, then blocked."""
+        vx, vy, wz = cmd
+        if vx < 0.0:
+            left = permit.rear_budget_m - self._rear_used
+            sp = math.hypot(vx, vy)
+            if left <= 0.0 or permit.rear_speed_max <= 0.0:
+                out, reason = (0.0, 0.0, 0.0), "rear_budget_used" if permit.rear_budget_m > 0 else "no_sensor"
+            else:
+                k = min(1.0, permit.rear_speed_max / sp)
+                out, reason = (vx * k, vy * k, wz * k), "rear_permit"
+                self._rear_used += abs(out[0]) * self.dt
+        else:
+            sp = math.hypot(vx, vy)
+            k = min(1.0, permit.limits.base_vel_max[0] / sp) if sp > 0 else 1.0
+            out, reason = (vx * k, vy * k, wz * k), "permit_no_sensor"
+        self.obstacle_info = {"distance": None, "cap": None, "scale": 1.0, "reason": reason, "direction": -1 if vx < 0 else 1,
+                              "warning": f"NO OBSTACLE SENSOR: skill permit {permit.task_id}", "rear_used_m": round(self._rear_used, 3)}
+        key = (reason, permit.task_id)
+        if key != self._obstacle_key:
+            self._obstacle_key = key
+            self._safe_log("obstacle_permit", {**self.obstacle_info, "requested": list(cmd)})
         if not all(math.isfinite(o) and abs(o) <= abs(c) + 1e-12 and o * c >= 0 for o, c in zip(out, cmd)):
             out = (0.0, 0.0, 0.0)
         return tuple(out)
@@ -573,10 +796,16 @@ class OperatorRuntime:
     def run(self, seconds: float) -> None:
         """Blocking loop for `seconds` (tests / CLI). The server uses start()/close()."""
         end = self.clock() + seconds
+        nxt = self.clock()
         while self.clock() < end and not self._stop_evt.is_set():
-            t0 = self.clock()
             self.tick()
-            self.sleep(max(0.0, self.dt - (self.clock() - t0)))
+            # absolute deadlines (2026-11-27: 'sleep(dt - tick time)' lost the OS wake-up latency every tick: 44-46 Hz instead of 50 on the
+            # Orin under load); a loop more than one period behind resyncs instead of bursting
+            nxt += self.dt
+            delay = nxt - self.clock()
+            if delay < -self.dt:
+                nxt, delay = self.clock(), 0.0
+            self.sleep(max(0.0, delay))
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self.run, args=(float("inf"),), name="g1-control", daemon=True)
@@ -628,11 +857,21 @@ class OperatorRuntime:
             out.append(Check("state_rate", "ok" if sr >= 0.8 * self.cfg.control_hz else "fail",
                              f"{sr:.0f} new states/s at the loop (need >= {0.8 * self.cfg.control_hz:.0f})"))
             lr = self._rate(self._tick_times)
-            out.append(Check("loop_rate", "ok" if lr >= 0.9 * self.cfg.control_hz else "fail",
-                             f"{lr:.0f} Hz (need >= {0.9 * self.cfg.control_hz:.0f}); max period {1000 * self.max_period:.0f} ms"))
+            mlh = float(getattr(self.cfg, "min_loop_hz", 0.9 * self.cfg.control_hz))
+            out.append(Check("loop_rate", "ok" if lr >= mlh else "fail",
+                             f"{lr:.0f} Hz (need >= {mlh:.0f}); max period {1000 * self.max_period:.0f} ms"))
             tilt = self._tilt()
-            out.append(Check("upright", "unknown" if tilt is None else ("ok" if tilt <= L.max_tilt_deg else "fail"),
-                             "no IMU yet" if tilt is None else f"pelvis tilt {tilt:.1f} deg (limit {L.max_tilt_deg:.0f})"))
+            bad_t = self._tilt_bad_t
+            settle = float(getattr(self.cfg, "upright_settle_s", 0.5))
+            if tilt is None:
+                out.append(Check("upright", "unknown", "no IMU yet"))
+            elif tilt > L.max_tilt_deg:
+                out.append(Check("upright", "fail", f"pelvis tilt {tilt:.1f} deg (limit {L.max_tilt_deg:.0f})"))
+            elif bad_t is not None and 0.0 <= now - bad_t < settle:       # upright now, not yet for settle_s: wait (debounce)
+                out.append(Check("upright", "fail", f"settling: tilt {tilt:.1f} deg now, above {L.max_tilt_deg:.0f} deg "
+                                                    f"{now - bad_t:.2f} s ago (needs {settle:.1f} s upright)"))
+            else:
+                out.append(Check("upright", "ok", f"pelvis tilt {tilt:.1f} deg (limit {L.max_tilt_deg:.0f})"))
             meta = self.meta
             ex = meta.extra if meta is not None else {}
             temp = ex.get("motor_temp_max_c")
@@ -703,10 +942,28 @@ class OperatorRuntime:
                 "nav": self._nav_status(), "obstacle": self.obstacle_info,
                 "fault": self.fault, "fault_detail": self.fault_detail, "tick_errors": self.tick_errors,
                 "loop_age_ms": None if self.loop_age(now) is None else 1000 * self.loop_age(now),
+                "loop_hz_min": float(getattr(self.cfg, "min_loop_hz", 0.9 * self.cfg.control_hz)),
+                "heartbeat_age_ms": None if self.sup.heartbeat_age(now) is None else round(1000 * self.sup.heartbeat_age(now), 1),
+                "heartbeat_max_gap_ms": round(1000 * self.sup.heartbeat_max_gap(now), 1),
+                "heartbeat_seq": (self.__dict__.get("_hb_seq") or {}).get(self.owner if self.owner is not None else "local"),
+                "heartbeat_seq_dropped": sorted(self.__dict__.get("_hb_seq_dropped") or ()),   # P6 LOW-5: clients that stopped sending seq
+                "obstacle_source": self._obstacle_source_status(),        # nearest reading / point / side: Monday step 1 self-hit check
+                "deadman_timeout_s": self.lim.deadman_timeout_s,
                 "lowcmd": {"enabled": bool(getattr(self.io, "lowcmd_enabled", False)), "vendor_released": bool(getattr(self.io, "vendor_released", False))},
                 "events": list(tuple(self._events))[-30:], "run_dir": str(self.runlog.dir), "uptime_s": self.wall() - self.started_wall,
                 "pid": os.getpid(),
+                **self._stand_status(),
             }
+
+    def _stand_status(self) -> dict:
+        """STAND HOLD (the controller keeps the robot standing with IDLE while disarmed): what the UI shows instead of a bare DISARMED."""
+        try:
+            cs = self.controller.status() if self.controller else {}
+        except Exception:  # noqa: BLE001
+            cs = {}
+        hold = bool(cs.get("stand_hold")) and not self.sup.armed
+        return {"stand_hold": hold, "stand_message": ("STAND HOLD: the controller streams IDLE (zero speed, arms released); every motion "
+                                                      "command is inhibited until you arm again") if hold else None}
 
     def _nav_status(self):
         if self.nav is None:

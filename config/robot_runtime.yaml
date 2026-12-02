@@ -1,5 +1,8 @@
 # Settings of the on-robot operator runtime (python -m humanoid_arc_bme.onboard.runtime serve). Not safety limits: those are in g1_limits.yaml.
 control_hz: 50.0              # runtime loop rate (the policy's control_dt is 0.02 s)
+deadman_action: inhibit       # UI heartbeat lost > deadman_timeout_s: stay ARMED and standing (command zero + IDLE now); motion again only after a released heartbeat. 'disarm' = the old behaviour (2026-12-02: 8+ disarms of a walking robot on 0.30-0.32 s gaps)
+inhibit_max_s: 8.0            # inhibit lasts at most this long without a heartbeat, then the old deadman disarm (the operator is gone)
+min_loop_hz: 40.0             # preflight 'loop_rate' and the UI's 'No control loop' threshold (real robot 2026-12-02: 44-49 Hz, the old 45 Hz rule refused it)
 state_log_hz: 10.0            # robot state rows written to state.jsonl / telemetry.mcap
 camera_hz: 2.0                # camera frames read for the UI and the MCAP
 plot_seconds: 60              # length of the live plots in the UI

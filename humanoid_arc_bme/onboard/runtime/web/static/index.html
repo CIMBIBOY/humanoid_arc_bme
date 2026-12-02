@@ -89,10 +89,12 @@
       <button id="mapview3d" title="3D view from behind the robot">3D</button><button id="mapviewtop" title="Top-down view">Top</button>
       <button id="mapzoomin">+</button><button id="mapzoomout">-</button>
       <button id="mapclear" title="Forget the accumulated lidar voxels and the trail">Clear map</button>
+      <label title="Live lidar scan (2 Hz) and what the obstacle guard sees: its zone, the returns behind its reading"><input type="checkbox" id="scanon" checked> live scan + guard</label>
       <span class="hint">Click the map to place a goal, then <b>Send goal</b>. The robot moves only while it is armed AND you hold
         <b>HOLD TO RUN</b> or the <b>G</b> key (waypoints mode). Release = stop. Orbit with the mouse; colour = height above the floor's base.</span>
     </div>
     <canvas id="mapcv" width="900" height="560"></canvas>
+    <div id="scaninfo" class="hint" style="margin-top:4px"></div>
     <div class="row">
       <span>goal: <b id="goaltxt">none</b></span>
       <button id="goalsend" disabled>Send goal</button>
