@@ -1,0 +1,34 @@
+# Settings for the `sonic` command (deploy/sonic). Edit, then run `sonic --ui` again. Everything not listed here is fixed on purpose.
+#
+#   sonic --deploy   start the SONIC deploy (the walking policy) in tmux
+#   sonic --ui       start lidar + DLIO + the web client (the runtime), logging, in tmux
+#   sonic --off      leave developer mode: give the robot back to the vendor's built-in control
+#   sonic --stop     stop the web client and the lidar container (NOT the deploy: press O in its window)
+#   sonic --send     copy the latest run folder (+ tmux consoles) to send.target with scp
+#   sonic --status   what is running
+tmux_session: deploy
+
+deploy:
+  dir: ~/GR00T-WholeBodyControl/gear_sonic_deploy
+  input_type: zmq_manager        # the web client talks to the deploy over ZMQ (tcp://127.0.0.1:5556)
+
+ui:
+  limits: g1_limits_today.yaml   # file in config/: caps on forward / sideways / turn speed (NOT validated on the robot)
+  bind: tailscale                # tailscale = only the Tailscale address (token still required), lan, or localhost
+  slam: true                     # start the Livox driver + DLIO (container g1_slam). Needed for the obstacle guard and the map.
+  obstacle_guard: true           # lidar corridor guard: slows/blocks forward motion at an obstacle (needs slam: true).
+                                 # false = NOTHING stops the robot at an obstacle except you. Use only on the gantry, with the remote.
+  mapping: false                 # live 3D lidar map in the web client. Advisory only, and it costs CPU: with it on the 50 Hz control loop
+                                 # ran at 44-46 Hz and the UI showed "No control loop".
+  extra_args: []                 # more arguments for `runtime serve`, e.g. ["--port", "8081"]
+
+# Logging is ALWAYS on and cannot be switched off: every run writes events/cmd/state.jsonl + telemetry.mcap to ~/g1_runs/run_*/,
+# and `sonic --deploy` / `sonic --ui` also save the tmux consoles to ~/g1_runs/. The value below is checked, not optional.
+logging: always
+
+send:
+  target: arc@100.82.236.125:/var/lib/sim-cache/work/from_robot/   # where `sonic --send` copies run folders (scp); the newegyetemarc agent's PC
+
+vendor:
+  vendor_mode: ai                # the vendor mode `sonic --off` selects
+  confirm: true                  # ask "is the robot supported on the rope?" first (use --yes to skip)
