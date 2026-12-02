@@ -79,7 +79,7 @@ def test_lidar_mount_rotation_turns_the_upside_down_lidar_into_a_level_body_fram
          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
     mul = lambda v: [sum(R[i][j] * v[j] for j in range(3)) for i in range(3)]
-    fwd = mul([0, -1, 0])                           # the lidar's forward axis is -y
+    fwd = mul([1, 0, 0])                            # the lidar's forward axis is +x (2026-12-02 correction: -y was 90 deg off)
     assert fwd[0] > 0.99 and abs(fwd[1]) < 1e-6
     assert abs(cfg["mount_xyz"][2] + mul([0, 0, 1.23])[2]) < 0.05    # the floor, 1.23 m along +z_lidar, lands at body z ~ 0
     import pytest

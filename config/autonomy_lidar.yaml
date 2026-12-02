@@ -20,10 +20,10 @@ lidar:                         # Livox MID-360 (the stack runs without it; with 
   # above the pelvis. mount_xyz is ground-referenced: 0.78 (pelvis_height_m) + 0.4602 = 1.24 m. Recompute if pelvis_height_m changes.
   mount_xyz: [-0.0037, 0.0, 1.24]   # m, body frame (ground-referenced height included)
   pitch_down_deg: 2.3
-  # MEASURED 2026-11-13 (not CAD): the MID-360 is mounted UPSIDE DOWN (its IMU gravity is +z_lidar-ish, floor 1.23 m along +z_lidar) and its
-  # forward axis is -y_lidar, so body = (-y_l, -x_l, -z_l): a proper rotation (det +1). Found by matching the lidar's azimuth range profile to
-  # the depth camera's on one still capture; good to a few cm only, the check on the gantry (hand / wall in front) is still required.
-  mount_rotation: [0, -1, 0, -1, 0, 0, 0, 0, -1]
+  # 2026-12-02 CORRECTION: the 2026-11-13 value [0,-1,0,-1,0,0,0,0,-1] (forward = -y_lidar) was 90 deg off: the operator saw the guard's flagged
+  # returns 90 deg to the robot's LEFT drawn straight ahead, and the 3D map's robot direction 90 deg wrong. Upside down about the x axis with
+  # forward = +x_lidar: body = (x_l, -y_l, -z_l), a proper rotation. To be verified on the robot with a person/box straight ahead.
+  mount_rotation: [1, 0, 0, 0, -1, 0, 0, 0, -1]
   # Looking down at the floor from 1.24 m: elevation -5.4..+50 deg in lidar coordinates = it sees the floor and low obstacles from about
   # 1 m outward, and nothing within ~1 m of the feet or above its own height.
 obstacle:                      # the runtime's obstacle stage, shared by EVERY drive mode (WASD, curvature, map goals)
