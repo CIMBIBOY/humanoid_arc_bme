@@ -11,7 +11,7 @@ token. Without `--yolo` the simulator's segmentation stands in for the detector 
 `tools/guard/guarded_run.py` on a shared machine: the guard pauses the simulation when the machine is overloaded, and the page then
 freezes and shows "connection lost" until it resumes.
 
-The page is one 3D view with a side panel. The 3D view (three.js, loaded from cdn.jsdelivr.net by the browser) shows GROUND TRUTH:
+The page is one 3D view with a side panel. The 3D view (three.js, served by this server from `assets/web/`; run `./setup.sh` once to fetch it) shows GROUND TRUTH:
 the house and the G1 as meshes read once from the live USD stage (`isaac/ui/geometry.py`: grouped by rigid body, the robot reduced by
 vertex clustering to about 107k triangles, 1.9 MB), every link and door panel posed from PhysX at 20 Hz (`isaac/ui/view3d.py`), and
 both cameras' depth as points placed with the cameras' true poses (D435 orange, head camera blue). What the robot BELIEVES is drawn on

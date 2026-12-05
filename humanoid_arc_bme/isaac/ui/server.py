@@ -1,6 +1,6 @@
 """HTTP side of the live view: one page, a small JSON / JPEG API over `LiveSim`, and the stack's own command gateway under /gw.
 
-Everything except the page itself and STOP needs the bearer token. Bind it to loopback or a Tailscale address only
+Everything except the page itself, its three.js files and STOP needs the bearer token. Bind it to loopback or a Tailscale address only
 (`command_gateway.check_bind_host` is applied by `serve`).
 """
 
@@ -12,6 +12,8 @@ import threading
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parent / "static"
+THREE_DIR = Path(__file__).resolve().parents[3] / "assets" / "web" / "three-0.170.0"      # filled by ./setup.sh
+THREE_FILES = ("build/three.module.js", "examples/jsm/controls/OrbitControls.js")
 
 
 class ClientTracker:
@@ -81,6 +83,16 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         return (STATIC / "index.html").read_text()
+
+    # no token: a module import cannot send one, and these are public library files
+    if not all((THREE_DIR / f).is_file() for f in THREE_FILES):
+        print(f"[ui] three.js is missing in {THREE_DIR}: the 3D view will not load. Run ./setup.sh", flush=True)
+
+    @app.get("/vendor/three/{name:path}")
+    def three(name: str) -> Response:
+        if name not in THREE_FILES or not (THREE_DIR / name).is_file():
+            raise HTTPException(status_code=404, detail="not found (run ./setup.sh)")
+        return Response(content=(THREE_DIR / name).read_bytes(), media_type="application/javascript; charset=utf-8")
 
     # the shared operator UI (same files the robot server serves): /ui/ talks to this server's heartbeat, cloud, plan and fault routes
     ui_dir = Path(__file__).resolve().parents[2] / "onboard" / "runtime" / "web" / "static"

@@ -4,6 +4,8 @@
 #
 #   ./setup.sh [path/to/IsaacLab]      (default: $ISAACLAB_DIR or ../IsaacLab)
 #
+# 0. assets/web/ three.js for the simulation UI's 3D view, pinned and checksum-verified.
+#              Fetched first: it does not need IsaacLab.
 # 1. .deps/    numpy<2 overlay. IsaacLab's pinned pinocchio (Pink IK) is built
 #              against numpy 1.x and segfaults under numpy 2.x;
 #              scripts/launch.sh puts this overlay first on PYTHONPATH.
@@ -18,6 +20,24 @@ ISAACLAB_DIR="${1:-${ISAACLAB_DIR:-$REPO_ROOT/../IsaacLab}}"
 BUCKET="https://omniverse-content-production.s3-us-west-2.amazonaws.com"
 CDN="$BUCKET/Assets/Isaac/5.1/Isaac"
 ASSETS="$REPO_ROOT/assets"
+
+THREE_VERSION="0.170.0"
+THREE_DIR="$ASSETS/web/three-$THREE_VERSION"
+fetch_pinned() {  # fetch_pinned <sha256> <path inside the three.js package>
+  local out="$THREE_DIR/$2"
+  echo "$1  $out" | sha256sum -c --status 2>/dev/null && return 0
+  mkdir -p "$(dirname "$out")"
+  curl -sfL -o "$out.part" "https://cdn.jsdelivr.net/npm/three@$THREE_VERSION/$2" \
+    || { rm -f "$out.part"; echo "[ERROR] failed to fetch three.js $2" >&2; return 1; }
+  echo "$1  $out.part" | sha256sum -c --status \
+    || { rm -f "$out.part"; echo "[ERROR] checksum mismatch for three.js $2" >&2; return 1; }
+  mv "$out.part" "$out"
+}
+
+echo "[INFO] three.js $THREE_VERSION -> assets/web/"
+fetch_pinned ce1fa418de16a19495a9f72495580e3015d7745c296d3ce0485897f902ddedfb build/three.module.js
+fetch_pinned 80efaadea4f8a636a65fb0bd08bfef62f3d93a0bb94e2e7500f23176c5c07f4e examples/jsm/controls/OrbitControls.js
+fetch_pinned 4c40a1ef62450b857c3b2aaf294936304cd552d965fbcd9d32d4c5bcf4ba4454 LICENSE
 
 if [[ ! -f "$ISAACLAB_DIR/isaaclab.sh" ]]; then
   echo "[ERROR] isaaclab.sh not found under $ISAACLAB_DIR (pass the IsaacLab path as an argument)" >&2
