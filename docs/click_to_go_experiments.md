@@ -178,3 +178,11 @@ Conclusion: periodic 80 ms physics stalls reproduce the c2g failure pattern (fal
 - 1.0 Hz (pS10): 3/10 reached (2 strict); 2 tilt trips, 2 "disarmed: path seg" (cause not read yet), 2 "no room to turn", 1 touched furniture/wall.
 - 0.5 Hz (pS05): 7/10 reached (4 strict, 3 ended 0.33-0.37 m from the goal); 1 tilt trip, 2 "no room to turn".
 Reading: fits the stall explanation (fewer stalls, fewer tilt trips, more arrivals), NOT conclusive: 10 trials per setting, the 2 Hz arm was a different day, and p63 once reached 5/10 at 2 Hz. 0.5 Hz also slows the sensing the navigation gets. Next: interleaved 20 vs 20.
+
+## tp1 / tp3 (2026-12-07): two-process batch test (`c2g_sim.py --two-process`): DID NOT WORK
+Aim: physics + SONIC deploy in their own process so sensor rendering cannot stall them. One c1 trial each; neither reached a trial.
+tp1 (both Isaac processes loading at once): the deploy exited on "Lost LowState" right after Init Done; stopped.
+tp3 (render process waits for physics ready; sensors 2 Hz; 8 cores, 32 GB): physics ready after 121 s (rtf 0.08 during init; single-process
+runs re-boot the deploy in about 30 s), then the deploy was lost and restarted 4 times, the render process never got further; stopped after
+about 10 min. Load average up to 28. Cause NOT established; suspected CPU contention (two Kit processes and the deploy on 8 cores).
+Code left uncommitted.

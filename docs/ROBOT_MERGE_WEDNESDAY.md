@@ -50,5 +50,12 @@ only slow walk (1) or auto is accepted (mode 2 also needs `allow_walk_mode_2`); 
 ## 3. Deadman and 3D guard view
 `deploy/robot_patches/` and `docs/ROBOT_TEST_PLAN.md` (unchanged since 2 December).
 
+## 4. Costmap view (view only): `deploy/robot_patches/robot_patch2_costmap.patch`
+Applies on top of `robot_patch_deadman_and_lidar3d.patch`. New `runtime/costmap2d.py`, `MapView.arrays()`, `GET /api/costmap`, a
+"costmap" tick box on the 3D map. Needs the map service (serve with `--autonomy`, lidar and DLIO), which was off on 2 December.
+Nothing drives from it. Never run in a browser (script syntax checked only). The map only adds voxels: people who walked by stay as
+dark "old" cells (not seen for 30 s) until the map is cleared. Under 5 ms per request on the dev PC with a full 60000-voxel map,
+1 request per second; check the loop rate with the box ticked.
+
 ## Not ready
-Click-to-go navigation and the costmap view are not ported to the robot tree. FAST-LIVO2 is not set up; stay with DLIO.
+Click-to-go navigation is not ported to the robot tree. FAST-LIVO2 is not set up; stay with DLIO.
