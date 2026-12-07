@@ -27,6 +27,7 @@ for a in ("--scene", "--deploy-dir", "--deploy-ld", "--robot-tree", "--out"):
 ap.add_argument("--routes", default="box1")
 ap.add_argument("--n", type=int, default=3)
 ap.add_argument("--limit-s", type=float, default=90.0)
+ap.add_argument("--ghost-lidar", action="store_true", help="render NO sensors (no 80 ms physics freezes); lidar points calculated from walls and boxes at 10 Hz")
 ap.add_argument("--goal-speed", default="", help="G1_GOAL_SPEED for the navigation process")
 args = ap.parse_args()
 
@@ -82,6 +83,38 @@ class PassStage:
         return lambda *a, **k: {}
 
 
+ANGLES = np.linspace(-math.pi, math.pi, 720, endpoint=False)
+
+
+def rect_segments(cx, cy, hx, hy, yaw, height):
+    c, s_ = math.cos(yaw), math.sin(yaw)
+    q = [(cx + c * a - s_ * b, cy + s_ * a + c * b) for a, b in ((-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy))]
+    return [(*q[i], *q[(i + 1) % 4], height) for i in range(4)]
+
+
+def ghost_scan(segs, x, y, rng):
+    """World-frame points: first hit per azimuth at three heights (like scripts/sim2d_click_to_go.py) and floor returns 0.8-7 m."""
+    sg = np.asarray(segs, float)
+    a, e = sg[:, :2] - (x, y), sg[:, 2:4] - sg[:, :2]
+    dx, dy = np.cos(ANGLES)[:, None], np.sin(ANGLES)[:, None]
+    den = dx * e[:, 1] - dy * e[:, 0]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = (a[:, 0] * e[:, 1] - a[:, 1] * e[:, 0]) / den
+        u = (a[:, 0] * dy - a[:, 1] * dx) / den
+    hit = (np.abs(den) > 1e-9) & (t > 0.05) & (u >= 0) & (u <= 1)
+    pts, first = [], None
+    for h in (0.3, 0.6, 0.9):
+        r = np.where(hit & (sg[:, 4] >= h), t, np.inf).min(axis=1)
+        first = r if first is None else first
+        ok = r < 12
+        d = r[ok] + rng.normal(0, 0.01, ok.sum())
+        pts.append(np.c_[x + d * np.cos(ANGLES[ok]), y + d * np.sin(ANGLES[ok]), np.full(ok.sum(), h)])
+    rr, k = rng.uniform(0.8, 7.0, 2500), rng.integers(0, len(ANGLES), 2500)
+    ok = rr < first[k]
+    pts.append(np.c_[x + rr[ok] * np.cos(ANGLES[k][ok]), y + rr[ok] * np.sin(ANGLES[k][ok]), rng.normal(0, 0.01, ok.sum())])
+    return np.vstack(pts).astype(np.float32)
+
+
 def main() -> None:
     from humanoid_arc_bme.isaac import scene as SC
     from humanoid_arc_bme.isaac.scenarios import Bench
@@ -108,10 +141,19 @@ def main() -> None:
     trace = open(base + "_trace.jsonl", "w")
     bench.start_controller()
     rows, seen_stamp = [], [None]
+    current, ghost_rng = [None], np.random.default_rng(0)
 
     def message(op, **extra):
         tr = bench.truth()
         m = {"op": op, "t": float(bench.sim.t), "pose": (float(tr["pos"][0]), float(tr["pos"][1]), float(tr["yaw"])), **extra}
+        if args.ghost_lidar:
+            if seen_stamp[0] is None or abs(bench.sim.t - seen_stamp[0]) >= 0.1 - 1e-9:
+                seen_stamp[0] = float(bench.sim.t)
+                run = current[0]
+                segs = [q for ob in bench.obstacles for q in rect_segments(*ob, 1.5)]
+                segs += [q for bx, by, bw, bd, bh in (run["live"] if run else []) for q in rect_segments(bx, by, bw / 2, bd / 2, 0.0, bh)]
+                m["points"] = ghost_scan(segs, m["pose"][0], m["pose"][1], ghost_rng)
+            return nav.call(m), tr
         raw, sp = bench.rig.lidar_raw(), bench.rig.lidar_scan_pose()
         if raw is not None and sp is not None and raw[2] != seen_stamp[0]:
             seen_stamp[0] = raw[2]
@@ -128,8 +170,6 @@ def main() -> None:
         c = bench.nav_boxes[cubes_i]
         c.set_local_scale(np.array([w, d, h]))
         c.set_world_pose(np.array([x, y, h / 2]))
-
-    current = [None]
 
     def control(_sim):
         """20 Hz of SIMULATED time, inside the physics stepping (one outer step covers a whole 0.5 s lidar frame)."""
@@ -180,7 +220,9 @@ def main() -> None:
             for attempt in range(4):
                 # no heartbeat during the reset, so its own ARM is refused: arming 1.6 s after the deploy starts drops the robot (c2g_sim)
                 ses.external_heartbeat = True
+                bench.sim.render_paused = False
                 bench.reset(start)
+                bench.sim.render_paused = bool(args.ghost_lidar)
                 ses.external_heartbeat = False
                 ses.mode, ses.teleop, ses.held = "teleop", (0.0, 0.0, 0.0), False
                 ses.run(6.0)

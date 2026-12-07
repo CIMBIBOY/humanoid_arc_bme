@@ -117,5 +117,15 @@ with the map on. Even so: no stairs, docks or pits reachable in the trial area.
 Simulator with SONIC walking (not the robot): most trials ended on the 20 deg tilt limit within a few metres. Walking with click-to-go
 commands is NOT validated; first trial at G1_GOAL_SPEED=0.35, short goals, someone on the remote.
 
+## 12. `deploy/robot_patches/robot_patch10_gap_and_edge_fixes.patch` (after patch 9; apply 1 to 10)
+Fixes a re-sent goal near a gap routing across it; wider margin at drop corners; pits with a visible bottom are not floor; honest
+cancel message. Re-review of patch 9: conditional GO for long goals ONLY in a flat, level, closed area. No stairs, pits, steps of
+10 cm or more, or open edges (barrier them with something 0.15-1.3 m tall). Not detected: pits narrower than ~0.4 m.
+Before the first walk, standing: the map's floor must start at 1.1 m or less around the robot (farther = every goal refused) and look
+flat out to the goal distance (a 0.5 degree tilt can refuse a 20 m goal). Log control-tick gaps during a 30 m goal. 5 m, then 10 m.
+
+Isaac with SONIC walking, sensor rendering off, lidar points from geometry (rn7, patch 9 code, 0.35 m/s): 6/6 goals reached, box in
+the way or dropped mid-walk, closest 0.39 m, tilt max 14 deg. Paths wavy and stop-and-go.
+
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.

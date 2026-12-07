@@ -218,3 +218,14 @@ rn4 control loop ran at 2 Hz sim time). No navigation conclusion from them.
 5 disarmed on the 20 deg tilt limit after 0.35-3.3 m (best: 3.3 m walked, 0.8 m from goal, closest 0.42 m to anything); 1 "localisation
 jumped" (closest 0.18 m). Commands swung to +-0.5 rad/s. Run beside a CPU-heavy review (timing noisy). Not a box-avoidance verdict.
 ## robot patch 9 (2026-12-07): fixes after review. 2D sim: short rooms 40/40 and 40/40; long (seeds 1000-1039) 39/40, no hits.
+
+## rn6 (2026-12-07): as rn5 but G1_GOAL_SPEED 0.35, routes box1/drop x3 (sensor rendering still on: the known stall artifact applies)
+box1 (box not in any map): 3/3 REACHED, closest 0.40-0.55 m, 16-50 s, wavy paths (plot gates/rn6_traj.png). First success of the robot's
+click-to-go with SONIC walking. drop: 0/3 (2 tilt trips, 1 "localisation jumped") within 6 s, before the box was dropped.
+Next: rn7 = the same with no sensor rendering (--ghost-lidar: lidar points from geometry), to remove the 80 ms physics stalls.
+
+## rn7 (2026-12-07): robot click-to-go (patches 1-9) + SONIC in Isaac, NO sensor rendering (--ghost-lidar), 0.35 m/s, box1/drop x3
+6/6 REACHED (3 with a box dropped on the route): closest 0.39-0.56 m, 20-47 s, 4-8 m walked for 2.6-3.5 m routes; tilt p99 9.5, max 13.9 deg;
+LowState age 8-13 ms (60-80 with rendering). 70 % of samples had forward command < 0.3 (stop-and-go); paths wavy. Plot gates/rn7_traj.png.
+Lidar is ideal geometry, pose = truth + noise: says nothing about real sensing. One tilt trip during a start (retried).
+## robot patch 10 (2026-12-07): 2D sim after it: short 40/40, 40/40; long 157/160, no hits (smallest clearance 0.29 m in one dropped-box room).

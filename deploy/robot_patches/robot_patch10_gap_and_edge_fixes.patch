@@ -1,0 +1,121 @@
+diff --git a/humanoid_arc_bme/onboard/runtime/planner2d.py b/humanoid_arc_bme/onboard/runtime/planner2d.py
+index 7042f67..b33ac73 100644
+--- a/humanoid_arc_bme/onboard/runtime/planner2d.py
++++ b/humanoid_arc_bme/onboard/runtime/planner2d.py
+@@ -62,6 +62,10 @@ def grid_from_voxels(idx: np.ndarray, voxel: float, start, goal, stamps=None, no
+     # gaps up to about 0.5 m between returns are floor; the boundary of what was seen does not move outwards
+     r = 0.25 / voxel
+     known = ~_grow(~_grow(seen | occ, r), r)
++    below = np.zeros(shape, dtype=bool)                  # returns under the floor (a pit, a step down): never bridged over
++    low = z - floor <= -z_min
++    below[ij[low, 0], ij[low, 1]] = True
++    known &= ~below | seen
+     return occ, known, lo
+ 
+ 
+@@ -167,6 +171,26 @@ def _clear_line(blocked, cost, a, b) -> bool:
+     return not blocked[x, y].any()
+ 
+ 
++def _blind_patch(known: np.ndarray, at: tuple, radius_cells: float) -> np.ndarray:
++    """The unseen patch the robot standing at `at` is IN (the lidar's blind disc), out to radius_cells. A gap elsewhere, with seen floor
++    between it and the robot, is not part of it."""
++    out = np.zeros_like(known)
++    r = int(math.ceil(radius_cells))
++    x0, y0 = max(0, at[0] - r), max(0, at[1] - r)
++    sub = ~known[x0:at[0] + r + 1, y0:at[1] + r + 1]
++    xx, yy = np.ogrid[:sub.shape[0], :sub.shape[1]]
++    d = np.hypot(xx - (at[0] - x0), yy - (at[1] - y0))
++    sub = sub & (d <= radius_cells)
++    patch = sub & (d <= 1.0)                                # seed: the robot's own spot unseen; floor seen under it = no exemption
++    while True:
++        more = _grow(patch, 1.5) & sub
++        if (more == patch).all():
++            break
++        patch = more
++    out[x0:x0 + sub.shape[0], y0:y0 + sub.shape[1]] = patch
++    return out
++
++
+ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, max_goal_m: float = 30.0, stamps=None, now=None,
+          extra_xy=None, blind_m: float = 1.2, partial: bool = False, origin=None, edge_m: float = 0.3) -> list:
+     """[(x, y), ...] from start to goal (odom metres)."""
+@@ -190,11 +214,15 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
+     from_start = np.hypot(xx - s[0], yy - s[1]) * voxel
+     # standing close to something: allow leaving, never closer than 0.25 m to it
+     blocked &= ~((from_start <= inflate_m + 0.1) & ~_grow(occ, 0.25 / voxel))
+-    # Never over floor the map has not seen, and edge_m back from it (it may be a drop). Exception: the lidar is blind at the feet, so
+-    # unseen floor is allowed around where the goal was SENT from (origin), and only 0.5 m around the robot on later replans.
++    # Never over floor the map has not seen, and edge_m back from it (it may be a drop). Exception: the lidar is blind at the feet, so the
++    # unseen patch the robot stands in is allowed (where the goal was SENT from; on later replans 0.5 m around the robot too).
+     o = s if origin is None else tuple((np.floor(np.asarray(origin, float) / voxel) - lo).astype(np.int64).tolist())
+-    blind = (np.hypot(xx - o[0], yy - o[1]) * voxel <= blind_m) | (from_start <= (blind_m if origin is None else 0.5))
+-    blocked |= _grow(~known, edge_m / voxel) & ~blind
++    blind = _blind_patch(known, o, blind_m / voxel)
++    if origin is not None:
++        blind |= _blind_patch(known, s, 0.5 / voxel)
++    # the margin is measured from unseen floor OUTSIDE the blind patch; the patch itself is passable
++    blocked |= _grow(~known & ~blind, edge_m / voxel)
++    blocked &= ~(from_start <= 0.25) | _grow(occ, 0.25 / voxel)
+     blocked[s] = False
+     cost = np.ones(occ.shape)
+     edge = onward = None
+@@ -204,7 +232,7 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
+         r = int(0.4 / voxel)
+         way = np.isfinite(onward[max(0, s[0] - r):s[0] + r + 1, max(0, s[1] - r):s[1] + r + 1]).any()
+     if partial and way:
+-        unseen = ~known & ~_grow(occ, 0.2 / voxel)                         # the same test that blocks the route
++        unseen = ~known & ~blind & ~_grow(occ, 0.2 / voxel)                # the same test that blocks the route
+         edge = known & ~blocked & _grow(unseen, (edge_m + 0.3) / voxel)    # ENDS on seen floor, never creeps on into the unseen
+     cells, complete = _astar(blocked, cost, s, g, edge, onward, min_cells=1.0 / voxel)
+     if not complete:
+@@ -240,7 +268,7 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
+ def plan(idx, voxel, start, goal, wide_m: float = 0.45, **kw) -> list:
+     """A route that stays `wide_m` from obstacles; where none does (a door, a gap between boxes), _plan's own 0.35 m."""
+     try:
+-        route = _plan(idx, voxel, start, goal, **{**kw, "inflate_m": wide_m})
++        route = _plan(idx, voxel, start, goal, **{**kw, "inflate_m": wide_m, "edge_m": 0.45})
+         if not route.partial:
+             return route
+     except ValueError:
+diff --git a/humanoid_arc_bme/onboard/runtime/web/static/app.js b/humanoid_arc_bme/onboard/runtime/web/static/app.js
+index b0d8553..f3dd001 100644
+--- a/humanoid_arc_bme/onboard/runtime/web/static/app.js
++++ b/humanoid_arc_bme/onboard/runtime/web/static/app.js
+@@ -539,8 +539,10 @@
+     let r;
+     try { r = await api("/api/goto", { goals: [mapGoal] }, 15000); }   // planning a long route can take a while
+     catch (e) {                                                         // no answer: the server may still load it, so cancel
+-      try { await api("/api/goal/cancel", {}); } catch (e2) { /* STOP and disarm still drop the route */ }
+-      $("goalmsg").textContent = "no answer: goal cancelled, send it again (do not hold HOLD)"; $("goalmsg").className = "msg stopfail";
++      let dropped = false;
++      try { dropped = !!((await api("/api/goal/cancel", {})).data || {}).ok; } catch (e2) { /* STOP and disarm still drop the route */ }
++      $("goalmsg").textContent = dropped ? "no answer: goal cancelled, send it again" : "no answer and cancel NOT confirmed: press STOP, do not hold HOLD";
++      $("goalmsg").className = "msg stopfail";
+       return;
+     }
+     const ok = r.data && r.data.ok;
+diff --git a/tests/onboard/test_click_to_go.py b/tests/onboard/test_click_to_go.py
+index 065ee74..48044cf 100644
+--- a/tests/onboard/test_click_to_go.py
++++ b/tests/onboard/test_click_to_go.py
+@@ -304,3 +304,19 @@ def test_no_route_over_missing_floor_and_part_routes_stay_back_from_it(gap):
+         except ValueError:
+             continue
+         assert route.partial and max(x for x, _y in route[1:]) <= 4.75, route
++
++
++@pytest.mark.parametrize("width,back", [(0.6, 0.2), (0.6, 0.5), (0.8, 0.2)])
++def test_a_goal_sent_again_next_to_a_gap_does_not_cross_it(width, back):
++    idx = np.array(_floor(-1, 2) + _floor(2 + width, 6), dtype=np.int32)          # floor under the robot is known, a gap ahead
++    try:
++        route = plan(idx, V, (2.0 - back, 0.0), (5.0, 0.0), partial=True)
++    except ValueError:
++        return
++    assert max(x for x, _y in route) <= 2.05, route
++
++
++def test_the_blind_disc_at_the_feet_is_still_passable():
++    cells = [c for c in _floor(-2, 6) if math.hypot(c[0] * V, c[1] * V) > 1.0]    # nothing seen within 1 m of the robot
++    route = plan(np.array(cells, dtype=np.int32), V, (0.0, 0.0), (4.0, 0.0), partial=True)
++    assert not route.partial and route[-1] == (4.0, 0.0)
