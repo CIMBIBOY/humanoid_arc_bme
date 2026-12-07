@@ -101,5 +101,14 @@ first short trial: GO with G1_GOAL_SPEED unset, goals on clearly mapped floor, r
 NO on the real robot for long part-route goals until re-reviewed, and NO for 0.5 m/s until stopping distance is measured. G1_GOAL_SPEED
 also does nothing in the container as deployed (deploy/go.sh passes only G1_NO_MAP), and it needs limits with wz 0.5 (g1_limits_today).
 
+## 10. `deploy/robot_patches/robot_patch8_speed_and_explore.patch` (after patch 7)
+- **Click-to-go walks at 0.5 m/s** (user's decision, 2026-12-07; the guard starts slowing at about 0.92 m). Never above the limits file.
+  Slower: `G1_GOAL_SPEED=0.35` before `deploy/sonic` / `deploy/go.sh` (now passed into the container). Not measured on the G1: how far it
+  travels after the command goes to zero.
+- A goal with no route through mapped space, but possibly one through unseen space, walks to the edge of the mapped area that leads on and
+  extends from there; known walls sealing the goal off still refuse it. A goal is dropped after walking 3x its distance + 10 m.
+- Fixed: standing near something made every route look blocked (endless replans).
+The 0.5 default and exploring replace the "G1_GOAL_SPEED unset / only mapped floor" advice of sections 8-9.
+
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.

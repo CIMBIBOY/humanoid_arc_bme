@@ -207,3 +207,9 @@ Short rooms after it: 40/40 static, 39/40 dropped box; 60/60 and 56/60 (yaw gain
 
 ## ctg2d-long after review fixes (2026-12-07, robot patch 7), seeds 1000-1039, yaw gain 0.6 / 0.35
 0.35 m/s: 37/37 of 40 (71/88 s). 0.5 m/s: 37/37 of 40 (55/74 s). No hits. (The speed-through-replan change of patch 6 had never run: fixed.)
+
+## ctg2d-long, robot patch 8 (2026-12-07): 0.5 m/s default, explore to the map edge, map check ignores the first 0.3 m
+Seeds 1000-1039 and 3000-3039, yaw gain 0.6 / 0.35: 40, 39 / 39, 40 of 40 reached (158/160), no hits, closest 0.32 m; 58-81 s mean.
+Short rooms: 38/40 static, 38/40 dropped box. Found: robot near an obstacle -> map check rejected every new route (3 of 40 runs gave up).
+## rn1-rn4 (2026-12-07): robot click-to-go with SONIC in Isaac: HARNESS INVALID (rn1 armed too soon and fell; rn2-3 0.2 m/s limits file;
+rn4 control loop ran at 2 Hz sim time). No navigation conclusion from them.
