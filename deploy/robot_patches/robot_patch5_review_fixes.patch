@@ -1,0 +1,65 @@
+diff --git a/humanoid_arc_bme/onboard/runtime/cli.py b/humanoid_arc_bme/onboard/runtime/cli.py
+index 1eb286b..390fd29 100644
+--- a/humanoid_arc_bme/onboard/runtime/cli.py
++++ b/humanoid_arc_bme/onboard/runtime/cli.py
+@@ -246,7 +246,7 @@ def build_operator(args, clock=time.monotonic):
+             from .planner2d import connect
+             connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
+             rt.nav.lock = rt.lock
+-            rt.nav.held_fn = lambda: bool(rt.sup.held)
++            rt.nav.held_fn = lambda: bool(rt.sup.motion_authorised(rt.clock()))      # HOLD accepted, not just pressed
+             rt.nav.start_replanner()
+         rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock)
+     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
+diff --git a/humanoid_arc_bme/onboard/runtime/path_follow.py b/humanoid_arc_bme/onboard/runtime/path_follow.py
+index 4074c2f..275d19e 100644
+--- a/humanoid_arc_bme/onboard/runtime/path_follow.py
++++ b/humanoid_arc_bme/onboard/runtime/path_follow.py
+@@ -177,6 +177,10 @@ class NavSessionAdapter:
+         goals = list(self.goals)
+         while len(goals) > 1 and math.dist(here, goals[0]) < 0.5:
+             goals.pop(0)
++        if in_map:                                  # known blocked: stand while looking for another way
++            with self.lock or contextlib.nullcontext():
++                if self.gen == gen0:
++                    self.hold_route = True
+         try:
+             route = self.plan_goal(goals)
+         except ValueError as e:
+diff --git a/humanoid_arc_bme/onboard/runtime/web/server.py b/humanoid_arc_bme/onboard/runtime/web/server.py
+index 3dc58cf..659caae 100644
+--- a/humanoid_arc_bme/onboard/runtime/web/server.py
++++ b/humanoid_arc_bme/onboard/runtime/web/server.py
+@@ -245,6 +245,7 @@ class WebApp:
+                 try:
+                     with rt.lock:
+                         rt.nav.stop()                                     # the old route ends now, also when the new one is refused
++                        rt.nav.virtual = []                               # a new goal starts without the old "something stood here"
+                         rt.require_release()
+                     route = rt.nav.plan_goal(goals)                       # outside the lock: planning must not stall the control loop
+                     with rt.lock:
+diff --git a/humanoid_arc_bme/onboard/runtime/web/static/app.js b/humanoid_arc_bme/onboard/runtime/web/static/app.js
+index 1114e8e..e7c65fe 100644
+--- a/humanoid_arc_bme/onboard/runtime/web/static/app.js
++++ b/humanoid_arc_bme/onboard/runtime/web/static/app.js
+@@ -233,7 +233,7 @@
+     $("robot").textContent = JSON.stringify({ tilt_deg: s.tilt_deg, imu: s.imu, meta: s.meta, controller: s.controller_status,
+       shadow: s.shadow, owner: s.owner, mode: s.mode, run_dir: s.run_dir, battery: "UNKNOWN (not in rt/lowstate)" }, null, 1);
+     $("lowcmd").hidden = !(s.lowcmd && s.lowcmd.enabled);
+-    if (s.nav && s.nav.goal_path_points) $("goalmsg").textContent = `goal: ${s.nav.goal_stopped || s.nav.state}  replans ${s.nav.replans}`;
++    $("goalstate").textContent = s.nav && s.nav.goal_path_points ? `route: ${s.nav.goal_stopped || s.nav.state}, replans ${s.nav.replans}` : "";
+     $("navinfo").textContent = s.nav ? JSON.stringify(s.nav) : "No navigation module loaded (config nav_module): waypoints disabled.";
+     $("wpsend").disabled = !s.nav;
+     const ev = $("events"); ev.innerHTML = "";
+diff --git a/humanoid_arc_bme/onboard/runtime/web/static/index.html b/humanoid_arc_bme/onboard/runtime/web/static/index.html
+index efa7de3..fbf2eca 100644
+--- a/humanoid_arc_bme/onboard/runtime/web/static/index.html
++++ b/humanoid_arc_bme/onboard/runtime/web/static/index.html
+@@ -101,6 +101,7 @@
+       <button id="goalsend" disabled>Send goal</button>
+       <button id="goalcancel" disabled>Cancel goal</button>
+       <span id="goalmsg" class="msg"></span>
++      <span id="goalstate" class="hint"></span>
+     </div>
+   </section>
+ 

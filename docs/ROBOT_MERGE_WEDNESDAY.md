@@ -61,7 +61,7 @@ dark "old" cells (not seen for 30 s) until the map is cleared. Under 5 ms per re
 Applies after patches 1 and 2. Click a goal on the 3D map, SEND GOAL, ARM, then press and keep holding HOLD TO RUN or G. A* on the lidar
 voxel map (35 cm clearance, never through unseen space), the existing path follower on the DLIO pose, automatic replanning (at most 15).
 Walks at 0.31-0.35 m/s (the robot does not step below 0.3). Tested only in a 2D kinematic simulator (`scripts/sim2d_click_to_go.py`):
-no gait, no balance, no DLIO drift. Two Sonnet safety reviews; the fixes after the second were not reviewed again.
+no gait, no balance, no DLIO drift. Three Sonnet safety reviews (the last: go for a first short trial).
 
 `robot_tree` is a reconstruction: the page calls a goal function (`set_goal_odom`) that was not in it. If the robot has its own
 `runtime/path_follow.py` with that function, COMPARE, do not overwrite.
@@ -82,6 +82,11 @@ Expect a stop of about 1.5 s at each replan.
 Independent of patches 2 and 3 apart from line context: one function in `runtime/mapview.py` (`unique_voxels`) replaces
 `np.unique(axis=0)`; same output. Dev PC, 20000-point scans: 7.8 -> 2.3 ms CPU per scan, longest delay to a 50 Hz thread 7.8 -> 1.3 ms.
 NOT measured on the Jetson, and not shown to explain the 44-46 Hz seen with the map on: check the loop rate standing, map off and on.
+
+## 7. Review fixes: `deploy/robot_patches/robot_patch5_review_fixes.patch` (with patch 3; apply the patches in the order 1 to 5)
+Third Sonnet review: GO for the first short trial. These four small fixes came out of it (not reviewed again). The route state now shows
+in its own line next to the goal message. In the trial: use MAP GOALS, not the typed waypoint panel (its follower still runs while HOLD
+is released); after any DLIO restart send the goal again.
 
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.
