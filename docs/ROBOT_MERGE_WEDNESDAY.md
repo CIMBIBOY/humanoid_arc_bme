@@ -110,5 +110,12 @@ also does nothing in the container as deployed (deploy/go.sh passes only G1_NO_M
 - Fixed: standing near something made every route look blocked (endless replans).
 The 0.5 default and exploring replace the "G1_GOAL_SPEED unset / only mapped floor" advice of sections 8-9.
 
+## 11. `deploy/robot_patches/robot_patch9_long_goal_review_fixes.patch` (after patch 8; apply 1 to 9 in order)
+Review of 7+8 said NO-GO for long goals: planning could stall the 50 Hz loop past its 0.15 s deadline; exploring walked onto the lip of
+a drop; routes could cross never-seen strips. Fixed (re-review pending). Not measured on the Jetson: tick gaps while planning, loop rate
+with the map on. Even so: no stairs, docks or pits reachable in the trial area.
+Simulator with SONIC walking (not the robot): most trials ended on the 20 deg tilt limit within a few metres. Walking with click-to-go
+commands is NOT validated; first trial at G1_GOAL_SPEED=0.35, short goals, someone on the remote.
+
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.

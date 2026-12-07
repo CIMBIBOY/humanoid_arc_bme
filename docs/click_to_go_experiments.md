@@ -213,3 +213,8 @@ Seeds 1000-1039 and 3000-3039, yaw gain 0.6 / 0.35: 40, 39 / 39, 40 of 40 reache
 Short rooms: 38/40 static, 38/40 dropped box. Found: robot near an obstacle -> map check rejected every new route (3 of 40 runs gave up).
 ## rn1-rn4 (2026-12-07): robot click-to-go with SONIC in Isaac: HARNESS INVALID (rn1 armed too soon and fell; rn2-3 0.2 m/s limits file;
 rn4 control loop ran at 2 Hz sim time). No navigation conclusion from them.
+
+## rn5 (2026-12-07): robot click-to-go + SONIC in Isaac, 20 Hz control, 0.5 m/s, routes box1/drop/boxes x2 (6 trials). 0 reached.
+5 disarmed on the 20 deg tilt limit after 0.35-3.3 m (best: 3.3 m walked, 0.8 m from goal, closest 0.42 m to anything); 1 "localisation
+jumped" (closest 0.18 m). Commands swung to +-0.5 rad/s. Run beside a CPU-heavy review (timing noisy). Not a box-avoidance verdict.
+## robot patch 9 (2026-12-07): fixes after review. 2D sim: short rooms 40/40 and 40/40; long (seeds 1000-1039) 39/40, no hits.
