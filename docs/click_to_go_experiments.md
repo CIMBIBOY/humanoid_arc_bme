@@ -229,3 +229,11 @@ Next: rn7 = the same with no sensor rendering (--ghost-lidar: lidar points from 
 LowState age 8-13 ms (60-80 with rendering). 70 % of samples had forward command < 0.3 (stop-and-go); paths wavy. Plot gates/rn7_traj.png.
 Lidar is ideal geometry, pose = truth + noise: says nothing about real sensing. One tilt trip during a start (retried).
 ## robot patch 10 (2026-12-07): 2D sim after it: short 40/40, 40/40; long 157/160, no hits (smallest clearance 0.29 m in one dropped-box room).
+
+## rn8 / rn9 (2026-12-07): robot click-to-go + SONIC, no sensor rendering
+rn8 (patch 10, 0.5 m/s, box1/drop x3): 6/6 reached, closest 0.28-0.38 m, 17-52 s, walked 4-9 m; two tilt trips, both during start retries.
+rn9 (patch 11 code, 0.35 m/s): two boxes 3/3 (closest 0.39 m); through the 0.86 m door 0/3: stands 0.7 m before it, "map has not seen a way".
+Plots gates/rn8_traj.png, rn9_traj.png: paths weave and stop-and-go.
+## 2D doorway test (scripts/sim2d_door.py, 20 runs): pose noise 2 cm / 0.02 rad: 0.86 m 0/20, 1.0 m 7-9/20, 1.2 m 20/20 (edge margin
+0.3 or 0.45 alike). No pose noise: 0.86 m 15/20, 1.0 m 20/20. -> noisy voxels accumulate and close the door.
+## robot patch 11: 2D short 40/40, 40/40; long 154/160, no hits, closest 0.34 m.

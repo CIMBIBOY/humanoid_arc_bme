@@ -1,0 +1,166 @@
+diff --git a/humanoid_arc_bme/onboard/runtime/planner2d.py b/humanoid_arc_bme/onboard/runtime/planner2d.py
+index b33ac73..5068ea3 100644
+--- a/humanoid_arc_bme/onboard/runtime/planner2d.py
++++ b/humanoid_arc_bme/onboard/runtime/planner2d.py
+@@ -38,7 +38,7 @@ def floor_height(z: np.ndarray, near: np.ndarray, voxel: float) -> float:
+ 
+ 
+ def grid_from_voxels(idx: np.ndarray, voxel: float, start, goal, stamps=None, now=None, recent_s: float = float("inf"), z_min: float = 0.15,
+-                     z_max: float = 1.30, margin_m: float = 3.0):
++                     z_max: float = 1.30, margin_m: float = 3.0, pits: bool = False):
+     """(occupied, known, origin cell) of a window holding start and goal. With stamps, only voxels seen in the last `recent_s`
+     are obstacles; the default keeps every voxel (a wall hidden for a while must not become free): clear the map after people walked by."""
+     lo = np.floor((np.minimum(start, goal) - margin_m) / voxel).astype(np.int64)
+@@ -66,7 +66,7 @@ def grid_from_voxels(idx: np.ndarray, voxel: float, start, goal, stamps=None, no
+     low = z - floor <= -z_min
+     below[ij[low, 0], ij[low, 1]] = True
+     known &= ~below | seen
+-    return occ, known, lo
++    return (occ, known, lo, below & ~seen) if pits else (occ, known, lo)
+ 
+ 
+ def _mark(occ: np.ndarray, lo, voxel: float, extra_xy) -> None:
+@@ -181,7 +181,9 @@ def _blind_patch(known: np.ndarray, at: tuple, radius_cells: float) -> np.ndarra
+     xx, yy = np.ogrid[:sub.shape[0], :sub.shape[1]]
+     d = np.hypot(xx - (at[0] - x0), yy - (at[1] - y0))
+     sub = sub & (d <= radius_cells)
+-    patch = sub & (d <= 1.0)                                # seed: the robot's own spot unseen; floor seen under it = no exemption
++    if sub[d <= 4.0].sum() <= 0.6 * (d <= 4.0).sum():       # the feet are mostly on SEEN floor: no exemption (e.g. standing at a lip)
++        return out
++    patch = sub & (d <= 1.0)
+     while True:
+         more = _grow(patch, 1.5) & sub
+         if (more == patch).all():
+@@ -192,7 +194,7 @@ def _blind_patch(known: np.ndarray, at: tuple, radius_cells: float) -> np.ndarra
+ 
+ 
+ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, max_goal_m: float = 30.0, stamps=None, now=None,
+-         extra_xy=None, blind_m: float = 1.2, partial: bool = False, origin=None, edge_m: float = 0.3) -> list:
++         extra_xy=None, blind_m: float = 1.2, partial: bool = False, origin=None, edge_m: float = 0.45) -> list:
+     """[(x, y), ...] from start to goal (odom metres)."""
+     start, goal = np.asarray(start, float), np.asarray(goal, float)
+     dist = float(np.linalg.norm(goal - start))
+@@ -201,7 +203,7 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
+     if dist > max_goal_m:
+         raise ValueError(f"the goal is farther than {max_goal_m:.0f} m")
+     # a part route may have to go round something: look further to the sides
+-    occ, known, lo = grid_from_voxels(idx, voxel, start, goal, stamps, now, margin_m=6.0 if partial else 3.0)
++    occ, known, lo, pit = grid_from_voxels(idx, voxel, start, goal, stamps, now, margin_m=6.0 if partial else 3.0, pits=True)
+     _mark(occ, lo, voxel, extra_xy)
+     s = tuple((np.floor(start / voxel).astype(np.int64) - lo).tolist())
+     g = tuple((np.floor(goal / voxel).astype(np.int64) - lo).tolist())
+@@ -220,6 +222,7 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
+     blind = _blind_patch(known, o, blind_m / voxel)
+     if origin is not None:
+         blind |= _blind_patch(known, s, 0.5 / voxel)
++    blind &= ~pit
+     # the margin is measured from unseen floor OUTSIDE the blind patch; the patch itself is passable
+     blocked |= _grow(~known & ~blind, edge_m / voxel)
+     blocked &= ~(from_start <= 0.25) | _grow(occ, 0.25 / voxel)
+@@ -232,7 +235,7 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
+         r = int(0.4 / voxel)
+         way = np.isfinite(onward[max(0, s[0] - r):s[0] + r + 1, max(0, s[1] - r):s[1] + r + 1]).any()
+     if partial and way:
+-        unseen = ~known & ~blind & ~_grow(occ, 0.2 / voxel)                # the same test that blocks the route
++        unseen = ~known & ~blind & ~_grow(occ, 0.4 / voxel)                # (the strip right behind a seen wall is not a way on)
+         edge = known & ~blocked & _grow(unseen, (edge_m + 0.3) / voxel)    # ENDS on seen floor, never creeps on into the unseen
+     cells, complete = _astar(blocked, cost, s, g, edge, onward, min_cells=1.0 / voxel)
+     if not complete:
+@@ -268,7 +271,7 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
+ def plan(idx, voxel, start, goal, wide_m: float = 0.45, **kw) -> list:
+     """A route that stays `wide_m` from obstacles; where none does (a door, a gap between boxes), _plan's own 0.35 m."""
+     try:
+-        route = _plan(idx, voxel, start, goal, **{**kw, "inflate_m": wide_m, "edge_m": 0.45})
++        route = _plan(idx, voxel, start, goal, **{**kw, "inflate_m": wide_m})
+         if not route.partial:
+             return route
+     except ValueError:
+diff --git a/scripts/sim2d_door.py b/scripts/sim2d_door.py
+new file mode 100644
+index 0000000..87e3a5c
+--- /dev/null
++++ b/scripts/sim2d_door.py
+@@ -0,0 +1,54 @@
++"""Click-to-go through a doorway into a room the map has not seen (robot code, 2D sim, see sim2d_click_to_go.py).
++
++    python3 scripts/sim2d_door.py [--runs 20] [--width 0.86]
++"""
++
++from __future__ import annotations
++
++import argparse
++import math
++import sys
++from collections import Counter
++from pathlib import Path
++
++import numpy as np
++
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import sim2d_click_to_go as S  # noqa: E402
++
++
++def run(seed, width):
++    rng = np.random.default_rng(seed)
++    y0, y1 = 5.0 - width / 2, 5.0 + width / 2
++    segs = S.box(4.0, 3.0, 8.0, 6.0) + [(3.5, 0.0, 3.5, y0, 2.4), (3.5, y1, 3.5, 6.0, 2.4)]
++    start, goal = np.array([rng.uniform(5.5, 7.0), rng.uniform(1.2, 2.5)]), np.array([1.5, rng.uniform(2.5, 4.5)])
++    sim = S.Sim(segs, start, rng.uniform(-math.pi, math.pi), rng)
++    for _ in range(40):
++        sim.t += 0.05
++        sim.sense()
++        sim.localise()
++    try:
++        sim.nav.start_goal(sim.nav.plan_goal([tuple(goal)]))
++    except ValueError as e:
++        return "refused: " + str(e), math.inf
++    low = math.inf
++    for k in range(int(150 / 0.05)):
++        sim.step(k)
++        low = min(low, S.clearance(sim.segs, sim.p))
++        st = sim.nav.status()
++        if low < S.BODY_RADIUS - 0.05:
++            return "COLLISION", low
++        if st["state"] == "SUCCEEDED" and not st.get("partial"):
++            return "reached", low
++        if st["goal_stopped"] and not st["goal_stopped"].startswith("waiting"):
++            return "stopped: " + st["goal_stopped"], low
++    return "timeout", low
++
++
++if __name__ == "__main__":
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--runs", type=int, default=20)
++    ap.add_argument("--width", type=float, default=0.86)
++    a = ap.parse_args()
++    res = [run(i, a.width) for i in range(a.runs)]
++    print(f"== door {a.width} m:", dict(Counter(r[0] for r in res)), f"closest {min(r[1] for r in res):.2f} m")
+diff --git a/tests/onboard/test_click_to_go.py b/tests/onboard/test_click_to_go.py
+index 48044cf..67c2325 100644
+--- a/tests/onboard/test_click_to_go.py
++++ b/tests/onboard/test_click_to_go.py
+@@ -320,3 +320,24 @@ def test_the_blind_disc_at_the_feet_is_still_passable():
+     cells = [c for c in _floor(-2, 6) if math.hypot(c[0] * V, c[1] * V) > 1.0]    # nothing seen within 1 m of the robot
+     route = plan(np.array(cells, dtype=np.int32), V, (0.0, 0.0), (4.0, 0.0), partial=True)
+     assert not route.partial and route[-1] == (4.0, 0.0)
++
++
++@pytest.mark.parametrize("back", [0.02, 0.05, 0.09])
++def test_standing_at_the_lip_does_not_cross(back):
++    idx = np.array(_floor(-1, 2) + _floor(2.8, 6), dtype=np.int32)
++    try:
++        route = plan(idx, V, (2.0 - back, 0.0), (5.0, 0.0), partial=True)
++    except ValueError:
++        return
++    assert max(x for x, _y in route) <= 2.05, route
++
++
++def test_a_pit_touching_the_blind_disc_is_not_crossed():
++    cells = [c for c in _floor(-2, 6) if math.hypot(c[0] * V, c[1] * V) > 1.0 and not 0.6 <= c[0] * V < 1.1]
++    cells += _floor(0.6, 1.1, z=-8)
++    try:
++        route = plan(np.array(cells, dtype=np.int32), V, (0.0, 0.0), (4.0, 0.0), partial=True)
++    except ValueError:
++        return
++    dense = [np.array(a) + (np.array(b) - a) * t for a, b in zip(route[:-1], route[1:]) for t in np.linspace(0, 1, 100)]
++    assert not any(0.65 < p[0] < 1.05 and abs(p[1]) < 2.8 for p in dense), route

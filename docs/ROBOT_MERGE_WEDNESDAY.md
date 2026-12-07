@@ -127,5 +127,11 @@ flat out to the goal distance (a 0.5 degree tilt can refuse a 20 m goal). Log co
 Isaac with SONIC walking, sensor rendering off, lidar points from geometry (rn7, patch 9 code, 0.35 m/s): 6/6 goals reached, box in
 the way or dropped mid-walk, closest 0.39 m, tilt max 14 deg. Paths wavy and stop-and-go.
 
+## 13. `deploy/robot_patches/robot_patch11_drop_edge_fixes.patch` (after patch 10; apply 1 to 11)
+Drop-related findings of the patch 10 check: no crossing from the lip; a pit touching the lidar's blind disc is not crossed; 45 cm back
+from unseen floor on part routes too. Conditions of section 12 stay. NOT reviewed again.
+**Doorways: do not send click-to-go through a door narrower than 1.2 m.** 2D sim with pose noise: 0.86 m 0/20, 1.0 m about half,
+1.2 m 20/20; in Isaac the 0.86 m door failed 3/3. Cause: noisy points stay in the map and narrow the opening.
+
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.
