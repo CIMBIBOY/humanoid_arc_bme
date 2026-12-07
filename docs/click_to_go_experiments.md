@@ -171,3 +171,10 @@ Same replay as gR3 (8 recorded c2g command streams x 2, kitchen scene, deploy re
 - gX50, 80 ms every 0.5 s (the full-role sensor-frame rate): 5 of 16 fell; 4 of them 5.9, 6.4, 6.8, 9.4 s into the run (during the walk, the same 3-9 s window as the c2g tilt trips), 1 at 0.1 s. Tilt max of the survivors 8.0-39.9 deg.
 - Real robot LowState age (2026-12-02 console, 651 samples): median 2.3 ms, max 3.1 ms; c2g sim 62-80 ms.
 Conclusion: periodic 80 ms physics stalls reproduce the c2g failure pattern (fall rate 5/16 = 31%, in the window 3-9 s after the walk start) in a setup where the same commands never fell. The tilt trips in the c2g runs are a simulator artifact of the sensor-frame stalls, not a fault of the walking commands, the follower or the safety layer. The real robot does not have these stalls. Not yet done: a c2g run with the stalls removed (sensors rendered in a separate process or at a lower rate) to show the plain-route success rate rises.
+
+### pS10 / pS05: plain route (c1) with fewer sensor frames = fewer physics stalls (run 2026-12-02, read 2026-12-07)
+`c2g_sim --sensor-hz` (default 2.0), 10 trials each, current sim yaml, video off.
+- 2.0 Hz (p85, earlier, not interleaved): 2/10 reached, 3 tilt/fall.
+- 1.0 Hz (pS10): 3/10 reached (2 strict); 2 tilt trips, 2 "disarmed: path seg" (cause not read yet), 2 "no room to turn", 1 touched furniture/wall.
+- 0.5 Hz (pS05): 7/10 reached (4 strict, 3 ended 0.33-0.37 m from the goal); 1 tilt trip, 2 "no room to turn".
+Reading: fits the stall explanation (fewer stalls, fewer tilt trips, more arrivals), NOT conclusive: 10 trials per setting, the 2 Hz arm was a different day, and p63 once reached 5/10 at 2 Hz. 0.5 Hz also slows the sensing the navigation gets. Next: interleaved 20 vs 20.

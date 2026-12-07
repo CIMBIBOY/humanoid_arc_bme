@@ -184,6 +184,25 @@ class ZmqPubTransport:
         self._sock.close(0)
 
 
+def check_walk_mode(walk_mode, limits=None, allow_walk_mode_2: bool = False) -> None:
+    """Refuse a planner walk mode that the speed limits cannot serve (ValueError). Only 1 (slow walk), 2 (walk) and "auto": RUN (3, from
+    2.5 m/s: far beyond what the obstacle guard can stop) and the posture / boxing / crawling modes are not offered."""
+    if walk_mode not in (MODE_SLOW_WALK, MODE_WALK, "auto"):
+        raise ValueError("walk_mode: 1 (slow walk, 0.1-0.8 m/s), 2 (walk, 0.8-2.5 m/s) or 'auto'")
+    if limits is not None and walk_mode in (MODE_SLOW_WALK, MODE_WALK):
+        vx_cap = float(limits.base_vel_max[0])
+        lo, hi = MODE_SPEED_RANGE[walk_mode]
+        if walk_mode == MODE_WALK and vx_cap < lo:
+            raise ValueError(f"walk_mode 2 (SONIC WALK, {lo}-{hi} m/s) with a vx cap of {vx_cap} m/s: every command is below the mode's "
+                             "range and the robot will not move; use walk_mode 1 (or auto)")
+        if walk_mode == MODE_SLOW_WALK and vx_cap > hi:
+            raise ValueError(f"walk_mode 1 (SONIC SLOW_WALK, {lo}-{hi} m/s) with a vx cap of {vx_cap} m/s: commands above {hi} m/s are "
+                             "outside the mode's range; cap vx at <= 0.8 or use walk_mode auto")
+    if walk_mode == "auto" and limits is not None and float(limits.base_vel_max[0]) > MODE_SPEED_RANGE[1][1] and not allow_walk_mode_2:
+        raise ValueError("walk_mode auto with a vx cap above 0.8 m/s would select SONIC WALK (up to 2.5 m/s): set allow_walk_mode_2 "
+                         "explicitly or cap vx at <= 0.8")
+
+
 class GrootPlannerController(Controller):
     name = "groot"
     _message_builder = staticmethod(build_planner_message)   # simulation subclasses may swap in isaac/planner_extras.py; the robot never does
@@ -214,20 +233,8 @@ class GrootPlannerController(Controller):
             raise ValueError("send_hz >= 5 (the deploy resets to IDLE after 1 s and uses each planner message once)")
         if not (0 < step_deadline_s <= 0.5):
             raise ValueError("0 < step_deadline_s <= 0.5 s (well under the deploy's 1 s PLANNER_TIMEOUT)")
-        if walk_mode not in (MODE_SLOW_WALK, MODE_WALK, "auto"):
-            raise ValueError("walk_mode: 1 (slow walk, 0.1-0.8 m/s), 2 (walk, 0.8-2.5 m/s) or 'auto'")
-        if limits is not None and walk_mode in (MODE_SLOW_WALK, MODE_WALK):
-            vx_cap = float(limits.base_vel_max[0])
-            lo, hi = MODE_SPEED_RANGE[walk_mode]
-            if walk_mode == MODE_WALK and vx_cap < lo:
-                raise ValueError(f"walk_mode 2 (SONIC WALK, {lo}-{hi} m/s) with a vx cap of {vx_cap} m/s: every command is below the mode's "
-                                 "range and the robot will not move; use walk_mode 1 (or auto)")
-            if walk_mode == MODE_SLOW_WALK and vx_cap > hi:
-                raise ValueError(f"walk_mode 1 (SONIC SLOW_WALK, {lo}-{hi} m/s) with a vx cap of {vx_cap} m/s: commands above {hi} m/s are "
-                                 "outside the mode's range; cap vx at <= 0.8 or use walk_mode auto")
-        if walk_mode == "auto" and limits is not None and float(limits.base_vel_max[0]) > MODE_SPEED_RANGE[1][1] and not allow_walk_mode_2:
-            raise ValueError("walk_mode auto with a vx cap above 0.8 m/s would select SONIC WALK (up to 2.5 m/s): set allow_walk_mode_2 "
-                             "explicitly or cap vx at <= 0.8")
+        self._mode_limits, self._allow_walk_mode_2 = limits, bool(allow_walk_mode_2)
+        check_walk_mode(walk_mode, limits, allow_walk_mode_2)
         self._auto_mode, self._auto_since = MODE_SLOW_WALK, -math.inf
         # FACING REFERENCE (safety review BLOCKER-1): the deploy's planner facing is ABSOLUTE in the heading frame it fixed when the policy was
         # first started, and our layer never stops the policy, so the frame survives our STOP / re-arm / serve restarts. self.yaw is the
@@ -371,6 +378,14 @@ class GrootPlannerController(Controller):
         lo, hi = MODE_SPEED_RANGE[mode]
         speed = min(v, hi) if mode == MODE_SLOW_WALK else max(min(v, hi), lo)   # dead band below min_walk_speed (never raised), mode range
         return self._message_builder(mode, movement, self._facing(), speed, -1.0, **self._optional())
+
+    def set_walk_mode(self, walk_mode) -> None:
+        """Change the planner walk mode (the runtime calls this only while disarmed). Same checks as the constructor."""
+        check_walk_mode(walk_mode, self._mode_limits, self._allow_walk_mode_2)
+        if walk_mode == MODE_WALK and not self._allow_walk_mode_2:        # the live switch only: a config file is a deliberate choice
+            raise ValueError("walk_mode 2 (SONIC WALK) sends at least 0.8 m/s even for a smaller command: set allow_walk_mode_2 explicitly")
+        self.walk_mode = walk_mode
+        self._auto_mode, self._auto_since = MODE_SLOW_WALK, -math.inf
 
     def _mode_for(self, v: float) -> int:
         """The planner mode for speed v: the configured one, or (walk_mode "auto") 1 below 0.8 / 2 from 0.8 m/s with hysteresis

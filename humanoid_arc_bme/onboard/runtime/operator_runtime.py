@@ -199,6 +199,21 @@ class OperatorRuntime:
     def controller_names(self) -> list[str]:
         return list(self._factories)
 
+    def set_walk_mode(self, mode) -> tuple[bool, str]:
+        """Slow walk (1) / walk (2) / "auto" of the selected controller. Only while disarmed; the controller checks the speed limits."""
+        with self.lock:
+            if self.sup.armed:
+                return False, "disarm first"
+            fn = getattr(self.controller, "set_walk_mode", None)
+            if fn is None:
+                return False, "this controller has no walk modes"
+            try:
+                fn(mode)
+            except ValueError as e:
+                return False, str(e)
+        self._log_event("walk_mode", {"mode": mode})
+        return True, "ok"
+
     def select_controller(self, name: str) -> tuple[bool, str]:
         with self.lock:
             if self.sup.armed:

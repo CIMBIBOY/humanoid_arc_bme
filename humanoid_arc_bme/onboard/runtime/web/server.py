@@ -186,6 +186,12 @@ class WebApp:
         if path == "/api/controller":
             ok, why = rt.select_controller(str(p.get("name", "")))
             return self._json({"ok": ok, "reason": why}, 200 if ok else 409)
+        if path == "/api/walk_mode":
+            m = p.get("mode")
+            if m != "auto" and type(m) is not int:
+                return self._json({"ok": False, "reason": "mode: 1, 2 or \"auto\""}, 400)
+            ok, why = rt.set_walk_mode(m)
+            return self._json({"ok": ok, "reason": why}, 200 if ok else 409)
         if path == "/api/release_vendor":
             ok, why = rt.release_vendor(str(p.get("text", "")))
             return self._json({"ok": ok, "reason": why}, 200 if ok else 409)

@@ -382,6 +382,9 @@ class ObstacleStage:
         held = {d: round(max(0.0, m["d0"] - m["travel"]), 3) for d, m in self._mem.items()}
         self._mem.clear()
         self._cand.clear()
+        source_clear = getattr(self.distance, "clear_memory", None)      # a source with its own memory (nav/footprint_guard)
+        if callable(source_clear):
+            source_clear()
         return held
 
     def _integrate(self, cmd_out) -> None:
