@@ -197,3 +197,10 @@ Seeds 500-559, yaw gain 0.35: static 46/46, dropped box 45/46 (14 refused). No c
 ## map CPU (2026-12-07, dev PC, robot_tree runtime/mapview.py, 20000-point synthetic scans, 13k-voxel map)
 add_scan 7.8 -> 2.3 ms CPU (packed-integer de-duplication instead of np.unique(axis=0), which was ~6 of the 7.8 ms). A 50 Hz thread beside
 it: max wake-up lateness 7.8 -> 1.3 ms (idle 0.4). Same voxels (test). Not measured on the Jetson.
+
+## ctg2d-long (2026-12-07): long box routes, 2D kinematic sim (robot_tree/scripts/sim2d_long.py): 18 x 10 m, goal 14 m, 10 boxes + 3 dropped on the route
+No gait/balance/drift. Start state: long goals were all refused (goal not mapped yet) -> partial routes. Then 17/20, 35 % of the time standing
+(turning on the spot 22 %, rotating below the dead band 10 %, ramp 8 %). Tuned on seeds 0-19; validated on seeds 1000-1039 (yaw gain 0.6 / 0.35):
+old tuning 35/33 of 40 (73/85 s); new 0.35 m/s 38/38 (72/88 s); new 0.5 m/s 38/37 (56/74 s). No hits; closest 0.32 m (body radius 0.25).
+New tuning: clearance 0.45 with 0.35 fallback, align_enter 0.8, rotate_min_angle 1.3, corner_radius 0.5, speed kept through replans.
+Short rooms after it: 40/40 static, 39/40 dropped box; 60/60 and 56/60 (yaw gain 0.35); no up-front refusals any more.
