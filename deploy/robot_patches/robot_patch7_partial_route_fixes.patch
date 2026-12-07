@@ -1,0 +1,131 @@
+diff --git a/humanoid_arc_bme/onboard/runtime/path_follow.py b/humanoid_arc_bme/onboard/runtime/path_follow.py
+index 141cb1d..b8b458d 100644
+--- a/humanoid_arc_bme/onboard/runtime/path_follow.py
++++ b/humanoid_arc_bme/onboard/runtime/path_follow.py
+@@ -29,7 +29,11 @@ GOAL_LIMITS = {"v_fwd_max": 0.35, "v_back_max": 0.33, "v_min": 0.31, "wz_max": 0
+ # how it takes corners: heading error that makes it stop and turn (at a segment start / while tracking), and how much corners are rounded
+ TUNE = {"align_enter": 0.8, "rotate_min_angle": 1.3, "corner_radius": 0.5}
+ # faster goals, off by default: G1_GOAL_SPEED=0.5 (m/s). Never above 0.5; the operator limits file still clips.
+-GOAL_LIMITS["v_fwd_max"] = min(0.5, max(GOAL_LIMITS["v_fwd_max"], float(os.environ.get("G1_GOAL_SPEED", "0") or 0)))
++try:
++    _speed = float(os.environ.get("G1_GOAL_SPEED") or 0)
++except ValueError:
++    _speed = 0.0                                              # "0,5" and the like: stay slow, do not stop serve from starting
++GOAL_LIMITS["v_fwd_max"] = min(0.5, max(GOAL_LIMITS["v_fwd_max"], _speed))
+ if GOAL_LIMITS["v_fwd_max"] > 0.35:
+     GOAL_LIMITS["wz_max"] = 0.5
+ GOAL_START_S = 60.0                      # a goal not started within this is dropped
+@@ -119,7 +123,12 @@ class NavSessionAdapter:
+         fix = self._fresh_fix()
+         if fix is None:
+             raise ValueError("no fresh localisation pose")
+-        old = self.s.follower if self._active and self.goal_path is not None and not self._pending else None
++        old = self.s.follower if self._active and self.goal_path is not None and not self._pending and not self.hold_route else None
++        walking = (old is not None and old.state == "TRACK" and old._last_t is not None and self.clock() - old._last_t < 0.2
++                   and len(path) > 1)             # (read BEFORE stop(), which changes the state)
++        if walking:                               # and only when the new route starts roughly the way the robot is heading
++            err = math.atan2(path[1][1] - path[0][1], path[1][0] - path[0][0]) - fix[3]
++            walking = abs((err + math.pi) % (2 * math.pi) - math.pi) < TUNE["align_enter"]
+         if self._relative_session is None:
+             self._relative_session = self.s
+         self.s.stop()
+@@ -130,7 +139,7 @@ class NavSessionAdapter:
+                             use_imu_yaw=False,
+                             config=FollowerConfig(align_enter=TUNE["align_enter"], align_exit=0.15, blocked_timeout_s=60.0, v_creep=slow))
+         self.s.external_pose(*fix)
+-        if old is not None and old.state == "TRACK":      # keep walking through a replan instead of ramping up from zero again
++        if walking:                                       # keep walking through a replan instead of ramping up from zero again
+             self.s.follower.shaper.vx, self.s.follower.shaper.wz, self.s.follower._last_t = old.shaper.vx, old.shaper.wz, old._last_t
+         self.partial = getattr(path, "partial", False)
+         self.loaded = self.s.load({"waypoints": [list(p) for p in path], "frame": "odom", "smoothing": "corner", "corner_radius": TUNE["corner_radius"]})
+@@ -243,7 +252,7 @@ class NavSessionAdapter:
+         if f.state == "SUCCEEDED":
+             return not self.partial
+         if len(self.goals) == 1 and math.dist((self.fix[1], self.fix[2]), self.goals[0]) <= GOAL_LIMITS["goal_pos_tol"]:
+-            f.state, f.reason = "SUCCEEDED", ""
++            f.state, f.reason, self.partial = "SUCCEEDED", "", False
+             return True
+         return False
+ 
+diff --git a/humanoid_arc_bme/onboard/runtime/planner2d.py b/humanoid_arc_bme/onboard/runtime/planner2d.py
+index 8244755..c3e92a1 100644
+--- a/humanoid_arc_bme/onboard/runtime/planner2d.py
++++ b/humanoid_arc_bme/onboard/runtime/planner2d.py
+@@ -162,9 +162,11 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
+     cost = np.ones(occ.shape)
+     cells, complete = _astar(blocked, cost, s, g)
+     if not complete:
+-        end = cells[-1]
+-        gain = (math.dist(s, g) - math.dist(end, g)) * voxel
+-        if not partial or gain < 1.0:
++        # a part route is only for a goal the map has not seen, and it ENDS on seen floor (never creeps on into the unseen)
++        while len(cells) > 1 and not known[cells[-1]]:
++            cells.pop()
++        gain = (math.dist(s, g) - math.dist(cells[-1], g)) * voxel
++        if not partial or known[g] or gain < 1.0:
+             raise ValueError("no route to the goal in the map" if known[g] else "the map has not seen a way toward the goal yet")
+     keep = [0]
+     while keep[-1] < len(cells) - 1:
+diff --git a/scripts/sim2d_click_to_go.py b/scripts/sim2d_click_to_go.py
+index 6d78d1d..7b9fd86 100644
+--- a/scripts/sim2d_click_to_go.py
++++ b/scripts/sim2d_click_to_go.py
+@@ -161,7 +161,7 @@ def run_one(seed, scenario, verbose=False):
+         if low < BODY_RADIUS - 0.05:
+             out = "COLLISION"
+             break
+-        if st["state"] == "SUCCEEDED":
++        if st["state"] == "SUCCEEDED" and not st.get("partial"):
+             out = "reached"
+             break
+         if st["goal_stopped"] and not st["goal_stopped"].startswith("waiting"):
+diff --git a/scripts/sim2d_long.py b/scripts/sim2d_long.py
+index a80adaf..b3a20c4 100644
+--- a/scripts/sim2d_long.py
++++ b/scripts/sim2d_long.py
+@@ -72,7 +72,7 @@ def run(seed, n_static, n_drop, verbose=False):
+         if low < S.BODY_RADIUS - 0.05:
+             out = "COLLISION"
+             break
+-        if st["state"] == "SUCCEEDED":
++        if st["state"] == "SUCCEEDED" and not st.get("partial"):
+             out = "reached"
+             break
+         if st["goal_stopped"] and not st["goal_stopped"].startswith("waiting"):
+diff --git a/tests/onboard/test_click_to_go.py b/tests/onboard/test_click_to_go.py
+index edd9f4e..03b576a 100644
+--- a/tests/onboard/test_click_to_go.py
++++ b/tests/onboard/test_click_to_go.py
+@@ -223,3 +223,32 @@ def test_a_gap_too_narrow_for_the_wide_clearance_is_still_used():
+     wall = [(15, j, k) for j in range(-15, 15) if not -4 <= j <= 3 for k in range(3, 10)]          # a 0.8 m door
+     route = plan(np.array(floor + wall, dtype=np.int32), 0.1, (0.0, 0.0), (3.0, 0.0))
+     assert not route.partial and route[-1] == (3.0, 0.0)
++
++
++def test_part_route_ends_on_seen_floor_and_never_serves_a_seen_goal():
++    from humanoid_arc_bme.onboard.runtime.planner2d import plan
++
++    floor = [(i, j, 0) for i in range(-10, 20) for j in range(-15, 15)]                      # seen to x = 2 m
++    far = [(i, j, 0) for i in range(60, 80) for j in range(-15, 15)]                         # and again from 6 m: a gap between
++    with pytest.raises(ValueError):                                                          # the goal is seen, no way to it
++        plan(np.array(floor + far, dtype=np.int32), 0.1, (0.0, 0.0), (7.0, 0.0), partial=True)
++    at = (0.0, 0.0)
++    for _ in range(6):                                                                        # re-planning from the end never creeps on
++        try:
++            at = plan(np.array(floor, dtype=np.int32), 0.1, at, (8.0, 0.0), partial=True)[-1]
++        except ValueError:
++            break
++    assert at[0] <= 2.2
++
++
++def test_speed_is_carried_through_a_replan_only_while_walking_that_way():
++    for goal, walks in (((3.5, 0.0), True), ((0.0, 3.0), False)):
++        r = Robot([])
++        r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
++        r.run(3.0)
++        assert r.nav.command(None)[0] > 0.3
++        r.nav.goals = [goal]
++        r.nav._load_route(r.nav.plan_goal([goal]))
++        r.t += 0.02
++        r.fix()
++        assert (r.nav.command(None)[0] > 0.3) is walks

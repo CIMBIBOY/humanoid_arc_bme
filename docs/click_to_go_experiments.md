@@ -204,3 +204,6 @@ No gait/balance/drift. Start state: long goals were all refused (goal not mapped
 old tuning 35/33 of 40 (73/85 s); new 0.35 m/s 38/38 (72/88 s); new 0.5 m/s 38/37 (56/74 s). No hits; closest 0.32 m (body radius 0.25).
 New tuning: clearance 0.45 with 0.35 fallback, align_enter 0.8, rotate_min_angle 1.3, corner_radius 0.5, speed kept through replans.
 Short rooms after it: 40/40 static, 39/40 dropped box; 60/60 and 56/60 (yaw gain 0.35); no up-front refusals any more.
+
+## ctg2d-long after review fixes (2026-12-07, robot patch 7), seeds 1000-1039, yaw gain 0.6 / 0.35
+0.35 m/s: 37/37 of 40 (71/88 s). 0.5 m/s: 37/37 of 40 (55/74 s). No hits. (The speed-through-replan change of patch 6 had never run: fixed.)

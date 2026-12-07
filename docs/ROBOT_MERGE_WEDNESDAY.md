@@ -91,8 +91,15 @@ is released); after any DLIO restart send the goal again.
 ## 8. Long routes and boxes: `deploy/robot_patches/robot_patch6_long_routes.patch` (after patch 5)
 Routes keep 45 cm from obstacles (35 cm where nothing wider fits); gentler turn thresholds; keeps walking through a replan; a goal the
 map has not reached yet (up to 30 m) gets a partial route, extended while walking; the limit of 15 replans now counts since the last metre
-of progress. Speed stays 0.31-0.35 m/s unless `G1_GOAL_SPEED=0.5` is set when serving (do that only after the slow trial went well).
+of progress. Speed stays 0.31-0.35 m/s unless `G1_GOAL_SPEED=0.5` is set when serving (see section 9: not before stopping distance is measured).
 2D simulator only. For the first trial the rules of section 5 stand: goals 1-2 m, in view.
+
+## 9. `deploy/robot_patches/robot_patch7_partial_route_fixes.patch` (ALWAYS with patch 6, never patch 6 alone)
+A Sonnet review of patch 6: a part route could creep across floor the map had never seen (drop, hole), and the speed carry never ran.
+Fixed: part routes only for goals the map has not seen, ending on seen floor. These fixes were not reviewed again. Review verdict for the
+first short trial: GO with G1_GOAL_SPEED unset, goals on clearly mapped floor, release HOLD if the page says "part of the way".
+NO on the real robot for long part-route goals until re-reviewed, and NO for 0.5 m/s until stopping distance is measured. G1_GOAL_SPEED
+also does nothing in the container as deployed (deploy/go.sh passes only G1_NO_MAP), and it needs limits with wz 0.5 (g1_limits_today).
 
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.
