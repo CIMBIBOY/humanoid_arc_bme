@@ -237,3 +237,14 @@ Plots gates/rn8_traj.png, rn9_traj.png: paths weave and stop-and-go.
 ## 2D doorway test (scripts/sim2d_door.py, 20 runs): pose noise 2 cm / 0.02 rad: 0.86 m 0/20, 1.0 m 7-9/20, 1.2 m 20/20 (edge margin
 0.3 or 0.45 alike). No pose noise: 0.86 m 15/20, 1.0 m 20/20. -> noisy voxels accumulate and close the door.
 ## robot patch 11: 2D short 40/40, 40/40; long 154/160, no hits, closest 0.34 m.
+
+## rn10 / rn11 and robot patch 12 (steer for 0.4 s ahead), 2026-12-07/08
+rn10 (prediction, before the guard fix): 9/9. Then 2D short rooms 38/40, 39/40: with the guard holding the robot the prediction assumed it
+walked and it barely turned (rooms 25, 32). Fix: no prediction while blocked.
+rn11 (fixed code, 0.35 m/s, ghost lidar): 9/9; box1+drop mean 18 s, 4.4 m (rn7: 33 s, 5.9 m); boxes 18 s, 5.7 m (rn9: 32 s, 7.1 m);
+closest 0.34 m; 2 tilt trips (start retries). 2D after fix: short rooms 40/40 without delay; delay 0.5: room 32 still gives up;
+long 28-29/30, closest 0.20 once.
+## Gait sway (2026-12-08)
+Isaac gK2, constant straight command, root truth: +-4.6..6.7 cm at 0.5-0.75 Hz, forward speed pulses ~0..0.5 m/s.
+Real 2 Dec run 105217, leg kinematics + IMU at 9 Hz, cmd 0.47: +-5 cm at 0.8 Hz, forward 0.15..0.6 m/s. Method NOT validated: on Isaac
+logs (only 11 s of short, slightly turning stretches) it gave +-11 cm.

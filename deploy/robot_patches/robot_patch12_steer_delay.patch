@@ -1,0 +1,183 @@
+diff --git a/deploy/go.sh b/deploy/go.sh
+index f1c7392..318d0b6 100755
+--- a/deploy/go.sh
++++ b/deploy/go.sh
+@@ -28,7 +28,7 @@ SERVE=(--limits "${SONIC_LIMITS:-g1_limits_today.yaml}" --bind "${SONIC_BIND:-ta
+ [ "${SONIC_SENSORS-config/autonomy_lidar.yaml}" != "" ] && SERVE+=(--sensors "${SONIC_SENSORS-config/autonomy_lidar.yaml}")
+ if [ "${SONIC_GUARD:-1}" = 1 ]; then echo "Obstacle guard: ON"; else echo "!!! OBSTACLE GUARD OFF: nothing stops the robot at an obstacle except YOU !!!"; fi
+ echo "Starting the runtime."
+-docker run --rm $([ -t 0 ] && echo -it || echo -i) -e G1_NO_MAP=${G1_NO_MAP:-0} -e G1_GOAL_SPEED=${G1_GOAL_SPEED:-} --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
++docker run --rm $([ -t 0 ] && echo -it || echo -i) -e G1_NO_MAP=${G1_NO_MAP:-0} -e G1_GOAL_SPEED=${G1_GOAL_SPEED:-} -e G1_STEER_DELAY=${G1_STEER_DELAY:-} --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
+     -e LD_LIBRARY_PATH=/home/unitree/cyclonedds/install/lib -e CYCLONEDDS_HOME=/home/unitree/cyclonedds/install -v "$REPO:/work" -w /work -e PYTHONPATH=/work \
+     g1_slam:latest bash -lc '.venv/bin/python -m humanoid_arc_bme.onboard.runtime serve --io unitree --iface enP8p1s0 --camera none --groot \
+     "$@"' bash "${SERVE[@]}" "$@"
+diff --git a/deploy/sonic b/deploy/sonic
+index 602e67f..c760ae7 100755
+--- a/deploy/sonic
++++ b/deploy/sonic
+@@ -33,7 +33,7 @@ run() { if [ "$DRY" = 1 ]; then echo "+ $*"; else "$@"; fi; }
+ deploy_running() { pgrep -f g1_deploy_onnx_ref >/dev/null 2>&1; }
+ has_window() { tmux has-session -t "$SONIC_TMUX" 2>/dev/null && tmux list-windows -t "$SONIC_TMUX" -F '#W' | grep -qx "$1"; }
+ # environment for the tmux window: tmux windows do NOT inherit this shell's variables when the tmux server already runs
+-env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
++env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
+ open_window() {   # name, command
+     if tmux has-session -t "$SONIC_TMUX" 2>/dev/null; then run tmux new-window -t "$SONIC_TMUX" -n "$1" "$2"
+     else run tmux new-session -d -s "$SONIC_TMUX" -n "$1" "$2"; fi
+diff --git a/humanoid_arc_bme/onboard/runtime/path_follow.py b/humanoid_arc_bme/onboard/runtime/path_follow.py
+index 76e0e00..ab963d0 100644
+--- a/humanoid_arc_bme/onboard/runtime/path_follow.py
++++ b/humanoid_arc_bme/onboard/runtime/path_follow.py
+@@ -27,7 +27,10 @@ FIX_JUMP_M, FIX_JUMP_RAD = 0.3, 0.4
+ # idle), so navigation walks at 0.31-0.35 and needs a limits file with vx >= 0.35 (g1_limits_today.yaml); S1 still clamps downstream.
+ GOAL_LIMITS = {"v_fwd_max": 0.35, "v_back_max": 0.33, "v_min": 0.31, "wz_max": 0.45, "goal_pos_tol": 0.3}
+ # how it takes corners: heading error that makes it stop and turn (at a segment start / while tracking), and how much corners are rounded
+-TUNE = {"align_enter": 0.8, "rotate_min_angle": 1.3, "corner_radius": 0.5}
++TUNE = {"align_enter": 0.8, "rotate_min_angle": 1.3, "corner_radius": 0.5,
++        "min_lookahead": 0.3, "max_lookahead": 0.9, "slow_radius": 0.9,     # pure pursuit: aim point distance; turn radius below which it slows
++        "walk_floor": False,                                                  # never ask for a forward speed the robot would not step at
++        "predict_s": 0.4}                                                     # steer from where the robot will be after its response delay
+ GOAL_SPEED_MAX = 0.5
+ 
+ 
+@@ -45,7 +48,19 @@ def set_goal_speed(vx_limit: float = GOAL_SPEED_MAX, wz_limit: float = GOAL_SPEE
+     return v
+ 
+ 
++def set_steer_delay(env: str | None = None) -> float:
++    """How far ahead click-to-go steers (s): 0.4, or G1_STEER_DELAY (0 .. 0.6; 0 = off). Unreadable -> off."""
++    raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "0.4"
++    try:
++        s = float(raw)
++    except ValueError:
++        s = 0.0
++    TUNE["predict_s"] = min(0.6, s) if s > 0 else 0.0          # (nan and negative -> off)
++    return TUNE["predict_s"]
++
++
+ set_goal_speed()
++set_steer_delay()
+ GOAL_START_S = 60.0                      # a goal not started within this is dropped
+ MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 15, 1.5, 1.0, 60.0
+ PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
+@@ -79,6 +94,7 @@ class NavSessionAdapter:
+         self.partial = False             # the route ends short of the goal (the map has not got there yet)
+         self._mark = None                # where the replan count last started again
+         self.origin = None               # where the robot stood when the goal was sent
++        self._sent: list = []            # (time, vx, wz) asked for lately
+         self._walked, self._budget, self._at = 0.0, math.inf, None
+         self._last_held = 0.0
+         self.virtual: list = []          # (stamp, x, y): what the guard stopped for
+@@ -148,7 +164,9 @@ class NavSessionAdapter:
+         # the heading is localisation's, not the IMU's; turn on the spot before walking when more than 0.35 rad off
+         # never ask for less than walking speed on the way to a segment's end: the robot would stand there until the timeout
+         slow = GOAL_LIMITS["v_min"]
+-        self.s = NavSession(controller=RegulatedPurePursuit(approach_dist=0.01, min_approach_v=slow, rotate_min_angle=TUNE["rotate_min_angle"]), limits=NavLimits(**GOAL_LIMITS),
++        self.s = NavSession(controller=RegulatedPurePursuit(approach_dist=0.01, min_approach_v=slow, rotate_min_angle=TUNE["rotate_min_angle"],
++                                                        min_lookahead=TUNE["min_lookahead"], max_lookahead=TUNE["max_lookahead"],
++                                                        regulated_min_radius=TUNE["slow_radius"]), limits=NavLimits(**GOAL_LIMITS),
+                             use_imu_yaw=False,
+                             config=FollowerConfig(align_enter=TUNE["align_enter"], align_exit=0.15, blocked_timeout_s=60.0, v_creep=slow))
+         self.s.external_pose(*fix)
+@@ -174,6 +192,7 @@ class NavSessionAdapter:
+         self._loaded_at, self._started = self.clock(), False
+         self._last_held = self.clock()
+         self._mark, self._walked, self._at = None, 0.0, None
++        self._sent = []
+         self.origin = (self.fix[1], self.fix[2])
+         self._budget = TRAVEL_FACTOR * math.dist((self.fix[1], self.fix[2]), self.goals[-1]) + TRAVEL_EXTRA_M
+         return {**self.loaded, "points": len(path)}
+@@ -315,8 +334,24 @@ class NavSessionAdapter:
+         if self._pending:
+             self.s.start(now)
+             self._pending = False
++        if self.blocked_fn is not None and self.blocked_fn() is not None:
++            self._sent = []                       # the guard is holding the robot: what was asked for is not happening
++        if self.goal_path is not None and TUNE["predict_s"] > 0 and self.fix is not None:
++            # the robot answers late: replay what was asked in the last predict_s onto the newest fix
++            _t, x, y, yaw = self.fix
++            self._sent = [(t, v, w) for t, v, w in self._sent if now - t < TUNE["predict_s"]]
++            for i, (t, v, w) in enumerate(self._sent):
++                dt = (self._sent[i + 1][0] if i + 1 < len(self._sent) else now) - t
++                v = v if abs(v) >= 0.3 else 0.0
++                x, y, yaw = x + v * math.cos(yaw) * dt, y + v * math.sin(yaw) * dt, yaw + w * dt
++            self.s.external_pose(now, x, y, yaw)
+         c = self.s.tick(now, state)
+-        return (c.vx, c.vy, c.wz)
++        vx, vy, wz = c.vx, c.vy, c.wz
++        if self.goal_path is not None:
++            if TUNE["walk_floor"] and self.s.follower.state == "TRACK" and 0.05 < vx < GOAL_LIMITS["v_min"]:
++                vx = GOAL_LIMITS["v_min"]                         # (the obstacle stage runs after this and still caps or stops it)
++            self._sent.append((now, vx, wz))
++        return (vx, vy, wz)
+ 
+     def stop(self, reason: str = "") -> None:
+         self.partial, self.origin = False, None
+diff --git a/scripts/sim2d_click_to_go.py b/scripts/sim2d_click_to_go.py
+index 7b9fd86..62e9448 100644
+--- a/scripts/sim2d_click_to_go.py
++++ b/scripts/sim2d_click_to_go.py
+@@ -28,6 +28,8 @@ from humanoid_arc_bme.onboard.runtime.planner2d import connect  # noqa: E402
+ 
+ BODY_RADIUS = 0.25
+ YAW_GAIN = 0.6
++DELAY_S = 0.0                                   # extra pure delay before the robot reacts (SONIC in Isaac: about 0.4 s on top of the lag)
++RAMP = False                                    # the runtime's operator ramp (vx 0.5 m/s2, wz 1 rad/s2) between navigation and robot
+ MIN_WALK = 0.3                                  # config/robot_runtime.yaml groot.min_walk_speed
+ HEIGHTS = (0.3, 0.6, 0.9)
+ ANGLES = np.linspace(-math.pi, math.pi, 720, endpoint=False)
+@@ -82,6 +84,8 @@ class Sim:
+         self.segs, self.rng, self.gain = list(segs), rng, YAW_GAIN if yaw_gain is None else yaw_gain
+         self.t, self.p, self.yaw = 100.0, np.array(start, float), yaw
+         self.vx = self.wz = 0.0
++        self._rv = self._rw = 0.0
++        self._queue = []
+         self.frame = None
+         self.mv = MapView()
+         self.nav = NavSessionAdapter(NavSession(), clock=lambda: self.t)
+@@ -124,7 +128,14 @@ class Sim:
+         res = self.stage.apply(self.nav.command(None))
+         vx, _, wz = res.cmd
+         a = dt / 0.3                                                # first-order lag of the gait
++        if RAMP:
++            self._rv += max(-0.5 * dt, min(0.5 * dt, vx - self._rv))
++            self._rw += max(-1.0 * dt, min(1.0 * dt, wz - self._rw))
++            vx, wz = self._rv, self._rw
+         vx = 0.0 if abs(vx) < MIN_WALK else vx                       # the robot's dead band: sent as idle
++        if DELAY_S > 0:
++            self._queue.append((vx, wz))
++            vx, wz = self._queue.pop(0) if len(self._queue) > int(round(DELAY_S / dt)) else (0.0, 0.0)
+         self.vx += a * (vx - self.vx)
+         self.wz += a * (wz * self.gain - self.wz)
+         v = 0.0 if abs(self.vx) < 0.05 else self.vx          # coasting out of the lag
+diff --git a/scripts/sim2d_long.py b/scripts/sim2d_long.py
+index b3a20c4..b1147b3 100644
+--- a/scripts/sim2d_long.py
++++ b/scripts/sim2d_long.py
+@@ -79,7 +79,7 @@ def run(seed, n_static, n_drop, verbose=False):
+             out = "gave up: " + st["goal_stopped"]
+             break
+     t = (k + 1) * 0.05
+-    r = {"out": out, "t": t, "walked": walked, "speed": walked / t, "standing": standing / (k + 1), "low": low,
++    r = {"out": out, "t": t, "detour": walked / float(np.linalg.norm(goal - start)), "walked": walked, "speed": walked / t, "standing": standing / (k + 1), "low": low,
+          "replans": sim.nav.replans, "drops": drops}
+     if verbose:
+         print(seed, {a: (round(b, 2) if isinstance(b, float) else b) for a, b in r.items()})
+diff --git a/tests/onboard/test_click_to_go.py b/tests/onboard/test_click_to_go.py
+index 67c2325..13f68fa 100644
+--- a/tests/onboard/test_click_to_go.py
++++ b/tests/onboard/test_click_to_go.py
+@@ -341,3 +341,13 @@ def test_a_pit_touching_the_blind_disc_is_not_crossed():
+         return
+     dense = [np.array(a) + (np.array(b) - a) * t for a, b in zip(route[:-1], route[1:]) for t in np.linspace(0, 1, 100)]
+     assert not any(0.65 < p[0] < 1.05 and abs(p[1]) < 2.8 for p in dense), route
++
++
++def test_steer_delay_setting():
++    from humanoid_arc_bme.onboard.runtime import path_follow as PF
++    try:
++        assert PF.set_steer_delay("") == 0.4 and PF.set_steer_delay("0") == 0.0
++        assert PF.set_steer_delay("0.2") == 0.2 and PF.set_steer_delay("3") == 0.6
++        assert PF.set_steer_delay("0,4") == 0.0 and PF.set_steer_delay("nan") == 0.0 and PF.set_steer_delay("-1") == 0.0
++    finally:
++        PF.set_steer_delay("")

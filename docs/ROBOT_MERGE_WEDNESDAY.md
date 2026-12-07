@@ -133,5 +133,16 @@ from unseen floor on part routes too. Conditions of section 12 stay. NOT reviewe
 **Doorways: do not send click-to-go through a door narrower than 1.2 m.** 2D sim with pose noise: 0.86 m 0/20, 1.0 m about half,
 1.2 m 20/20; in Isaac the 0.86 m door failed 3/3. Cause: noisy points stay in the map and narrow the opening.
 
+## 14. `deploy/robot_patches/robot_patch12_steer_delay.patch` (after patch 11; apply 1 to 12)
+Click-to-go steers for where the robot will be 0.4 s ahead (it reacts late); no prediction while the obstacle guard holds it.
+ON by default. `G1_STEER_DELAY=0` turns it off (0 .. 0.6 s). NOT reviewed, NOT run on the robot.
+Isaac, 0.35 m/s, box routes: 9/9, about 18 s instead of 33 s, closest 34 cm. 2D sim: one room gives up with a simulated delay that passed
+without it, and one long run passed at 20 cm (earlier worst about 27 cm). The real robot delivers less turn than asked: if it swings or
+passes closer than with it off, set 0.
+
+Walking sway: the robot sways about +-5 cm at about 0.8 Hz when walking straight (rough estimate from the 2 Dec leg joints). That is the
+gait, not navigation.
+
 ## Not ready
-FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.
+FAST-LIVO2 is not set up; stay with DLIO. This navigation was tested in Isaac with SONIC only with a lidar calculated from geometry and a
+near-perfect pose; the Isaac walks used the OLD obstacle guard, not the footprint guard of section 1.
