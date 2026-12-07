@@ -78,5 +78,10 @@ First trial: empty closed room, no stairs, glass or objects lower than ~20 cm (t
 least 0.7 m from walls; one browser tab; second person on the vendor remote; nobody in the path. CLEAR MAP after people walked by.
 Expect a stop of about 1.5 s at each replan.
 
+## 6. Cheaper map (merge BEFORE using the map on the robot): `deploy/robot_patches/robot_patch4_map_cpu.patch`
+Independent of patches 2 and 3 apart from line context: one function in `runtime/mapview.py` (`unique_voxels`) replaces
+`np.unique(axis=0)`; same output. Dev PC, 20000-point scans: 7.8 -> 2.3 ms CPU per scan, longest delay to a 50 Hz thread 7.8 -> 1.3 ms.
+NOT measured on the Jetson, and not shown to explain the 44-46 Hz seen with the map on: check the loop rate standing, map off and on.
+
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.

@@ -193,3 +193,7 @@ Found by it and fixed: floor on a voxel boundary read as obstacle (all goals ref
 arrival never confirmed with a noisy pose. Without replanning a box dropped on the route: 0 reached of 32.
 Final code: seeds 0-39: static 29/29 plannable reached, dropped box 28/29 (11 refused up front: 8 goal unseen, 3 no route).
 Seeds 500-559, yaw gain 0.35: static 46/46, dropped box 45/46 (14 refused). No collision in any run; smallest clearance 0.33 m (body 0.25).
+
+## map CPU (2026-12-07, dev PC, robot_tree runtime/mapview.py, 20000-point synthetic scans, 13k-voxel map)
+add_scan 7.8 -> 2.3 ms CPU (packed-integer de-duplication instead of np.unique(axis=0), which was ~6 of the 7.8 ms). A 50 Hz thread beside
+it: max wake-up lateness 7.8 -> 1.3 ms (idle 0.4). Same voxels (test). Not measured on the Jetson.

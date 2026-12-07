@@ -1,0 +1,47 @@
+diff --git a/humanoid_arc_bme/onboard/runtime/mapview.py b/humanoid_arc_bme/onboard/runtime/mapview.py
+index 2b01081..bf444e8 100644
+--- a/humanoid_arc_bme/onboard/runtime/mapview.py
++++ b/humanoid_arc_bme/onboard/runtime/mapview.py
+@@ -23,6 +23,16 @@ SELF_RADIUS_M = 0.35        # body-frame returns closer than this (xy) are the r
+ MAX_SCAN_AGE_POSE_S = 0.3   # a scan is only merged when the pose is this close in time (both stamped on arrival)
+ 
+ 
++def unique_voxels(v: np.ndarray) -> np.ndarray:
++    """np.unique(v, axis=0) for (N, 3) voxel indices, several times faster: one integer per voxel (+-2^20 cells = +-100 km at 10 cm)."""
++    off = 1 << 20
++    key = ((v[:, 0] + off) << 42) | ((v[:, 1] + off) << 21) | (v[:, 2] + off)
++    key.sort()
++    key = key[np.r_[True, key[1:] != key[:-1]]]
++    m = (1 << 21) - 1
++    return np.stack([(key >> 42) - off, ((key >> 21) & m) - off, (key & m) - off], axis=1).astype(np.int32)
++
++
+ class MapView:
+     def __init__(self, voxel: float = 0.10, max_voxels: int = 60000, max_range: float = 15.0, trail_step: float = 0.05,
+                  trail_max: int = 4000):
+@@ -59,7 +69,7 @@ class MapView:
+         if len(p) == 0:
+             return 0
+         world = p @ pose.rotation_matrix().T + np.asarray(pose.position)
+-        idx = np.unique(np.floor(world / self.voxel).astype(np.int32), axis=0)
++        idx = unique_voxels(np.floor(world / self.voxel).astype(np.int64))
+         with self._lock:
+             for ix, iy, iz in idx.tolist():
+                 self._vox[(ix, iy, iz)] = stamp
+diff --git a/tests/onboard/test_mapview_unique.py b/tests/onboard/test_mapview_unique.py
+new file mode 100644
+index 0000000..d90cb9d
+--- /dev/null
++++ b/tests/onboard/test_mapview_unique.py
+@@ -0,0 +1,11 @@
++"""The packed-integer voxel de-duplication gives exactly what np.unique(axis=0) gave."""
++import numpy as np
++
++from humanoid_arc_bme.onboard.runtime.mapview import unique_voxels
++
++
++def test_same_voxels_as_numpy_unique():
++    rng = np.random.default_rng(0)
++    for lo, hi, n in ((-50, 50, 5000), (-3, 3, 5000), (-2000, 2000, 20000), (-1, 1, 1)):
++        v = rng.integers(lo, hi, (n, 3))
++        assert np.array_equal(unique_voxels(v), np.unique(v, axis=0).astype(np.int32))
