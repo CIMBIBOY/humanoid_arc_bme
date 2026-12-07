@@ -57,5 +57,26 @@ Nothing drives from it. Never run in a browser (script syntax checked only). The
 dark "old" cells (not seen for 30 s) until the map is cleared. Under 5 ms per request on the dev PC with a full 60000-voxel map,
 1 request per second; check the loop rate with the box ticked.
 
+## 5. Click-to-go (do this LAST): `deploy/robot_patches/robot_patch3_click_to_go.patch`
+Applies after patches 1 and 2. Click a goal on the 3D map, SEND GOAL, ARM, then press and keep holding HOLD TO RUN or G. A* on the lidar
+voxel map (35 cm clearance, never through unseen space), the existing path follower on the DLIO pose, automatic replanning (at most 15).
+Walks at 0.31-0.35 m/s (the robot does not step below 0.3). Tested only in a 2D kinematic simulator (`scripts/sim2d_click_to_go.py`):
+no gait, no balance, no DLIO drift. Two Sonnet safety reviews; the fixes after the second were not reviewed again.
+
+`robot_tree` is a reconstruction: the page calls a goal function (`set_goal_odom`) that was not in it. If the robot has its own
+`runtime/path_follow.py` with that function, COMPARE, do not overwrite.
+
+Needs: `g1_limits_today.yaml` (with g1_limits.yaml, vx 0.2, nothing walks); serve with `--autonomy`, lidar, DLIO and the MAP ON
+(`config/sonic.yaml` has `mapping: false`, which sets G1_NO_MAP=1: every goal is then refused); the obstacle guard ON (with it off:
+do not use click-to-go).
+
+Check first, standing: loop rate with the map on (it was 44-46 Hz before and the page showed "No control loop"); the map floor sits on
+the grid in the 3D view (a review found it may be drawn ~0.8 m high, which would put clicked goals in the wrong place); DLIO healthy;
+the costmap view matches the room.
+
+First trial: empty closed room, no stairs, glass or objects lower than ~20 cm (the planner cannot see them); goals 1-2 m away and at
+least 0.7 m from walls; one browser tab; second person on the vendor remote; nobody in the path. CLEAR MAP after people walked by.
+Expect a stop of about 1.5 s at each replan.
+
 ## Not ready
-Click-to-go navigation is not ported to the robot tree. FAST-LIVO2 is not set up; stay with DLIO.
+FAST-LIVO2 is not set up; stay with DLIO. No Isaac / SONIC test of this navigation.

@@ -186,3 +186,10 @@ tp3 (render process waits for physics ready; sensors 2 Hz; 8 cores, 32 GB): phys
 runs re-boot the deploy in about 30 s), then the deploy was lost and restarted 4 times, the render process never got further; stopped after
 about 10 min. Load average up to 28. Cause NOT established; suspected CPU contention (two Kit processes and the deploy on 8 cores).
 Code left uncommitted.
+
+## ctg2d (2026-12-07): click-to-go for the ROBOT's code in a 2D kinematic simulator (robot_tree/scripts/sim2d_click_to_go.py)
+No gait, no balance, no DLIO drift; robot's dead band 0.3 m/s, partial yaw rate, noisy 5 Hz pose; 8 x 6 m rooms with 1-4 boxes.
+Found by it and fixed: floor on a voxel boundary read as obstacle (all goals refused); follower slowed below the dead band and timed out;
+arrival never confirmed with a noisy pose. Without replanning a box dropped on the route: 0 reached of 32.
+Final code: seeds 0-39: static 29/29 plannable reached, dropped box 28/29 (11 refused up front: 8 goal unseen, 3 no route).
+Seeds 500-559, yaw gain 0.35: static 46/46, dropped box 45/46 (14 refused). No collision in any run; smallest clearance 0.33 m (body 0.25).

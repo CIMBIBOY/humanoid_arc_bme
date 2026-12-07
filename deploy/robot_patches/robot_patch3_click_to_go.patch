@@ -1,0 +1,1019 @@
+diff --git a/humanoid_arc_bme/onboard/runtime/cli.py b/humanoid_arc_bme/onboard/runtime/cli.py
+index bb3b593..1eb286b 100644
+--- a/humanoid_arc_bme/onboard/runtime/cli.py
++++ b/humanoid_arc_bme/onboard/runtime/cli.py
+@@ -242,6 +242,12 @@ def build_operator(args, clock=time.monotonic):
+         pass
+     elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
+         rt.mapview = MapView()
++        if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
++            from .planner2d import connect
++            connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
++            rt.nav.lock = rt.lock
++            rt.nav.held_fn = lambda: bool(rt.sup.held)
++            rt.nav.start_replanner()
+         rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock)
+     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
+     host = resolve_bind(args)
+diff --git a/humanoid_arc_bme/onboard/runtime/costmap2d.py b/humanoid_arc_bme/onboard/runtime/costmap2d.py
+index 406c3ab..194069e 100644
+--- a/humanoid_arc_bme/onboard/runtime/costmap2d.py
++++ b/humanoid_arc_bme/onboard/runtime/costmap2d.py
+@@ -9,8 +9,10 @@ from __future__ import annotations
+ 
+ import numpy as np
+ 
++from .planner2d import floor_height
+ 
+-def costmap(idx: np.ndarray, stamps: np.ndarray, voxel: float, pose_xy, now: float, radius: float = 6.0, z_min: float = 0.10,
++
++def costmap(idx: np.ndarray, stamps: np.ndarray, voxel: float, pose_xy, now: float, radius: float = 6.0, z_min: float = 0.15,
+             z_max: float = 1.30, inflate_m: float = 0.35, recent_s: float = 30.0) -> dict:
+     """idx: (N, 3) voxel indices in odom; stamps: (N,) last seen. Returns cell indices (multiply by `res`, odom) as flat [ix, iy, ...]."""
+     out = {"res": voxel, "inflate_m": inflate_m, "floor_z": None, "occupied": [], "old": [], "margin": []}
+@@ -24,7 +26,7 @@ def costmap(idx: np.ndarray, stamps: np.ndarray, voxel: float, pose_xy, now: flo
+         return out
+     ij, z, t = ij[inside], (idx[inside, 2] + 0.5) * voxel, stamps[inside]
+     near = np.hypot(ij[:, 0] - n, ij[:, 1] - n) * voxel <= 3.0
+-    floor = float(np.percentile(z[near] if near.sum() >= 50 else z, 5))
++    floor = floor_height(z, near, voxel)
+     band = (z - floor >= z_min) & (z - floor <= z_max)
+     size = 2 * n + 1
+     occ = np.zeros((size, size), dtype=bool)
+diff --git a/humanoid_arc_bme/onboard/runtime/operator_runtime.py b/humanoid_arc_bme/onboard/runtime/operator_runtime.py
+index 047a849..6f902af 100644
+--- a/humanoid_arc_bme/onboard/runtime/operator_runtime.py
++++ b/humanoid_arc_bme/onboard/runtime/operator_runtime.py
+@@ -307,6 +307,8 @@ class OperatorRuntime:
+                 tgt = ZERO
+             if mode != self.mode:
+                 self._log_event("input_mode", {"from": self.mode, "to": mode})
++                if self.mode == "waypoints":
++                    self._end_path()                          # leaving the tab ends the route: coming back never resumes it
+                 self.mode = mode
+             applied = self.sup.heartbeat(now, tgt, mode, held=held, validated=True)
+             back = getattr(self.sup, "heartbeat_back", None)
+@@ -442,7 +444,24 @@ class OperatorRuntime:
+                 return False, f"controller refused to arm: {e}"
+             return True, "armed"
+ 
++    def _end_path(self) -> None:
++        """Drop any loaded path or goal (lock-free: only flags and a generation counter)."""
++        if self.nav is not None and hasattr(self.nav, "stop"):
++            try:
++                self.nav.stop()
++            except Exception:  # noqa: BLE001
++                pass
++
++    def require_release(self) -> None:
++        """A new path or goal was loaded (call under the lock): while armed, stand until every input has been released once."""
++        if self.sup.armed:
++            self.sup.target = (0.0, 0.0, 0.0)
++            self.sup.held = False
++            self.sup.ramp.reset()
++            self.sup._need_neutral = True
++
+     def disarm(self, reason: str = "operator") -> bool:
++        self._end_path()
+         if not self.lock.acquire(timeout=0.1):  # loop hung: act on the robot side at once, like STOP
+             self.stop(f"disarm:{reason}")
+             return True
+@@ -455,6 +474,7 @@ class OperatorRuntime:
+         """Always acts. Returns True when the STOP went through the supervisor (latched, controller safe state). If the
+         control thread is hung inside the lock, the controller's lock-free emergency_stop runs at once, the STOP is
+         applied when the loop runs again, and this returns False (the UI then says: not confirmed, use the remote)."""
++        self._end_path()
+         if self.lock.acquire(timeout=0.1):
+             try:
+                 self.sup.stop(self.clock(), source)
+diff --git a/humanoid_arc_bme/onboard/runtime/path_follow.py b/humanoid_arc_bme/onboard/runtime/path_follow.py
+index 1d03992..4074c2f 100644
+--- a/humanoid_arc_bme/onboard/runtime/path_follow.py
++++ b/humanoid_arc_bme/onboard/runtime/path_follow.py
+@@ -14,9 +14,25 @@
+ 
+ from __future__ import annotations
+ 
++import contextlib
+ import importlib
++import math
++import threading
+ import time
+ 
++FIX_STALE_S = 0.5            # click-to-go walks only on a pose at most this old
++FIX_JUMP_M, FIX_JUMP_RAD = 0.3, 0.4
++# click-to-go speeds. The robot does NOT step below 0.3 m/s (config/robot_runtime.yaml groot.min_walk_speed: a smaller command is sent as
++# idle), so navigation walks at 0.31-0.35 and needs a limits file with vx >= 0.35 (g1_limits_today.yaml); S1 still clamps downstream.
++GOAL_LIMITS = {"v_fwd_max": 0.35, "v_back_max": 0.33, "v_min": 0.31, "wz_max": 0.45, "goal_pos_tol": 0.3}
++GOAL_START_S = 60.0                      # a goal not started within this is dropped
++MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 15, 1.5, 2.0, 60.0
++
++
++class Route(list):
++    """Planned points, the goals they lead to, and the stop generation they were planned in."""
++    gen, goals = 0, ()
++
+ 
+ class NavSessionAdapter:
+     def __init__(self, session, clock=time.monotonic):
+@@ -24,8 +40,191 @@ class NavSessionAdapter:
+         self._pending = False
+         self._active = False  # False after stop(): command() is zero until new waypoints (no decaying ramp on re-arm)
+         self.loaded: dict | None = None
++        self.planner = None              # (start (x, y), goal (x, y)) -> [(x, y), ...]; set by cli.py when there is a map
++        self.fix: tuple | None = None    # newest external (stamp, x, y, yaw)
++        self.goal_path: list | None = None
++        self.goal_reason = ""
++        self._relative_session = None    # the waypoint panel's own session, kept while a map goal runs
++        self.gen = 0                     # bumped by every stop: a route planned before it is refused
++        self.goals: list = []
++        self.replans = 0
++        self.blocked_fn = None           # () -> distance (m) of what stops the robot now, else None (set by cli.py)
++        self.route_clear = None          # (path, extra points) -> bool (set by cli.py)
++        self.lock = None                 # the runtime lock, for the replanner thread
++        self.held_fn = None              # () -> the operator's HOLD input is accepted now (set by cli.py)
++        self.hold_route = False          # the route is known bad and there is no other: stand
++        self._last_held = 0.0
++        self.virtual: list = []          # (stamp, x, y): what the guard stopped for
++        self._blocked_since = None
++        self._planned_at = 0.0
++        self._loaded_at = 0.0
++        self._started = False
++
++    # ---------------------------------------------------------------- map goals (odom frame)
++    @property
++    def path_pts(self):
++        return self.goal_path
++
++    def external_pose(self, t: float, x: float, y: float, yaw: float) -> None:
++        """Healthy localisation poses (runtime/mapview.MapService, under the runtime lock)."""
++        if self.fix is not None and t <= self.fix[0]:
++            return
++        if self.goal_path is not None and self._active and self.fix is not None and t - self.fix[0] < FIX_STALE_S and (
++                math.hypot(x - self.fix[1], y - self.fix[2]) > FIX_JUMP_M or abs(math.remainder(yaw - self.fix[3], 2 * math.pi)) > FIX_JUMP_RAD):
++            self.stop("localisation jumped")
++        self.fix = (t, float(x), float(y), float(yaw))
++        self.s.external_pose(t, x, y, yaw)
++
++    def _fresh_fix(self):
++        return self.fix if self.fix is not None and -0.05 <= self.clock() - self.fix[0] <= FIX_STALE_S else None
++
++    def plan_goal(self, goals) -> "Route":
++        """The route through the clicked goals from the present pose. Slow and side-effect free: call WITHOUT the runtime lock."""
++        if self.planner is None:
++            raise ValueError("no map planner (start serve with --autonomy, the lidar and DLIO)")
++        gen = self.gen
++        fix = self._fresh_fix()
++        if fix is None:
++            raise ValueError("no fresh localisation pose")
++        now = self.clock()
++        extra = [(x, y) for t, x, y in self.virtual if now - t <= VIRTUAL_TTL_S]
++        path, at = Route([(fix[1], fix[2])]), (fix[1], fix[2])
++        for g in goals:
++            path += self.planner(at, (float(g[0]), float(g[1])), extra)[1:]
++            at = (float(g[0]), float(g[1]))
++        path.gen, path.goals = gen, [(float(g[0]), float(g[1])) for g in goals]
++        return path
++
++    def _load_route(self, path: "Route") -> None:
++        from humanoid_arc_bme.onboard.nav.controllers import RegulatedPurePursuit
++        from humanoid_arc_bme.onboard.nav.follower import FollowerConfig
++        from humanoid_arc_bme.onboard.nav.limits import NavLimits
++        from humanoid_arc_bme.onboard.nav.runtime_hook import NavSession
++
++        gen = self.gen
++        fix = self._fresh_fix()
++        if fix is None:
++            raise ValueError("no fresh localisation pose")
++        if self._relative_session is None:
++            self._relative_session = self.s
++        self.s.stop()
++        # the heading is localisation's, not the IMU's; turn on the spot before walking when more than 0.35 rad off
++        # never ask for less than walking speed on the way to a segment's end: the robot would stand there until the timeout
++        slow = GOAL_LIMITS["v_min"]
++        self.s = NavSession(controller=RegulatedPurePursuit(approach_dist=0.01, min_approach_v=slow), limits=NavLimits(**GOAL_LIMITS),
++                            use_imu_yaw=False,
++                            config=FollowerConfig(align_enter=0.35, align_exit=0.15, blocked_timeout_s=60.0, v_creep=slow))
++        self.s.external_pose(*fix)
++        self.loaded = self.s.load({"waypoints": [list(p) for p in path], "frame": "odom", "smoothing": "corner", "corner_radius": 0.25})
++        self.goal_path = [list(p) for p in path]
++        self._pending, self._active = True, True
++        self._blocked_since, self._planned_at = None, self.clock()
++        if self.gen != gen:                  # STOP (lock free) landed while loading
++            self._pending, self._active = False, False
++            self.s.stop()
++
++    def start_goal(self, path: "Route") -> dict:
++        """Load a planned route. The robot moves only in waypoint mode, armed, with HOLD pressed."""
++        if path.gen != self.gen:
++            raise ValueError("stopped or cancelled while planning")
++        self.gen += 1                    # a replan of the previous goal that is still running is now void
++        self.virtual, self.hold_route = [], False
++        self._load_route(path)
++        self.goals, self.replans, self.goal_reason = list(path.goals), 0, ""
++        self._loaded_at, self._started = self.clock(), False
++        self._last_held = self.clock()
++        return {**self.loaded, "points": len(path)}
++
++    def maintain(self) -> str | None:
++        """Replan while a goal is being walked (bounded; approved: no new confirmation). Called ~2 Hz from its own thread."""
++        gen0 = self.gen                       # any stop or newer goal / path from here on voids this replan
++        now = self.clock()
++        fix = self._fresh_fix()
++        held = self.held_fn is None or self.held_fn()
++        if self.goal_path is None or not self._active or self._pending or fix is None or not held or self.s.status().get("state") == "SUCCEEDED":
++            self._blocked_since = None
++            return None
++        d = self.blocked_fn() if self.blocked_fn is not None else None
++        if d is None:
++            self._blocked_since = None
++        elif self._blocked_since is None:
++            self._blocked_since = now
++        blocked = self._blocked_since is not None and now - self._blocked_since >= BLOCKED_BEFORE_REPLAN_S
++        failed = self.s.status().get("state") == "FAILED"
++        extra = [(x, y) for t, x, y in self.virtual if now - t <= VIRTUAL_TTL_S]
++        here = (fix[1], fix[2])
++        goal_path = list(self.goal_path)
++        remaining = goal_path[1:]
++        if len(goal_path) > 2:                                        # from the end of the segment the robot is on
++            def off(i):
++                ax, ay = goal_path[i]
++                dx, dy = goal_path[i + 1][0] - ax, goal_path[i + 1][1] - ay
++                t = max(0.0, min(1.0, ((here[0] - ax) * dx + (here[1] - ay) * dy) / max(dx * dx + dy * dy, 1e-9)))
++                return math.hypot(here[0] - ax - t * dx, here[1] - ay - t * dy)
++            remaining = goal_path[min(range(len(goal_path) - 1), key=off) + 1:]
++        in_map = self.route_clear is not None and not self.route_clear([here] + [tuple(p) for p in remaining], extra)
++        if not (blocked or in_map or failed or self.hold_route) or now - self._planned_at < REPLAN_GAP_S:
++            return None
++        self._planned_at = now
++        if self.replans >= MAX_REPLANS:
++            self._locked_stop("no way through after %d replans" % MAX_REPLANS)
++            return "gave up"
++        self.replans += 1
++        if blocked:                                                   # remember what the guard sees, across the corridor
++            c, s = math.cos(fix[3]), math.sin(fix[3])
++            self.virtual = [v for v in self.virtual if now - v[0] <= VIRTUAL_TTL_S]
++            self.virtual += [(now, fix[1] + c * d - s * side, fix[2] + s * d + c * side) for side in (-0.15, 0.0, 0.15)]
++        goals = list(self.goals)
++        while len(goals) > 1 and math.dist(here, goals[0]) < 0.5:
++            goals.pop(0)
++        try:
++            route = self.plan_goal(goals)
++        except ValueError as e:
++            with self.lock or contextlib.nullcontext():
++                if self.gen == gen0:
++                    self.hold_route = True            # stand until a way is found or the operator acts
++                    self.goal_reason = f"waiting: {e}"
++            return "no route"
++        with self.lock or contextlib.nullcontext():
++            if self.gen != gen0 or route.gen != gen0 or not self._active:
++                return None
++            try:
++                self._load_route(route)
++            except ValueError:
++                return None
++            self.goals, self.goal_reason, self.hold_route = goals, "", False
++        return "replanned (%s)" % ("blocked" if blocked else "map" if in_map else "follower")
++
++    def _locked_stop(self, reason: str) -> None:
++        with self.lock or contextlib.nullcontext():
++            self.stop(reason)
++
++    def start_replanner(self, period_s: float = 0.5) -> None:
++        def run():
++            while True:
++                time.sleep(period_s)
++                try:
++                    self.maintain()
++                except Exception as e:  # noqa: BLE001 - navigation help only; a fault stops the goal
++                    self._locked_stop(f"replanner error: {type(e).__name__}: {e}")
++        threading.Thread(target=run, daemon=True, name="nav-replan").start()
++
++    def _arrived(self) -> bool:
++        """Within the goal tolerance of the LAST goal: done (a noisy pose never satisfies the follower's own 'stood still')."""
++        f = self.s.follower
++        if f.state == "SUCCEEDED":
++            return True
++        if len(self.goals) == 1 and math.dist((self.fix[1], self.fix[2]), self.goals[0]) <= GOAL_LIMITS["goal_pos_tol"]:
++            f.state, f.reason = "SUCCEEDED", ""
++            return True
++        return False
+ 
+     def set_waypoints(self, waypoints) -> dict:
++        self.gen += 1
++        if self._relative_session is not None:
++            self.s.stop()
++            self.s, self._relative_session = self._relative_session, None
++        self.goal_path = None
+         pts = [[float(w[0]), float(w[1])] for w in waypoints]
+         if len(pts) == 1:
+             pts = [[0.0, 0.0]] + pts  # a single goal: straight from the start pose
+@@ -37,19 +236,40 @@ class NavSessionAdapter:
+         if not self._active:
+             return (0.0, 0.0, 0.0)
+         now = self.clock()
++        if self.goal_path is not None and self._fresh_fix() is None:
++            self.stop("localisation lost")                     # never walk to a map goal on dead reckoning
++            return (0.0, 0.0, 0.0)
++        if self.goal_path is not None:
++            if self.held_fn is None or self.held_fn():
++                if not self._started and now - self._loaded_at > GOAL_START_S:
++                    self.stop("goal expired")
++                    return (0.0, 0.0, 0.0)
++                self._started, self._last_held = True, now
++            else:                                             # not held: the follower does not run; a long pause drops the goal
++                if now - (self._last_held if self._started else self._loaded_at) > GOAL_START_S:
++                    self.stop("goal expired")
++                return (0.0, 0.0, 0.0)
++            while len(self.goals) > 1 and math.dist((self.fix[1], self.fix[2]), self.goals[0]) < 0.5:
++                self.goals.pop(0)
++            if self._arrived() or self.hold_route:
++                return (0.0, 0.0, 0.0)
+         if self._pending:
+             self.s.start(now)
+             self._pending = False
+         c = self.s.tick(now, state)
+         return (c.vx, c.vy, c.wz)
+ 
+-    def stop(self) -> None:
++    def stop(self, reason: str = "") -> None:
++        self.gen += 1
++        if reason:
++            self.goal_reason = reason
+         self._pending, self._active = False, False
+         self.s.stop()
+ 
+     def status(self) -> dict:
+         d = self.s.status()
+-        d.update({"loaded": self.loaded, "pending_start": self._pending, "active": self._active})
++        d.update({"loaded": self.loaded, "pending_start": self._pending, "active": self._active,
++                  "goal_path_points": None if self.goal_path is None else len(self.goal_path), "goal_stopped": self.goal_reason, "replans": self.replans})
+         return d
+ 
+ 
+diff --git a/humanoid_arc_bme/onboard/runtime/planner2d.py b/humanoid_arc_bme/onboard/runtime/planner2d.py
+new file mode 100644
+index 0000000..46b6d77
+--- /dev/null
++++ b/humanoid_arc_bme/onboard/runtime/planner2d.py
+@@ -0,0 +1,184 @@
++"""A* route on the 2D grid of the accumulated lidar voxel map (runtime/mapview.py) for click-to-go. numpy + heapq.
++
++Blocked: a cell within `inflate_m` of an occupied cell (voxels z_min..z_max above the floor), or never seen by the map (except within
++`blind_m` of the robot). NOT detected: drop-offs, glass, objects lower than about 0.2 m. Returns waypoints in the odom frame, or raises ValueError with a reason the operator can read.
++The route is a plan from the map NOW: the obstacle stage still stops the robot for anything that appears later.
++"""
++
++from __future__ import annotations
++
++import heapq
++import math
++
++import numpy as np
++
++
++def _grow(mask: np.ndarray, radius_cells: float) -> np.ndarray:
++    k = int(math.floor(radius_cells + 1e-9))
++    out = np.zeros_like(mask)
++    n, m = mask.shape
++    for dx in range(-k, k + 1):
++        for dy in range(-k, k + 1):
++            if dx * dx + dy * dy <= radius_cells * radius_cells + 1e-9:
++                out[max(0, dx):n + min(0, dx), max(0, dy):m + min(0, dy)] |= mask[max(0, -dx):n + min(0, -dx), max(0, -dy):m + min(0, -dy)]
++    return out
++
++
++def floor_height(z: np.ndarray, near: np.ndarray, voxel: float) -> float:
++    """The voxel layer holding most voxels among the lowest ones near the robot. A floor lying on a layer boundary fills two layers;
++    taking the fuller one keeps the other within one layer, below the obstacle threshold."""
++    zz = z[near] if near.sum() >= 50 else z
++    low = zz[zz <= np.percentile(zz, 5) + 2.5 * voxel]
++    layers, n = np.unique(np.round(low / voxel * 2).astype(np.int64), return_counts=True)
++    return float(layers[np.argmax(n)] * voxel / 2)
++
++
++def grid_from_voxels(idx: np.ndarray, voxel: float, start, goal, stamps=None, now=None, recent_s: float = float("inf"), z_min: float = 0.15,
++                     z_max: float = 1.30, margin_m: float = 3.0):
++    """(occupied, known, origin cell) of a window holding start and goal. With stamps, only voxels seen in the last `recent_s`
++    are obstacles; the default keeps every voxel (a wall hidden for a while must not become free): clear the map after people walked by."""
++    lo = np.floor((np.minimum(start, goal) - margin_m) / voxel).astype(np.int64)
++    hi = np.floor((np.maximum(start, goal) + margin_m) / voxel).astype(np.int64)
++    shape = tuple((hi - lo + 1).tolist())
++    ij = idx[:, :2].astype(np.int64) - lo
++    inside = np.all((ij >= 0) & (ij < shape), axis=1)
++    if inside.sum() < 50:
++        raise ValueError("the map around the robot and the goal is empty")
++    ij, z = ij[inside], (idx[inside, 2] + 0.5) * voxel
++    near = np.hypot(*(ij - (np.floor(np.asarray(start) / voxel) - lo)).T) * voxel <= 3.0
++    floor = floor_height(z, near, voxel)
++    occ = np.zeros(shape, dtype=bool)
++    known = np.zeros(shape, dtype=bool)
++    known[ij[:, 0], ij[:, 1]] = True
++    band = (z - floor >= z_min) & (z - floor <= z_max)
++    if stamps is not None:
++        band &= now - np.asarray(stamps)[inside] <= recent_s
++    occ[ij[band, 0], ij[band, 1]] = True
++    return occ, _grow(known, 0.2 / voxel), lo
++
++
++def _mark(occ: np.ndarray, lo, voxel: float, extra_xy) -> None:
++    """Obstacles the guard reported that the map does not hold."""
++    if extra_xy is None or len(extra_xy) == 0:
++        return
++    e = (np.floor(np.asarray(extra_xy, float) / voxel) - lo).astype(np.int64)
++    e = e[np.all((e >= 0) & (e < occ.shape), axis=1)]
++    occ[e[:, 0], e[:, 1]] = True
++
++
++def route_clear(idx: np.ndarray, voxel: float, path, stamps=None, now=None, extra_xy=None, clear_m: float = 0.25) -> bool:
++    """False when the map NOW holds an obstacle within clear_m of the remaining route."""
++    pts = np.asarray(path, float)
++    if len(pts) < 2:
++        return True
++    dense = np.vstack([a + (b - a) * np.linspace(0, 1, int(np.linalg.norm(b - a) / (voxel / 2)) + 2)[:, None]
++                       for a, b in zip(pts[:-1], pts[1:])])
++    try:
++        occ, _known, lo = grid_from_voxels(idx, voxel, dense.min(axis=0), dense.max(axis=0), stamps, now, margin_m=1.0)
++    except ValueError:
++        return True
++    _mark(occ, lo, voxel, extra_xy)
++    c = (np.floor(dense / voxel) - lo).astype(np.int64)
++    return not _grow(occ, clear_m / voxel)[c[:, 0], c[:, 1]].any()
++
++
++def _astar(blocked: np.ndarray, cost: np.ndarray, s: tuple, g: tuple, max_expand: int = 200000) -> list:
++    n, m = blocked.shape
++    best = {s: 0.0}
++    parent = {}
++    q = [(0.0, s)]
++    steps = [(dx, dy, math.hypot(dx, dy)) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
++    done = set()
++    while q and len(done) < max_expand:
++        _, c = heapq.heappop(q)
++        if c in done:
++            continue
++        if c == g:
++            path = [c]
++            while path[-1] in parent:
++                path.append(parent[path[-1]])
++            return path[::-1]
++        done.add(c)
++        for dx, dy, d in steps:
++            x, y = c[0] + dx, c[1] + dy
++            if not (0 <= x < n and 0 <= y < m) or blocked[x, y]:
++                continue
++            nd = best[c] + d * cost[x, y]
++            if nd < best.get((x, y), math.inf):
++                best[(x, y)], parent[(x, y)] = nd, c
++                heapq.heappush(q, (nd + math.hypot(x - g[0], y - g[1]), (x, y)))
++    raise ValueError("no route to the goal in the map")
++
++
++def _clear_line(blocked, cost, a, b) -> bool:
++    """A straight shortcut is allowed only over free, known cells."""
++    n = int(max(abs(b[0] - a[0]), abs(b[1] - a[1])) * 2) + 1
++    for t in np.linspace(0.0, 1.0, n):
++        x, y = int(round(a[0] + (b[0] - a[0]) * t)), int(round(a[1] + (b[1] - a[1]) * t))
++        if blocked[x, y] or cost[x, y] > 1.0:
++            return False
++    return True
++
++
++def plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, max_goal_m: float = 15.0, stamps=None, now=None,
++         extra_xy=None, blind_m: float = 1.2) -> list:
++    """[(x, y), ...] from start to goal (odom metres)."""
++    start, goal = np.asarray(start, float), np.asarray(goal, float)
++    dist = float(np.linalg.norm(goal - start))
++    if dist < 0.3:
++        raise ValueError("the goal is closer than 0.3 m")
++    if dist > max_goal_m:
++        raise ValueError(f"the goal is farther than {max_goal_m:.0f} m")
++    occ, known, lo = grid_from_voxels(idx, voxel, start, goal, stamps, now)
++    _mark(occ, lo, voxel, extra_xy)
++    s = tuple((np.floor(start / voxel).astype(np.int64) - lo).tolist())
++    g = tuple((np.floor(goal / voxel).astype(np.int64) - lo).tolist())
++    blocked = _grow(occ, inflate_m / voxel)
++    if not known[g]:
++        raise ValueError("the map has never seen the goal")
++    if blocked[g]:
++        raise ValueError(f"the goal is within {inflate_m} m of an obstacle")
++    xx, yy = np.ogrid[:occ.shape[0], :occ.shape[1]]
++    from_start = np.hypot(xx - s[0], yy - s[1]) * voxel
++    # standing close to something: allow leaving, never closer than 0.25 m to it
++    blocked &= ~((from_start <= inflate_m + 0.1) & ~_grow(occ, 0.25 / voxel))
++    blocked |= ~known & (from_start > blind_m)              # never through space the map has not seen (the lidar is blind at the feet)
++    blocked[s] = False
++    cost = np.ones(occ.shape)
++    cells = _astar(blocked, cost, s, g)
++    keep = [0]
++    while keep[-1] < len(cells) - 1:
++        i = keep[-1]
++        j = len(cells) - 1
++        while j > i + 1 and not _clear_line(blocked, cost, cells[i], cells[j]):
++            j -= 1
++        keep.append(j)
++    pts = [((np.asarray(cells[k]) + lo + 0.5) * voxel).tolist() for k in keep]
++    pts[0], pts[-1] = start.tolist(), goal.tolist()
++    out = [pts[0]]
++    for p in pts[1:]:
++        if math.dist(p, out[-1]) > 0.15:
++            out.append(p)
++    if len(out) < 2:
++        out.append(pts[-1])
++    out[-1] = pts[-1]
++    return [(float(x), float(y)) for x, y in out]
++
++
++def connect(nav, mapview, stage, min_walk_speed: float, clock) -> None:
++    """Give the follower adapter its planner, route check and "what is stopping me" from the map and the obstacle stage."""
++    def planner(a, b, extra=()):
++        idx, stamps, _pose = mapview.arrays()
++        return plan(idx, mapview.voxel, a, b, stamps=stamps, now=clock(), extra_xy=extra)
++
++    def clear(path, extra=()):
++        idx, stamps, _pose = mapview.arrays()
++        return route_clear(idx, mapview.voxel, path, stamps=stamps, now=clock(), extra_xy=extra)
++
++    def blocked():
++        r = stage.last
++        if r is None or r.direction != 1 or r.cap is None or r.distance is None or r.cap >= min_walk_speed:
++            return None                         # a cap below the walking speed is a stop on this robot
++        return float(r.distance)
++
++    nav.planner, nav.route_clear, nav.blocked_fn = planner, clear, blocked
+diff --git a/humanoid_arc_bme/onboard/runtime/web/server.py b/humanoid_arc_bme/onboard/runtime/web/server.py
+index 04c4b2a..3dc58cf 100644
+--- a/humanoid_arc_bme/onboard/runtime/web/server.py
++++ b/humanoid_arc_bme/onboard/runtime/web/server.py
+@@ -233,7 +233,7 @@ class WebApp:
+         if path == "/api/goto":
+             # A goal in the ODOM frame (the frame the map shows). Only STARTS a path: the robot still moves only while armed
+             # and while the HOLD input is pressed. Refused until DLIO delivers a pose.
+-            if rt.nav is None or not hasattr(rt.nav, "set_goal_odom"):
++            if rt.nav is None or not (hasattr(rt.nav, "plan_goal") or hasattr(rt.nav, "set_goal_odom")):
+                 return self._json({"ok": False, "reason": "no navigation module with map goals loaded"}, 409)
+             raw = p.get("goals", [])
+             if not isinstance(raw, list) or not raw or len(raw) > 20 or any(not isinstance(g, (list, tuple)) or len(g) != 2 for g in raw):
+@@ -241,8 +241,20 @@ class WebApp:
+             goals = [tuple(float(c) for c in g) for g in raw]
+             if any(not math.isfinite(c) or abs(c) > 200 for g in goals for c in g):
+                 raise ValueError("goal coordinates must be finite and within 200 m")
+-            with rt.lock:
+-                info = rt.nav.set_goal_odom(goals)
++            if hasattr(rt.nav, "plan_goal"):
++                try:
++                    with rt.lock:
++                        rt.nav.stop()                                     # the old route ends now, also when the new one is refused
++                        rt.require_release()
++                    route = rt.nav.plan_goal(goals)                       # outside the lock: planning must not stall the control loop
++                    with rt.lock:
++                        info = rt.nav.start_goal(route)
++                        rt.require_release()
++                except ValueError as e:
++                    return self._json({"ok": False, "reason": str(e)}, 409)
++            else:
++                with rt.lock:
++                    info = rt.nav.set_goal_odom(goals)
+             rt._log_event("goto_set", {"goals": goals, "info": info})
+             return self._json({"ok": True, "info": info})
+         if path == "/api/waypoints":
+@@ -253,6 +265,7 @@ class WebApp:
+                 raise ValueError("no waypoints")
+             with rt.lock:
+                 info = rt.nav.set_waypoints(wps)
++                rt.require_release()
+             rt._log_event("waypoints_set", {"waypoints": wps, "info": info})
+             return self._json({"ok": True, "info": info})
+         return 404, "text/plain", b"not found"
+diff --git a/humanoid_arc_bme/onboard/runtime/web/static/app.js b/humanoid_arc_bme/onboard/runtime/web/static/app.js
+index a36166e..1114e8e 100644
+--- a/humanoid_arc_bme/onboard/runtime/web/static/app.js
++++ b/humanoid_arc_bme/onboard/runtime/web/static/app.js
+@@ -233,6 +233,7 @@
+     $("robot").textContent = JSON.stringify({ tilt_deg: s.tilt_deg, imu: s.imu, meta: s.meta, controller: s.controller_status,
+       shadow: s.shadow, owner: s.owner, mode: s.mode, run_dir: s.run_dir, battery: "UNKNOWN (not in rt/lowstate)" }, null, 1);
+     $("lowcmd").hidden = !(s.lowcmd && s.lowcmd.enabled);
++    if (s.nav && s.nav.goal_path_points) $("goalmsg").textContent = `goal: ${s.nav.goal_stopped || s.nav.state}  replans ${s.nav.replans}`;
+     $("navinfo").textContent = s.nav ? JSON.stringify(s.nav) : "No navigation module loaded (config nav_module): waypoints disabled.";
+     $("wpsend").disabled = !s.nav;
+     const ev = $("events"); ev.innerHTML = "";
+@@ -537,7 +538,7 @@
+     if (!mapGoal) return;
+     const r = await api("/api/goto", { goals: [mapGoal] });
+     const ok = r.data && r.data.ok;
+-    $("goalmsg").textContent = ok ? "goal loaded: ARM, then hold HOLD TO RUN or G (release = stop)" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
++    $("goalmsg").textContent = ok ? "goal loaded: ARM, then release and hold HOLD TO RUN or G (release = stop)" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
+     $("goalmsg").className = "msg " + (ok ? "stopok" : "stopfail");
+     if (ok) { $("goalcancel").disabled = false; const t = document.querySelector('#modetabs button[data-mode="waypoints"]'); if (t) t.click(); }
+   };
+diff --git a/scripts/sim2d_click_to_go.py b/scripts/sim2d_click_to_go.py
+new file mode 100644
+index 0000000..6d78d1d
+--- /dev/null
++++ b/scripts/sim2d_click_to_go.py
+@@ -0,0 +1,193 @@
++"""Fast closed-loop test of click-to-go with the ROBOT's own code: MapView, planner, follower adapter, LidarDistance, ObstacleStage.
++
++Simulated: walls and boxes in 2D (boxes have a height), a 360 degree lidar with line of sight at several heights plus a floor ring, a
++unicycle robot that delivers only part of the commanded yaw rate, lags the command, does not step below 0.3 m/s, and a noisy
++localisation pose at 5 Hz. NOT simulated: the gait, falls, DLIO drift, glass, the real scan pattern.
++
++    python3 scripts/sim2d_click_to_go.py [--runs 40] [--seed 0] [-v]
++"""
++
++from __future__ import annotations
++
++import argparse
++import math
++import sys
++from collections import Counter
++from pathlib import Path
++
++import numpy as np
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from humanoid_arc_bme.onboard.nav.lidar_distance import LidarDistance  # noqa: E402
++from humanoid_arc_bme.onboard.nav.obstacle_stage import ObstacleStage  # noqa: E402
++from humanoid_arc_bme.onboard.nav.runtime_hook import NavSession  # noqa: E402
++from humanoid_arc_bme.onboard.pipeline.interfaces import Pose  # noqa: E402
++from humanoid_arc_bme.onboard.runtime.mapview import MapView  # noqa: E402
++from humanoid_arc_bme.onboard.runtime.path_follow import NavSessionAdapter  # noqa: E402
++from humanoid_arc_bme.onboard.runtime.planner2d import connect  # noqa: E402
++
++BODY_RADIUS = 0.25
++YAW_GAIN = 0.6
++MIN_WALK = 0.3                                  # config/robot_runtime.yaml groot.min_walk_speed
++HEIGHTS = (0.3, 0.6, 0.9)
++ANGLES = np.linspace(-math.pi, math.pi, 720, endpoint=False)
++
++
++def box(cx, cy, w, d, h=1.5):
++    x0, x1, y0, y1 = cx - w / 2, cx + w / 2, cy - d / 2, cy + d / 2
++    return [(x0, y0, x1, y0, h), (x1, y0, x1, y1, h), (x1, y1, x0, y1, h), (x0, y1, x0, y0, h)]
++
++
++def room(rng, n_boxes):
++    """An 8 x 6 m room with a few boxes; start left, goal right."""
++    seg = box(3.0, 0.0, 8.0, 6.0)
++    start, goal = np.array([0.0, rng.uniform(-1.5, 1.5)]), np.array([6.0, rng.uniform(-1.5, 1.5)])
++    boxes = []
++    while len(boxes) < n_boxes:
++        c = rng.uniform([1.0, -2.4], [5.0, 2.4])
++        w, d = rng.uniform(0.3, 1.0, 2)
++        if min(np.linalg.norm(c - start), np.linalg.norm(c - goal)) > 1.2:
++            boxes.append(box(c[0], c[1], w, d, rng.uniform(0.5, 1.5)))
++    return seg + [s for b in boxes for s in b], start, goal
++
++
++def raycast(segs, x, y):
++    """(ranges (n_heights, n_angles)) to the first segment at least as tall as each scan height."""
++    s = np.asarray(segs, float)
++    a, e = s[:, :2] - (x, y), s[:, 2:4] - s[:, :2]
++    dx, dy = np.cos(ANGLES)[:, None], np.sin(ANGLES)[:, None]
++    den = dx * e[:, 1] - dy * e[:, 0]
++    with np.errstate(divide="ignore", invalid="ignore"):
++        t = (a[:, 0] * e[:, 1] - a[:, 1] * e[:, 0]) / den
++        u = (a[:, 0] * dy - a[:, 1] * dx) / den
++    hit = (np.abs(den) > 1e-9) & (t > 0.05) & (u >= 0) & (u <= 1)
++    return np.stack([np.where(hit & (s[:, 4] >= h), t, np.inf).min(axis=1) for h in HEIGHTS])
++
++
++def clearance(segs, p):
++    s = np.asarray(segs, float)
++    a, e = s[:, :2], s[:, 2:4] - s[:, :2]
++    t = np.clip(((p - a) * e).sum(axis=1) / (e * e).sum(axis=1), 0, 1)
++    return float(np.linalg.norm(p - a - t[:, None] * e, axis=1).min())
++
++
++class Frame:
++    def __init__(self, stamp, points):
++        self.stamp, self.points = stamp, points
++
++
++class Sim:
++    def __init__(self, segs, start, yaw, rng, yaw_gain=None, replan=True):
++        self.replan = replan
++        self.segs, self.rng, self.gain = list(segs), rng, YAW_GAIN if yaw_gain is None else yaw_gain
++        self.t, self.p, self.yaw = 100.0, np.array(start, float), yaw
++        self.vx = self.wz = 0.0
++        self.frame = None
++        self.mv = MapView()
++        self.nav = NavSessionAdapter(NavSession(), clock=lambda: self.t)
++        self.stage = ObstacleStage(distance=LidarDistance(self, clock=lambda: self.t, z_min=0.2, z_max=1.1))
++        connect(self.nav, self.mv, self.stage, MIN_WALK, lambda: self.t)
++
++    def latest(self):                                    # the lidar source
++        return self.frame
++
++    def sense(self):
++        r = raycast(self.segs, *self.p)
++        rel = ANGLES - self.yaw
++        pts = []
++        for h, rr in zip(HEIGHTS, r):
++            ok = np.isfinite(rr) & (rr < 12)
++            d = rr[ok] + self.rng.normal(0, 0.01, ok.sum())
++            pts.append(np.c_[d * np.cos(rel[ok]), d * np.sin(rel[ok]), np.full(ok.sum(), h)])
++        rr = self.rng.uniform(0.8, 7.0, 1500)                      # floor returns, only up to the first wall in that direction
++        k = self.rng.integers(0, len(ANGLES), 1500)
++        ok = rr < r[0][k]
++        pts.append(np.c_[rr[ok] * np.cos(rel[k][ok]), rr[ok] * np.sin(rel[k][ok]), self.rng.normal(0, 0.01, ok.sum())])
++        self.frame = Frame(self.t, np.vstack(pts))
++
++    def localise(self):
++        x, y = self.p + self.rng.normal(0, 0.02, 2)
++        yaw = self.yaw + self.rng.normal(0, 0.02)
++        pose = Pose((float(x), float(y), 0.0), (math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)))
++        self.mv.update_pose(pose, self.t)
++        self.nav.external_pose(self.t, float(x), float(y), float(yaw))
++        self.mv.add_scan(pose, self.frame.points, self.t)
++
++    def step(self, k, dt=0.05):
++        self.t += dt
++        if k % 2 == 0:
++            self.sense()
++        if k % 4 == 0:
++            self.localise()
++        if self.replan and k % 10 == 0:
++            self.nav.maintain()
++        res = self.stage.apply(self.nav.command(None))
++        vx, _, wz = res.cmd
++        a = dt / 0.3                                                # first-order lag of the gait
++        vx = 0.0 if abs(vx) < MIN_WALK else vx                       # the robot's dead band: sent as idle
++        self.vx += a * (vx - self.vx)
++        self.wz += a * (wz * self.gain - self.wz)
++        v = 0.0 if abs(self.vx) < 0.05 else self.vx          # coasting out of the lag
++        self.p = self.p + v * dt * np.array([math.cos(self.yaw), math.sin(self.yaw)])
++        self.yaw += self.wz * dt
++        return res
++
++
++def run_one(seed, scenario, verbose=False):
++    rng = np.random.default_rng(seed)
++    segs, start, goal = room(rng, int(rng.integers(1, 5)))
++    sim = Sim(segs, start, rng.uniform(-math.pi, math.pi), rng)
++    for k in range(40):                                              # stand and map for 2 s
++        sim.t += 0.05
++        sim.sense()
++        sim.localise()
++    try:
++        sim.nav.start_goal(sim.nav.plan_goal([tuple(goal)]))
++    except ValueError as e:
++        return "refused: " + str(e), math.inf, 0
++    low, dropped, blocked_ticks, k = math.inf, False, 0, 0
++    for k in range(int(150 / 0.05)):
++        res = sim.step(k)
++        if scenario == "new_box" and not dropped and np.linalg.norm(sim.p - start) > 1.0:
++            path = np.asarray(sim.nav.goal_path)                      # drop a box on the route ahead, at least 1.2 m away
++            dense = np.vstack([a + (b - a) * np.linspace(0, 1, 40)[:, None] for a, b in zip(path[:-1], path[1:])])
++            far = [q for q in dense if 1.2 < np.linalg.norm(q - sim.p) < 1.8 and np.linalg.norm(q - goal) > 0.9]
++            if far:
++                sim.segs += box(far[0][0], far[0][1], 0.5, 0.5, 1.0)
++                dropped = True
++        low = min(low, clearance(sim.segs, sim.p))
++        blocked_ticks += res.reason == "blocked"
++        st = sim.nav.status()
++        if low < BODY_RADIUS - 0.05:
++            out = "COLLISION"
++            break
++        if st["state"] == "SUCCEEDED":
++            out = "reached"
++            break
++        if st["goal_stopped"] and not st["goal_stopped"].startswith("waiting"):
++            out = "stopped: " + (st["goal_stopped"] or st["reason"])
++            break
++    else:
++        out = "stuck (150 s)" + (", blocked by the guard" if blocked_ticks > 200 else "")
++    if scenario == "new_box" and not dropped:
++        out += " [no box dropped]"
++    if verbose:
++        print(seed, scenario, out, f"min clearance {low:.2f}", f"t={k * 0.05:.0f}s", "replans", getattr(sim.nav, "replans", 0))
++    return out, low, getattr(sim.nav, "replans", 0)
++
++
++if __name__ == "__main__":
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--runs", type=int, default=40)
++    ap.add_argument("--seed", type=int, default=0)
++    ap.add_argument("-v", action="store_true")
++    ap.add_argument("--yaw-gain", type=float, default=0.6, help="part of the commanded yaw rate the robot delivers")
++    args = ap.parse_args()
++    YAW_GAIN = args.yaw_gain
++    for scenario in ("static", "new_box"):
++        res = [run_one(args.seed + i, scenario, args.v) for i in range(args.runs)]
++        print(f"== {scenario}: {args.runs} rooms")
++        for name, n in Counter(r[0] for r in res).most_common():
++            print(f"   {n:3d}  {name}")
++        lows = [r[1] for r in res if math.isfinite(r[1])]
++        print(f"   smallest clearance to anything: {min(lows):.2f} m (body radius {BODY_RADIUS} m); replans {sum(r[2] for r in res)}")
+diff --git a/tests/onboard/test_click_to_go.py b/tests/onboard/test_click_to_go.py
+new file mode 100644
+index 0000000..6922614
+--- /dev/null
++++ b/tests/onboard/test_click_to_go.py
+@@ -0,0 +1,206 @@
++"""Click-to-go on the robot: A* on the voxel map, then the follower closed loop on a localisation pose."""
++import math
++
++import numpy as np
++import pytest
++
++from humanoid_arc_bme.onboard.nav.runtime_hook import NavSession
++from humanoid_arc_bme.onboard.runtime.path_follow import NavSessionAdapter
++from humanoid_arc_bme.onboard.runtime.planner2d import plan
++
++V = 0.1
++
++
++def room(walls=(), size=(-3.0, 6.0, -3.0, 3.0)):
++    x0, x1, y0, y1 = size
++    pts = [(x, y, -0.65) for x in np.arange(x0, x1, V) for y in np.arange(y0, y1, V)]
++    for (ax, ay, bx, by) in walls:
++        for t in np.linspace(0, 1, int(math.hypot(bx - ax, by - ay) / 0.05) + 1):
++            pts += [(ax + (bx - ax) * t, ay + (by - ay) * t, z) for z in (-0.45, -0.15, 0.15)]
++    return np.unique(np.floor(np.array(pts) / V + 1e-6).astype(np.int32), axis=0)
++
++
++def clearance(p, walls):
++    out = math.inf
++    for ax, ay, bx, by in walls:
++        d = np.array([bx - ax, by - ay])
++        t = np.clip(((p[0] - ax) * d[0] + (p[1] - ay) * d[1]) / (d @ d), 0, 1)
++        out = min(out, math.hypot(p[0] - ax - t * d[0], p[1] - ay - t * d[1]))
++    return out
++
++
++WALL = [(1.5, -3.0, 1.5, 1.0)]
++
++
++def test_plan_goes_around_and_refuses_bad_goals():
++    idx = room(WALL)
++    path = plan(idx, V, (0.0, 0.0), (3.0, 0.0))
++    assert path[0] == (0.0, 0.0) and path[-1] == (3.0, 0.0) and max(y for _x, y in path) > 1.3
++    dense = [np.array(a) + (np.array(b) - a) * t for a, b in zip(path[:-1], path[1:]) for t in np.linspace(0, 1, 50)]
++    assert min(clearance(p, WALL) for p in dense) > 0.3
++    for goal, why in (((1.5, 0.0), "within"), ((0.1, 0.0), "closer"), ((40.0, 0.0), "farther"), ((5.0, 5.5), "never seen")):
++        with pytest.raises(ValueError, match=why):
++            plan(idx, V, (0.0, 0.0), goal)
++    box = [(2.5, -0.6, 3.7, -0.6), (3.7, -0.6, 3.7, 0.6), (3.7, 0.6, 2.5, 0.6), (2.5, 0.6, 2.5, -0.6)]
++    with pytest.raises(ValueError, match="no route"):
++        plan(room(box), V, (0.0, 0.0), (3.1, 0.0))
++
++
++class Robot:
++    """Unicycle that delivers only part of the commanded yaw rate (as measured on the G1) with a localisation pose at 5 Hz."""
++
++    def __init__(self, walls, yaw_gain=0.6, yaw=0.0):
++        self.t, self.x, self.y, self.yaw, self.gain = 100.0, 0.0, 0.0, yaw, yaw_gain
++        self.localised = True
++        self.nav = NavSessionAdapter(NavSession(), clock=lambda: self.t)
++        idx = room(walls)
++        self.nav.planner = lambda a, b, extra=(): plan(idx, V, a, b, extra_xy=extra)
++        self.fix()
++
++    def fix(self):
++        self.nav.external_pose(self.t, self.x, self.y, self.yaw)
++
++    def run(self, seconds, dt=0.02):
++        low, vmax = math.inf, 0.0
++        for k in range(int(seconds / dt)):
++            self.t += dt
++            if self.localised and k % 10 == 0:
++                self.fix()
++            vx, vy, wz = self.nav.command(None)
++            assert vy == 0.0
++            vx = 0.0 if abs(vx) < 0.3 else vx                        # the robot does not step below 0.3 m/s
++            self.x += vx * math.cos(self.yaw) * dt
++            self.y += vx * math.sin(self.yaw) * dt
++            self.yaw += self.gain * wz * dt
++            low, vmax = min(low, clearance((self.x, self.y), WALL)), max(vmax, abs(vx))
++        return low, vmax
++
++
++@pytest.mark.parametrize("yaw0", [0.0, math.pi, -1.6])
++def test_closed_loop_reaches_the_goal_around_the_wall(yaw0):
++    r = Robot(WALL, yaw=yaw0)
++    r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
++    low, vmax = r.run(90.0)
++    assert math.hypot(r.x - 3.0, r.y) < 0.4, (r.x, r.y, r.nav.status()["state"], r.nav.status()["reason"])
++    assert low > 0.25 and 0.3 <= vmax <= 0.35 + 1e-6
++    assert r.nav.status()["state"] == "SUCCEEDED"
++
++
++def test_lost_or_jumping_localisation_stops_and_does_not_resume():
++    r = Robot(WALL)
++    r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
++    r.run(5.0)
++    r.localised = False
++    r.run(1.0)
++    at = (r.x, r.y)
++    r.localised = True
++    r.run(3.0)
++    assert (r.x, r.y) == at and r.nav.status()["goal_stopped"] == "localisation lost"
++    r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
++    r.run(2.0)
++    r.x += 0.6
++    r.run(0.4)
++    assert r.nav.status()["goal_stopped"] == "localisation jumped" and r.nav.command(None) == (0.0, 0.0, 0.0)
++
++
++def test_no_goal_without_pose_or_planner_and_waypoint_panel_still_works():
++    r = Robot(WALL)
++    r.t += 2.0
++    with pytest.raises(ValueError, match="localisation"):
++        r.nav.plan_goal([(3.0, 0.0)])
++    nav = NavSessionAdapter(NavSession(), clock=lambda: 1.0)
++    with pytest.raises(ValueError, match="planner"):
++        nav.plan_goal([(3.0, 0.0)])
++    assert nav.set_waypoints([(1.0, 0.0)])["segments"]
++
++
++def test_stop_during_planning_and_old_goals_never_run():
++    r = Robot(WALL)
++    route = r.nav.plan_goal([(3.0, 0.0)])
++    r.nav.stop()                                                     # STOP / cancel while planning
++    with pytest.raises(ValueError, match="cancelled"):
++        r.nav.start_goal(route)
++    r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
++    for _ in range(650):                                             # loaded, never started
++        r.t += 0.1
++        r.fix()
++    assert r.nav.command(None) == (0.0, 0.0, 0.0) and r.nav.status()["goal_stopped"] == "goal expired"
++
++
++def test_blocked_replans_around_and_gives_up_after_the_limit():
++    r = Robot([])
++    stop = [None]
++    r.nav.blocked_fn = lambda: stop[0]
++    r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
++    r.run(0.5)
++    straight = list(r.nav.goal_path)
++    stop[0] = 0.7                                                    # the guard stops for something the map does not hold
++    r.nav.maintain()
++    r.t += 2.5
++    r.fix()
++    assert r.nav.maintain().startswith("replanned (blocked)")
++    assert max(abs(y) for _x, y in r.nav.goal_path) > 0.3 and r.nav.goal_path != straight and r.nav.virtual
++    for _ in range(60):
++        r.t += 2.5
++        r.fix()
++        r.nav.command(None)
++        r.nav.maintain()
++    assert r.nav.command(None) == (0.0, 0.0, 0.0) and r.nav.status()["goal_stopped"]
++
++
++def test_never_through_unseen_space_and_floor_on_a_layer_boundary():
++    idx = room()
++    gap = idx[~((idx[:, 0] >= 20) & (idx[:, 0] < 40))]               # a 2 m strip the map has never seen
++    with pytest.raises(ValueError, match="no route"):
++        plan(gap, V, (0.0, 0.0), (5.0, 0.0))
++    rng = np.random.default_rng(0)
++    for off in (0.0, 0.03, 0.05, 0.07):
++        pts = np.c_[rng.uniform(-1, 4, 40000), rng.uniform(-2, 2, 40000), rng.normal(off, 0.015, 40000)]
++        assert len(plan(np.unique(np.floor(pts / V).astype(np.int32), axis=0), V, (0.0, 0.0), (3.0, 0.0))) == 2, off
++
++
++def test_a_replan_never_overwrites_a_newer_goal_or_waypoint_path():
++    for newer in ("goal", "waypoints"):
++        r = Robot([])
++        r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
++        r.run(0.5)
++
++        def check(path, extra, r=r, newer=newer):                    # the operator acts while the replan is running
++            r.nav.route_clear = None
++            if newer == "goal":
++                r.nav.start_goal(r.nav.plan_goal([(0.0, 2.0)]))
++            else:
++                r.nav.set_waypoints([(1.0, 0.0)])
++            return False
++        r.nav.route_clear = check
++        r.t += 2.5
++        r.fix()
++        r.nav.maintain()
++        assert (r.nav.goal_path[-1] == [0.0, 2.0]) if newer == "goal" else r.nav.goal_path is None
++
++
++def test_no_way_round_means_stand_and_no_replan_without_hold():
++    r = Robot([])
++    r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
++    r.run(3.0)
++    assert r.nav.command(None)[0] > 0.3
++
++    def no_route(a, b, extra=()):
++        raise ValueError("no route to the goal in the map")
++    r.nav.planner, r.nav.route_clear = no_route, lambda path, extra: False
++    r.t += 2.5
++    r.fix()
++    assert r.nav.maintain() == "no route" and r.nav.command(None) == (0.0, 0.0, 0.0)
++    held = [False]
++    r.nav.held_fn = lambda: held[0]
++    n = r.nav.replans
++    for _ in range(20):
++        r.t += 2.5
++        r.fix()
++        r.nav.maintain()
++        r.nav.command(None)
++    assert r.nav.replans == n and r.nav.command(None) == (0.0, 0.0, 0.0)
++    r.t += 61.0
++    r.fix()
++    r.nav.command(None)
++    assert r.nav.status()["goal_stopped"] == "goal expired"
