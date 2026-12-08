@@ -3,7 +3,7 @@ from humanoid_arc_bme.onboard.runtime.planner_hold import PlannerHold
 
 def make(enabled=True):
     t = [100.0]
-    return t, PlannerHold(clock=lambda: t[0], enabled=enabled)
+    return t, PlannerHold(clock=lambda: t[0], enabled=enabled, lead_s=0.0)
 
 
 def test_off_passes_everything():
@@ -51,7 +51,7 @@ def _controller(enabled):
     from humanoid_arc_bme.onboard.runtime.groot_controller import FakeTransport, GrootPlannerController, decode_message
     t = [10.0]
     c = GrootPlannerController(FakeTransport(), enabled=True, threaded=False, clock=lambda: t[0], min_walk_speed=0.3)
-    c.hold.enabled = enabled
+    c.hold.enabled, c.hold.lead_s = enabled, 0.0
     c.on_arm(t[0], None)
 
     def run(vx, wz, ticks):
@@ -105,3 +105,21 @@ def test_reset_after_a_stop():
     h.reset()
     t[0] += 0.01
     assert h(1, 0.4, 0.1, 0.0) == (0.4, 0.1, 0.0)
+
+
+def test_the_facing_sent_leads_the_turn_and_is_capped():
+    t, h = make()
+    h.lead_s = 0.7
+    assert abs(h(1, 0.35, 0.0, 0.0, 0.2)[1] - 0.14) < 1e-9
+    t[0] += 5.0
+    assert abs(h(1, 0.35, 0.0, 0.0, 1.0)[1] - 0.35) < 1e-9          # capped
+    assert h.release() is None                                      # with a lead the stop keeps the commanded facing
+
+
+def test_a_steady_turn_changes_the_message_about_once_a_second():
+    t, h = make()
+    h.lead_s = 0.7
+    for k in range(200):                                            # 10 s at 0.2 rad/s
+        t[0] += 0.05
+        h(1, 0.35, 0.01 * k, 0.0, 0.2)
+    assert h.changes <= 11

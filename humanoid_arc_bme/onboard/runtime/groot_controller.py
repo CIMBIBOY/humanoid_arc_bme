@@ -381,7 +381,7 @@ class GrootPlannerController(Controller):
         mode = self._mode_for(v)
         lo, hi = MODE_SPEED_RANGE[mode]
         speed = min(v, hi) if mode == MODE_SLOW_WALK else max(min(v, hi), lo)   # dead band below min_walk_speed (never raised), mode range
-        speed, yaw, rel = self.hold(mode, speed, self.yaw, math.atan2(vy, vx))
+        speed, yaw, rel = self.hold(mode, speed, self.yaw, math.atan2(vy, vx), self._cmd[2] if abs(self._cmd[2]) > self.turn_eps else 0.0)
         movement = (math.cos(yaw + rel), math.sin(yaw + rel), 0.0)      # body-frame direction -> heading-reference frame
         return self._message_builder(mode, movement, (math.cos(yaw), math.sin(yaw), 0.0), speed, -1.0, **self._optional())
 

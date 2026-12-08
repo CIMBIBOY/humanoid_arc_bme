@@ -260,3 +260,10 @@ no hold (rn11): 9/9, 17.7 s, closest 0.34 (median 0.49), speed mean 0.36 p95 0.6
 hold (rn12):    9/9, 20.1 s, closest 0.20 (median 0.38), speed mean 0.29 p95 0.49; messages changed 501/2993
 hold+lookahead 1.0-1.3 (rn13): 8/9 (one gave up after 15 replans), 16.0 s, closest 0.24 (median 0.39), p95 0.51
 -> not switched on. Sonnet review: first version NO-GO (speed stuck ~0.31, turn on stop); fixed, re-check GO (code and tests only).
+
+## rn14 / rn15 (2026-12-08): once-a-second loop (hold + turn lead + clearance 0.55 + slow_radius 0.45), robot patch 14
+Ripple score = RMS distance of the path from its 1.6 s moving average; SONIC alone, constant straight 0.35: 4.1 cm (floor).
+rn11 (no hold): 9/9, 17.7 s, closest 0.34 (median 0.49), speed p95 0.64, ripple 5.6
+rn14 (lead 0.7): 9/9, 17.9 s, closest 0.34 (median 0.42), p95 0.50, ripple 4.7
+rn15 (lead 1.0): 9/9, 16.1 s, closest 0.28 (median 0.46), p95 0.50, ripple 4.7  -> rejected
+Sonnet review: teleop GO; click-to-go NO-GO because 0.55 fell back straight to 0.35 -> fixed (0.55, 0.45, 0.35) after rn14.

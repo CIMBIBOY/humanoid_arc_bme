@@ -148,6 +148,15 @@ gait, not navigation.
 Default off = behaviour as before. Reviewed (Sonnet). **Do not switch it on for click-to-go:** Isaac, same routes: speed peaks lower
 (95th percentile 0.64 -> 0.49 m/s at a 0.35 command) but passed boxes closer (smallest 34 cm -> 20 cm; body radius used: 25 cm) and slower.
 
+## 16. `deploy/robot_patches/robot_patch14_turn_lead.patch` (after patch 13): the once-a-second loop, replaces section 15's "leave off"
+With `G1_MESSAGE_HOLD=1`: walking message held, turns sent 0.7 s ahead (`G1_TURN_LEAD_S`, 0 = no lead; do not use 1.0: closer to boxes),
+routes try 0.55 m clearance, then 0.45, then 0.35, less slowing in gentle bends. Default (unset) = as patch 12. Never run on the robot.
+Isaac, 0.35 m/s, 9 trials: 9/9; ripple 5.6 -> 4.7 cm (SONIC alone: 4.1); speed 95th percentile 0.64 -> 0.50 m/s; smallest box distance
+34 -> 34 cm, typical 49 -> 42 cm; time unchanged. The clearance fallback fix came after that run (unit and 2D tests only).
+Order at the robot: 1) click-to-go WITHOUT the switch. 2) teleop with `G1_MESSAGE_HOLD=1 G1_GOAL_SPEED=0.35`, open space; status must show
+`message_hold: true`. 3) click-to-go with it, one box. Watch for: overshoot when a turn ends (about 13 deg possible), twitching of the
+direction in tight bends. If either, `G1_MESSAGE_HOLD` unset.
+
 ## Speed on Wednesday
 Slow walk (mode 1), 0.35 m/s first. In Isaac the robot's speed at a 0.35 command peaks near 0.64 m/s while steering: **the guard's
 distances assume it is never faster than commanded**, so keep extra distance from people and measure the real speed. Normal walk
