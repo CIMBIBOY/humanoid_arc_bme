@@ -136,6 +136,7 @@ def main() -> None:
                   defer_boot=True, setup_hook=hook, cameras=("d435",), ctrl_extra={"facing_state_path": base + "_facing.json"})
     ses = bench.ses
     ses.rt.obstacle = PassStage()
+    print("MESSAGE_HOLD", ses.ctrl.hold.enabled, flush=True)
     nav = NavProcess(args.robot_tree, base + "_nav.log")
     nav.call({"op": "reset"})                                    # imports done before the deploy starts (it gives up on a 0.5 s stall)
     trace = open(base + "_trace.jsonl", "w")
@@ -282,6 +283,7 @@ def main() -> None:
             print("NAV_TRIAL", json.dumps(rec), flush=True)
             out.write_text(json.dumps({"args": vars(args), "trials": rows}, indent=1, default=str))
     out.write_text(json.dumps({"args": vars(args), "trials": rows}, indent=1, default=str))
+    print("MESSAGE_CHANGES", ses.ctrl.hold.changes, "of", ses.ctrl.hold.calls, flush=True)
     print("NAV_DONE", flush=True)
 
 

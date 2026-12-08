@@ -1,0 +1,271 @@
+diff --git a/deploy/go.sh b/deploy/go.sh
+index 318d0b6..8fcb560 100755
+--- a/deploy/go.sh
++++ b/deploy/go.sh
+@@ -28,7 +28,7 @@ SERVE=(--limits "${SONIC_LIMITS:-g1_limits_today.yaml}" --bind "${SONIC_BIND:-ta
+ [ "${SONIC_SENSORS-config/autonomy_lidar.yaml}" != "" ] && SERVE+=(--sensors "${SONIC_SENSORS-config/autonomy_lidar.yaml}")
+ if [ "${SONIC_GUARD:-1}" = 1 ]; then echo "Obstacle guard: ON"; else echo "!!! OBSTACLE GUARD OFF: nothing stops the robot at an obstacle except YOU !!!"; fi
+ echo "Starting the runtime."
+-docker run --rm $([ -t 0 ] && echo -it || echo -i) -e G1_NO_MAP=${G1_NO_MAP:-0} -e G1_GOAL_SPEED=${G1_GOAL_SPEED:-} -e G1_STEER_DELAY=${G1_STEER_DELAY:-} --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
++docker run --rm $([ -t 0 ] && echo -it || echo -i) -e G1_NO_MAP=${G1_NO_MAP:-0} -e G1_GOAL_SPEED=${G1_GOAL_SPEED:-} -e G1_STEER_DELAY=${G1_STEER_DELAY:-} -e G1_MESSAGE_HOLD=${G1_MESSAGE_HOLD:-} --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
+     -e LD_LIBRARY_PATH=/home/unitree/cyclonedds/install/lib -e CYCLONEDDS_HOME=/home/unitree/cyclonedds/install -v "$REPO:/work" -w /work -e PYTHONPATH=/work \
+     g1_slam:latest bash -lc '.venv/bin/python -m humanoid_arc_bme.onboard.runtime serve --io unitree --iface enP8p1s0 --camera none --groot \
+     "$@"' bash "${SERVE[@]}" "$@"
+diff --git a/deploy/sonic b/deploy/sonic
+index c760ae7..5cf9a83 100755
+--- a/deploy/sonic
++++ b/deploy/sonic
+@@ -33,7 +33,7 @@ run() { if [ "$DRY" = 1 ]; then echo "+ $*"; else "$@"; fi; }
+ deploy_running() { pgrep -f g1_deploy_onnx_ref >/dev/null 2>&1; }
+ has_window() { tmux has-session -t "$SONIC_TMUX" 2>/dev/null && tmux list-windows -t "$SONIC_TMUX" -F '#W' | grep -qx "$1"; }
+ # environment for the tmux window: tmux windows do NOT inherit this shell's variables when the tmux server already runs
+-env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
++env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
+ open_window() {   # name, command
+     if tmux has-session -t "$SONIC_TMUX" 2>/dev/null; then run tmux new-window -t "$SONIC_TMUX" -n "$1" "$2"
+     else run tmux new-session -d -s "$SONIC_TMUX" -n "$1" "$2"; fi
+diff --git a/humanoid_arc_bme/onboard/runtime/groot_controller.py b/humanoid_arc_bme/onboard/runtime/groot_controller.py
+index 2fb6487..5112db8 100644
+--- a/humanoid_arc_bme/onboard/runtime/groot_controller.py
++++ b/humanoid_arc_bme/onboard/runtime/groot_controller.py
+@@ -30,6 +30,7 @@ import struct
+ import threading
+ import time
+ 
++from .planner_hold import PlannerHold
+ from ..api.safety import Limits, clamp_joint_targets
+ from ..g1_layout import LEFT_HAND_JOINTS, RIGHT_HAND_JOINTS, UPPER_BODY_JOINTS
+ from .controllers import Controller
+@@ -157,6 +158,7 @@ class GrootPlannerController(Controller):
+         self.allow_control_stop, self.walk_mode = allow_control_stop, walk_mode
+         self.min_walk_speed, self.move_eps, self.turn_eps = float(min_walk_speed), float(move_eps), float(turn_eps)
+         self.clock = clock
++        self.hold = PlannerHold(clock)             # G1_MESSAGE_HOLD=1 (planner_hold.py); off = no effect
+         self.limits = limits                       # S1 joint limits for the arm/hand targets; without them the arms are refused
+         self._ub: dict[str, list[float]] | None = None   # last applied arm/hand targets, streamed until released
+         self._ub_goal: dict[str, list[float]] | None = None
+@@ -191,15 +193,21 @@ class GrootPlannerController(Controller):
+         vy = max(-vx, min(vx, vy)) if vx > 0 else 0.0
+         v = math.hypot(vx, vy)
+         if v <= self.move_eps or v < self.min_walk_speed:  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
++            held = self.hold.release()
++            if held is not None and abs(self._cmd[2]) <= self.turn_eps:   # stopping: do not turn on the spot to a heading never sent
++                self.yaw = held
+             self.last_planner = {"mode": MODE_IDLE, "movement": [0.0, 0.0, 0.0], "speed": -1.0}
+             return build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
+-        ux, uy = vx / v, vy / v
+-        c, s = math.cos(self.yaw), math.sin(self.yaw)  # body-frame direction -> heading-reference frame
+-        movement = (c * ux - s * uy, s * ux + c * uy, 0.0)
+-        self.last_planner = {"mode": self.walk_mode, "movement": [round(m, 3) for m in movement], "speed": round(v, 3)}
+-        return build_planner_message(self.walk_mode, movement, self._facing(), v, -1.0, **self._optional())
++        speed, yaw, rel = self.hold(self.walk_mode, v, self.yaw, math.atan2(vy, vx))
++        movement = (math.cos(yaw + rel), math.sin(yaw + rel), 0.0)      # body-frame direction -> heading-reference frame
++        facing = (math.cos(yaw), math.sin(yaw), 0.0)
++        self.last_planner = {"mode": self.walk_mode, "movement": [round(m, 3) for m in movement], "speed": round(speed, 3)}
++        return build_planner_message(self.walk_mode, movement, facing, speed, -1.0, **self._optional())
+ 
+     def _send_idle(self) -> None:
++        held = self.hold.release()                        # STOP / disarm / fault while walking: keep the facing last sent
++        if held is not None:
++            self.yaw = held
+         self.tx.send(build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0))
+ 
+     # ---- sender
+@@ -282,6 +290,7 @@ class GrootPlannerController(Controller):
+             return
+         with self._lock:
+             self._fault = None
++            self.hold.reset()
+             self._cmd, self._last_send, self._last_step = (0.0, 0.0, 0.0), -math.inf, now
+             self.yaw = 0.0  # matches a freshly initialised deploy heading (facing (1,0,0)); drift is a known gap
+             if self.select_planner or self.start_control:
+@@ -329,7 +338,7 @@ class GrootPlannerController(Controller):
+         return self._fault
+ 
+     def status(self):
+-        return {"name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
++        return {"message_hold": self.hold.enabled, "name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
+                 "upper_body": self._ub is not None,
+                 "yaw": self.yaw, "cmd": list(self._cmd), "step_deadline_s": self.step_deadline, "fault": self._fault}
+ 
+diff --git a/humanoid_arc_bme/onboard/runtime/planner_hold.py b/humanoid_arc_bme/onboard/runtime/planner_hold.py
+new file mode 100644
+index 0000000..27d7e49
+--- /dev/null
++++ b/humanoid_arc_bme/onboard/runtime/planner_hold.py
+@@ -0,0 +1,62 @@
++"""Keep the walking planner message unchanged until the request has changed enough (G1_MESSAGE_HOLD=1; default off).
++
++The SONIC deploy replans whenever speed, direction or facing differ at all from the last message (checked at 10 Hz). Navigation changes
++them every tick, so it replanned all the time; in Isaac the robot then swayed about twice as much and walked faster than commanded.
++
++Passed on at once: a stop, any speed reduction, a mode change, a large turn (of the facing or of the walking direction). Small turns and
++speed increases wait until INTERVAL_S after the last change. At a stop the facing stays the last one SENT (`release`), so a turn that was
++still being held back is not carried out on the spot.
++"""
++
++from __future__ import annotations
++
++import math
++import os
++import time
++
++INTERVAL_S = 1.0
++TURN_RAD = 0.05                          # a smaller turn than this is not sent at all
++SPEED_EPS = 0.002                        # speed differences below this are rounding
++URGENT_RAD = 0.25                        # a turn this far from the last one sent goes out at once
++
++
++def _diff(a: float, b: float) -> float:
++    return abs(math.remainder(a - b, 2 * math.pi))
++
++
++class PlannerHold:
++    def __init__(self, clock=time.monotonic, enabled: bool | None = None):
++        self.clock = clock
++        self.enabled = os.environ.get("G1_MESSAGE_HOLD", "") == "1" if enabled is None else bool(enabled)
++        self._held = None                # (time, mode, speed, facing, direction relative to facing)
++        self.calls = self.changes = 0    # walking messages built / those that differ from the one before (for the logs and tests)
++        self._last = None
++
++    def reset(self) -> None:
++        self._held = None
++
++    def release(self) -> float | None:
++        """Forget the held message; the facing it last sent, or None if nothing is held."""
++        h, self._held = self._held, None
++        return None if h is None or not self.enabled else h[3]
++
++    def __call__(self, mode: int, speed: float, facing: float, rel: float) -> tuple:
++        """(speed, facing, rel) to put in the message."""
++        out = self._choose(mode, speed, facing, rel) if self.enabled else (speed, facing, rel)
++        self.calls += 1
++        self.changes += (mode, *out) != self._last
++        self._last = (mode, *out)
++        return out
++
++    def _choose(self, mode: int, speed: float, facing: float, rel: float) -> tuple:
++        now = self.clock()
++        h = self._held
++        if h is not None:
++            t, m, v, f, r = h
++            turn = max(_diff(facing, f), _diff(rel, r), _diff(facing + rel, f + r))
++            at_once = mode != m or speed < v - SPEED_EPS or turn >= URGENT_RAD or now < t
++            due = now - t >= INTERVAL_S and (turn >= TURN_RAD or speed > v + SPEED_EPS)
++            if not (at_once or due):
++                return v, f, r
++        self._held = (now, mode, speed, facing, rel)
++        return speed, facing, rel
+diff --git a/tests/onboard/test_planner_hold.py b/tests/onboard/test_planner_hold.py
+new file mode 100644
+index 0000000..2d41d33
+--- /dev/null
++++ b/tests/onboard/test_planner_hold.py
+@@ -0,0 +1,107 @@
++from humanoid_arc_bme.onboard.runtime.planner_hold import PlannerHold
++
++
++def make(enabled=True):
++    t = [100.0]
++    return t, PlannerHold(clock=lambda: t[0], enabled=enabled)
++
++
++def test_off_passes_everything():
++    _t, h = make(False)
++    assert h(1, 0.4, 0.0, 0.0) == (0.4, 0.0, 0.0) and h(1, 0.401, 0.001, 0.0) == (0.401, 0.001, 0.0)
++
++
++def test_small_changes_are_held_then_sent_after_the_interval():
++    t, h = make()
++    first = h(1, 0.4, 0.0, 0.0)
++    t[0] += 0.5
++    assert h(1, 0.41, 0.08, 0.0) == first                       # too soon
++    t[0] += 0.6
++    assert h(1, 0.41, 0.08, 0.0) == (0.41, 0.08, 0.0)           # due
++    t[0] += 5.0
++    assert h(1, 0.41, 0.10, 0.0) == (0.41, 0.08, 0.0)           # a turn below the threshold: never sent
++
++
++def test_slowing_and_large_turns_go_out_at_once():
++    t, h = make()
++    h(1, 0.5, 0.0, 0.0)
++    t[0] += 0.05
++    assert h(1, 0.35, 0.0, 0.0)[0] == 0.35
++    t[0] += 0.05
++    assert h(1, 0.35, 0.3, 0.0)[1] == 0.3
++    t[0] += 0.05
++    assert h(2, 0.35, 0.3, 0.0) and h(1, 0.45, 0.3, 0.0)[0] == 0.45   # a mode change takes everything
++
++
++def test_a_reached_speed_is_sent_after_the_ramp():
++    t, h = make()
++    h(1, 0.31, 0.0, 0.0)
++    t[0] += 1.1
++    assert h(1, 0.35, 0.0, 0.0)[0] == 0.35
++
++
++def test_facing_and_direction_together_count_as_one_turn():
++    t, h = make()
++    h(1, 0.35, 0.0, 0.0)
++    t[0] += 0.05
++    assert h(1, 0.35, 0.15, 0.15) == (0.35, 0.15, 0.15)
++
++
++def _controller(enabled):
++    from humanoid_arc_bme.onboard.runtime.groot_controller import FakeTransport, GrootPlannerController, decode_message
++    t = [10.0]
++    c = GrootPlannerController(FakeTransport(), enabled=True, threaded=False, clock=lambda: t[0], min_walk_speed=0.3)
++    c.hold.enabled = enabled
++    c.on_arm(t[0], None)
++
++    def run(vx, wz, ticks):
++        for _ in range(ticks):
++            t[0] += 0.05
++            c.step(t[0], 0.05, None, (vx, 0.0, wz))
++        return decode_message(c.tx.sent[-1])[1]
++    return t, c, run
++
++
++def test_controller_stop_does_not_turn_to_a_heading_never_sent():
++    import math
++    for stop in ("zero command", "disarm"):
++        t, c, run = _controller(True)
++        walking = run(0.35, 0.0, 5)
++        walking = run(0.35, 0.4, 8)                              # turning: held back below the urgent threshold
++        sent = math.atan2(walking["facing"][1], walking["facing"][0])
++        assert c.yaw - sent > 0.05
++        if stop == "disarm":
++            c.on_disarm(t[0], "stop")
++            msg = decode_message_last(c)
++        else:
++            msg = run(0.0, 0.0, 2)
++        assert abs(math.atan2(msg["facing"][1], msg["facing"][0]) - sent) < 1e-6 and msg["mode"] == 0
++
++
++def test_controller_slows_at_once():
++    _t, _c, run = _controller(True)
++    assert abs(run(0.35, 0.0, 30)["speed"] - 0.35) < 1e-6
++    assert abs(run(0.33, 0.0, 2)["speed"] - 0.33) < 1e-6
++    assert run(0.0, 0.0, 2)["mode"] == 0
++
++
++def decode_message_last(c):
++    from humanoid_arc_bme.onboard.runtime.groot_controller import decode_message
++    return decode_message(c.tx.sent[-1])[1]
++
++
++def test_speed_sent_never_exceeds_the_request_by_more_than_the_margin():
++    t, h = make()
++    h(1, 0.5, 0.0, 0.0)
++    for k in range(200):
++        t[0] += 0.05
++        want = 0.5 - 0.002 * k
++        assert h(1, want, 0.0, 0.0)[0] <= want + 0.002 + 1e-9
++
++
++def test_reset_after_a_stop():
++    t, h = make()
++    h(1, 0.4, 0.0, 0.0)
++    h.reset()
++    t[0] += 0.01
++    assert h(1, 0.4, 0.1, 0.0) == (0.4, 0.1, 0.0)

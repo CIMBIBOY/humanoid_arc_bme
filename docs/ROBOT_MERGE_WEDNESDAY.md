@@ -143,6 +143,17 @@ passes closer than with it off, set 0.
 Walking sway: the robot sways about +-5 cm at about 0.8 Hz when walking straight (rough estimate from the 2 Dec leg joints). That is the
 gait, not navigation.
 
+## 15. OPTIONAL, leave OFF: `deploy/robot_patches/robot_patch13_message_hold_off.patch` (after patch 12)
+`G1_MESSAGE_HOLD=1` keeps the walking message unchanged until the request changes enough (the SONIC deploy replans on any change).
+Default off = behaviour as before. Reviewed (Sonnet). **Do not switch it on for click-to-go:** Isaac, same routes: speed peaks lower
+(95th percentile 0.64 -> 0.49 m/s at a 0.35 command) but passed boxes closer (smallest 34 cm -> 20 cm; body radius used: 25 cm) and slower.
+
+## Speed on Wednesday
+Slow walk (mode 1), 0.35 m/s first. In Isaac the robot's speed at a 0.35 command peaks near 0.64 m/s while steering: **the guard's
+distances assume it is never faster than commanded**, so keep extra distance from people and measure the real speed. Normal walk
+(mode 2) needs 0.8 m/s or more; run: no. Below 0.3 m/s the robot does not step. Style walks (scare etc.): demo teleop at most.
+Cheap test: teleop straight 6 s each at 0.35, 0.5, 0.6 m/s and compare smoothness.
+
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. This navigation was tested in Isaac with SONIC only with a lidar calculated from geometry and a
 near-perfect pose; the Isaac walks used the OLD obstacle guard, not the footprint guard of section 1.

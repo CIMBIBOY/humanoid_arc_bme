@@ -33,6 +33,7 @@ import struct
 import threading
 import time
 
+from .planner_hold import PlannerHold
 from ..api.safety import Limits, clamp_joint_targets
 from ..g1_layout import LEFT_HAND_JOINTS, RIGHT_HAND_JOINTS, UPPER_BODY_JOINTS
 from .controllers import Controller
@@ -302,6 +303,7 @@ class GrootPlannerController(Controller):
         self.allow_control_stop, self.walk_mode = allow_control_stop, walk_mode
         self.min_walk_speed, self.move_eps, self.turn_eps = float(min_walk_speed), float(move_eps), float(turn_eps)
         self.clock = clock
+        self.hold = PlannerHold(clock)             # G1_MESSAGE_HOLD=1 (planner_hold.py); off = no effect
         self.limits = limits                       # S1 joint limits for the arm/hand targets; without them the arms are refused
         self._ub: dict[str, list[float]] | None = None   # last applied arm/hand targets, streamed until released
         self._ub_goal: dict[str, list[float]] | None = None
@@ -353,6 +355,7 @@ class GrootPlannerController(Controller):
         v = math.hypot(vx, vy)
         posture = getattr(self, "_posture", None)
         if posture is not None:                                    # lowered: no walking, the deploy holds the posture
+            self.hold.reset()
             return self._message_builder(posture[0], (0.0, 0.0, 0.0), self._facing(), -1.0, posture[1], **self._optional())
         if self.wh_enabled:                               # hysteresis replaces the dead band: start at start_speed, continue to continue_speed
             was = self._walking
@@ -369,15 +372,18 @@ class GrootPlannerController(Controller):
             idle = not walking
         else:
             idle = v <= self.move_eps or v < self.min_walk_speed
+        if idle:
+            held = self.hold.release()
+            if held is not None and abs(self._cmd[2]) <= self.turn_eps:   # stopping: do not turn on the spot to a heading never sent
+                self.yaw = held
         if idle:  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
             return self._message_builder(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
-        ux, uy = vx / math.hypot(vx, vy), vy / math.hypot(vx, vy)
-        c, s = math.cos(self.yaw), math.sin(self.yaw)  # body-frame direction -> heading-reference frame
-        movement = (c * ux - s * uy, s * ux + c * uy, 0.0)
         mode = self._mode_for(v)
         lo, hi = MODE_SPEED_RANGE[mode]
         speed = min(v, hi) if mode == MODE_SLOW_WALK else max(min(v, hi), lo)   # dead band below min_walk_speed (never raised), mode range
-        return self._message_builder(mode, movement, self._facing(), speed, -1.0, **self._optional())
+        speed, yaw, rel = self.hold(mode, speed, self.yaw, math.atan2(vy, vx))
+        movement = (math.cos(yaw + rel), math.sin(yaw + rel), 0.0)      # body-frame direction -> heading-reference frame
+        return self._message_builder(mode, movement, (math.cos(yaw), math.sin(yaw), 0.0), speed, -1.0, **self._optional())
 
     def set_walk_mode(self, walk_mode) -> None:
         """Change the planner walk mode (the runtime calls this only while disarmed). Same checks as the constructor."""
@@ -409,6 +415,9 @@ class GrootPlannerController(Controller):
     def _send_idle(self) -> None:
         if not self._synced:                              # HIGH-B: never armed in this process: never send a facing
             return
+        held = self.hold.release()                        # STOP / disarm / fault while walking: keep the facing last sent
+        if held is not None:
+            self.yaw = held
         self.tx.send(build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0))
 
     def _enter_stand_hold(self, now: float) -> None:
@@ -645,6 +654,7 @@ class GrootPlannerController(Controller):
         if not self.enabled:
             return
         with self._lock:
+            self.hold.reset()
             if self._ref_unknown:
                 raise RuntimeError(self.ready()[1])
             imu, dep, err = self._arm_check(now, state)
@@ -776,7 +786,7 @@ class GrootPlannerController(Controller):
         return self._fault
 
     def status(self):
-        return {"name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
+        return {"message_hold": self.hold.enabled, "name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
                 "stand_hold": self._stand_hold, "stand_on_disarm": self.stand_on_disarm, "hold_reason": getattr(self, "_hold_reason", None),
                 "walk_mode": self.walk_mode, "min_walk_speed": self.min_walk_speed, "start_control": bool(self.start_control),
                 "walk_hysteresis": {"enabled": self.wh_enabled, "start_speed": self.wh_start, "continue_speed": self.wh_continue},

@@ -6,6 +6,7 @@ The pose is the simulator's truth plus noise (a stand-in for DLIO: no drift). Th
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import pickle
@@ -18,6 +19,7 @@ from humanoid_arc_bme.onboard.nav.lidar_distance import LidarDistance
 from humanoid_arc_bme.onboard.nav.obstacle_stage import ObstacleStage
 from humanoid_arc_bme.onboard.nav.runtime_hook import NavSession
 from humanoid_arc_bme.onboard.pipeline.interfaces import Pose
+from humanoid_arc_bme.onboard.runtime import path_follow as PF
 from humanoid_arc_bme.onboard.runtime.mapview import MapView
 from humanoid_arc_bme.onboard.runtime.path_follow import NavSessionAdapter
 from humanoid_arc_bme.onboard.runtime.planner2d import connect
@@ -86,6 +88,8 @@ def main() -> None:
     inp, out = sys.stdin.buffer, os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)                                   # anything printed goes to stderr, not into the protocol
     nav = None
+    PF.TUNE.update(json.loads(os.environ.get("NAV_TUNE") or "{}"))        # test runs only: steering settings to compare
+    print("NAV_TUNE", PF.TUNE, file=sys.stderr, flush=True)
     while True:
         head = inp.read(4)
         if len(head) < 4:

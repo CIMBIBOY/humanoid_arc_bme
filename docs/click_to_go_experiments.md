@@ -248,3 +248,15 @@ long 28-29/30, closest 0.20 once.
 Isaac gK2, constant straight command, root truth: +-4.6..6.7 cm at 0.5-0.75 Hz, forward speed pulses ~0..0.5 m/s.
 Real 2 Dec run 105217, leg kinematics + IMU at 9 Hz, cmd 0.47: +-5 cm at 0.8 Hz, forward 0.15..0.6 m/s. Method NOT validated: on Isaac
 logs (only 11 s of short, slightly turning stretches) it gave +-11 cm.
+
+## 2026-12-08 SONIC ripple research (Opus agent) - files in work/reports/sonic_ripple, plots work/reports/sonic_*.png
+Deploy replans on ANY change of speed/direction/facing (10 Hz check; verified in source). gZr2 straight: 0.35 constant mean 0.26, sway
++-6 cm; message changing every tick: mean 0.40, p95 0.70, sway +-10-13 cm. 0.6: 0.54 +-5.6 cm; 0.8: 0.68 +-4.5 cm.
+gY2 modes, 4 m line and 1.5 m arc, 2 reps, no falls: no mode tracks by itself (line max 10-60 cm). Arc p95: slow 0.35 57 cm; slow 0.6
+38 cm (1 Hz) vs 84 cm (every msg); walk 0.8 50 vs 88; stealth 0.5 21; zombie 23; streamed reference 30-42. Speed p95 exceeds command in
+every planner mode. User: style modes (scare) demo teleop at most.
+## rn12 / rn13: message hold (robot patch 13, off by default), 0.35 m/s, same routes as rn11
+no hold (rn11): 9/9, 17.7 s, closest 0.34 (median 0.49), speed mean 0.36 p95 0.64
+hold (rn12):    9/9, 20.1 s, closest 0.20 (median 0.38), speed mean 0.29 p95 0.49; messages changed 501/2993
+hold+lookahead 1.0-1.3 (rn13): 8/9 (one gave up after 15 replans), 16.0 s, closest 0.24 (median 0.39), p95 0.51
+-> not switched on. Sonnet review: first version NO-GO (speed stuck ~0.31, turn on stop); fixed, re-check GO (code and tests only).
