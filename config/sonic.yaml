@@ -19,8 +19,8 @@ ui:
   obstacle_guard: lidar          # lidar = lidar corridor guard (needs slam: true); footprint = lidar + depth camera + own-body mask + 2D memory
                                  # (sees low objects; NEVER RUN ON THE ROBOT YET: needs the depth camera free); off = NOTHING stops the robot at an
                                  # obstacle except you (gantry + remote only). true / false still work (= lidar / off).
-  mapping: false                 # live 3D lidar map in the web client. Advisory only, and it costs CPU: with it on the 50 Hz control loop
-                                 # ran at 44-46 Hz and the UI showed "No control loop".
+  mapping: true                  # map + costmap + click-to-go in the web client. REQUIRED for any goal (false = every goal is refused). Costs CPU:
+                                 # before patch 4 the 50 Hz loop ran at 44-46 Hz ("No control loop"); CHECK the loop rate standing first, switch off if low.
   extra_args: []                 # more arguments for `runtime serve`, e.g. ["--port", "8081"]
 
 # Logging is ALWAYS on and cannot be switched off: every run writes events/cmd/state.jsonl + telemetry.mcap to ~/g1_runs/run_*/,
