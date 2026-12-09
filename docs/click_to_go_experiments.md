@@ -307,3 +307,9 @@ turn on the spot was refused ("blocked", yaw change -0.2 deg, wz passed 0.0): th
 => THE DEAD END IS CONFIRMED with the robot's own stage and 10 Hz sensors: it stops closer than it may turn, and cannot rotate away (no rear sensor).
 => 1 of 2 walks had an unexplained false stop. Both on the list for the robot (walking check 9).
 CORRECTION to fp9/fp7 above (2026-12-09): all Isaac footprint runs and the c2g/robot_nav sims that used the repo's nav stage ran the isaac6 ObstacleStage (679 lines, turn_clearance_m 0.45). The robot branch (friday-demo b8ddee0) has the OLD 139-line stage: pure turns always pass while the sensor is healthy, no turn clearance, no turn_only. The "dead end" is therefore an isaac6-stage property; on the robot a turn at any distance is allowed (contact risk instead: measured need 0.40-0.45 m for a turn in place). The robot_tree reconstruction used for rn14-rn19 also has the old stage (131 lines, no turn_clearance), so the start-fix failure was NOT the turn-clearance dead end in that harness: cause still unknown.
+
+### fp11 (2026-12-09): 10 cm box 3 m ahead, 10 Hz sensors, floor-plane fit ON (isaac6 stage). fp10 = same, invalid (robot fell at the start).
+Walked 2.4 m, no false stop; capped at reading 0.65, blocked at 0.49 (pelvis 0.60 m from the box face); the stage allowed the turn (turn_only, reading
+0.49 >= 0.45): turned 100 degrees; then walked 1.76 m on and past the box (closest pelvis-to-box 0.59 m, no contact, no fall). Fitted floor
+planes stayed small (tilt up to ~0.03 slope = 1.7 deg, offset <= 0.017 m). N=1 with the plane, N=1 without (fp7: false stop at x 5.0; fp9: none), so
+no claim that the plane fit removes the false stop. Plane fit off by default; not in any robot patch.
