@@ -32,6 +32,12 @@ Wiring (replaces `ObstacleStage(distance=LidarDistance(lidar))`):
    and yaw sign).
 7. CLEAR MEMORY empties the cells.
 8. `floor_z` in the guard status must not sit at +-0.04 (that means a mount or height error larger than the correction).
+9. WALKING check (standing checks cannot find this): on an empty floor walk straight at 0.35 m/s for 10 m with the guard on and `G1_MESSAGE_HOLD`
+   unset. The guard must never stop or cap the robot ("blocked", "capped", "no reading") with nothing ahead. In Isaac with the simulator's
+   camera (its frames are 0.5-0.9 s old, the real ones should be about 0.1-0.2 s) the guard flagged the robot's own swinging feet (cells 7-11 cm
+   high under and beside the body) and stopped it at 0.0-0.2 m with nothing there; with the joint angles of the frame's time that did not happen.
+   If it happens on the robot: raise `leg_radius` (0.11) in `FootprintConfig` first, and check how old the lidar and depth frames are.
+   Standing, the simulator's camera showed no false cell ahead in six arm poses, and 10/15/20 cm boxes were read at 0.45-2.0 m, about 5 cm short.
 Then walk on an EMPTY floor first and watch for false cells before putting obstacles out.
 Keep the old LidarDistance config available to switch back.
 

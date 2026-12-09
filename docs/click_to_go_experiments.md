@@ -267,3 +267,32 @@ rn11 (no hold): 9/9, 17.7 s, closest 0.34 (median 0.49), speed p95 0.64, ripple 
 rn14 (lead 0.7): 9/9, 17.9 s, closest 0.34 (median 0.42), p95 0.50, ripple 4.7
 rn15 (lead 1.0): 9/9, 16.1 s, closest 0.28 (median 0.46), p95 0.50, ripple 4.7  -> rejected
 Sonnet review: teleop GO; click-to-go NO-GO because 0.55 fell back straight to 0.35 -> fixed (0.55, 0.45, 0.35) after rn14.
+
+## 2026-12-08: where the ~18 s per route goes (analysis of rn14 traces, no new run)
+Mean of 9 trials: 17.7 s. Straight line start-goal 3.53 m (counted reached at ~0.3 m: 9.3 s at 0.35 m/s). Smoothed walked path 3.8 m (10.9 s).
+Start until 10 cm moved: 2.7 s (command ramps ~0.2 m/s2 from 0; robot does not step below 0.3, reached at 1.5-2.6 s). Command below 0.3 later
+(turning/stops): 3.8 s, partly with some progress. Command >= 0.3: 11.3 s, real speed 0.34 m/s mean. Script: scratchpad timing.py (not kept).
+
+## 2026-12-08: faster starts and turns (rn16-rn19; G1_MESSAGE_HOLD=1, 0.35 m/s, ghost lidar, box1/drop/boxes x3)
+| run | change | reached | mean s | closest min/median m |
+|---|---|---|---|---|
+| rn14 | baseline (before clearance fallback fix) | 9/9 | 17.9 | 0.345/0.42 |
+| rn16 | walk_floor (never below v_min while tracking) | 9/9 | 15.5 | 0.31/0.44 |
+| rn17 | goal wz_max 0.45 -> 0.5 | 9/9 | 17.2 | 0.35/0.43 |
+| rn18 | start at 0.3 m/s (scratch copy rt2, not in robot patches) | 8/9 | 16.6 (reached only) | 0.31/0.42 |
+| rn19 | start at 0.3 + walk_floor | 7/9 | 17.7 (reached only) | 0.28/0.45 |
+All 6 'boxes' trials of rn18/19 reached y=1.7 at ~2.6 s headed 1.31-1.39 rad and were capped/blocked by the first box (0/9 'boxes' trials of
+rn14/16/17 were). 3 of them never recovered ("no way through after 15 replans", standing still). Sonnet review of the diff: GO (did not
+see this; its plant had no gait or planner). Start fix NOT adopted. Open: why replanning does not get the robot out once stopped there.
+
+## 2026-12-09: footprint guard with the Isaac camera and lidar (scripts/isaac/footprint_sim.py; fp1-fp6)
+A (standing, empty floor, 6 arm poses incl. hands low in front, waist turned): forward reading "nothing" in all 6 (5 s each), ~700 own points
+masked, floor never flagged. 44-51 cells 0.5-0.7 m BEHIND the robot at 1.2-1.3 m height, same in every pose (not identified).
+B (standing, box 10/15/20 cm put in front): read at 0.45-2.0 m true distance as 0.40-1.95 (about 5 cm below the true pelvis-to-face distance).
+Two readings at 2.5 m (15, 20 cm) were 0.7 m: probably memory after moving the box (not confirmed).
+C (walk 0.35 m/s toward a box 3 m ahead): invalid. The sim's lidar frames are 0.5 s apart and 0.5-0.9 s old when used. With the current joint
+angles the guard flagged the robot's own feet while walking (cells z 0.07-0.11 m under/beside the body) and stopped it at 0.0-0.22 m, box
+still 2.4-2.6 m away. With the joint angles of the frame time (--sync-joints) no such stop, but the guard then latched "pose jumped" at
+about 1.4-1.8 m from the box (slow frames, pose_jump_m 0.6). The turn-away question was not answered by a clean run: in fp4 the stage allowed
+a turn on the spot ("turn_only") with the reading at 0.49 m (turn clearance 0.45 m) and turned 55 degrees, then stayed blocked at 0.30 m.
+Needs: a sensor model with fresh frames, or the robot.
