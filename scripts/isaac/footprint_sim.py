@@ -29,6 +29,7 @@ ap.add_argument("--phases", default="A,B,C")
 ap.add_argument("--sync-joints", action="store_true", help="the guard gets the joint angles of the time of its (older) sensor frame, as with fresh frames; without: the current ones")
 ap.add_argument("--two-process", action="store_true", help="physics + deploy in their own process (sim_physics.py), this one draws the sensors at the configured 10 Hz; the box is then fixed: --box x,y,w,d,h")
 ap.add_argument("--box", default="7.55,1.2,0.3,0.3,0.1", help="two-process only: the box (centre x, y, width, depth, height)")
+ap.add_argument("--floor-plane", action="store_true", help="FootprintConfig.floor_plane: fit the floor as a plane (height + small tilt)")
 ap.add_argument("--robot-tree", default="", help="unused (the guard comes from this repo; identical to the robot branch's file)")
 args = ap.parse_args()
 
@@ -161,7 +162,7 @@ def main() -> None:
         return None if est is None or not est.healthy else (est.pose.position[0], est.pose.position[1], est.pose.yaw())
 
     guard = FootprintGuard(Src(rig.lidar_frame), depth=depth, joints_fn=joints_fn, attitude_fn=attitude_fn, pose_fn=pose_fn,
-                           cfg=FootprintConfig() if args.two_process else FootprintConfig(max_age_s=1.0, pose_jump_m=0.6), clock=clock)   # sim lidar: one frame per 0.5 s, so the pose moves further between updates than at 10 Hz    # the simulated lidar delivers a frame every 0.5 s (the real one 10 Hz)
+                           cfg=FootprintConfig(floor_plane=args.floor_plane) if args.two_process else FootprintConfig(max_age_s=1.0, pose_jump_m=0.6, floor_plane=args.floor_plane), clock=clock)   # sim lidar: one frame per 0.5 s, so the pose moves further between updates than at 10 Hz    # the simulated lidar delivers a frame every 0.5 s (the real one 10 Hz)
 
     class Dist:
         """The stage's distance source: refresh the depth frame, update, read (all on simulation time)."""
@@ -182,7 +183,7 @@ def main() -> None:
         tr = bench.truth()
         snap = guard.snapshot()
         log.append({"t": round(sim.t, 2), "x": float(tr["pos"][0]), "y": float(tr["pos"][1]), "yaw": float(tr["yaw"]), "fwd": snap[1], "rear": snap[2],
-                    "fresh": snap[0] is not None, "frame_age": None if frame_time() is None else round(sim.t - frame_time(), 2), "ginfo": guard.info.get("reason"), "reason": None if st is None else st.reason, "cmd": None if st is None else [round(float(v), 3) for v in st.cmd],
+                    "fresh": snap[0] is not None, "frame_age": None if frame_time() is None else round(sim.t - frame_time(), 2), "ginfo": guard.info.get("reason"), "floor": guard.info.get("floor_z"), "reason": None if st is None else st.reason, "cmd": None if st is None else [round(float(v), 3) for v in st.cmd],
                     "dist": None if st is None else st.distance, "last_cmd": [round(float(v), 3) for v in ses.rt.last_cmd], "info": guard.info.get("reason")})
 
     sim.every(0.1, sample)
@@ -329,7 +330,7 @@ def main() -> None:
             rec["closest_pelvis_to_box_m"] = round(min(math.hypot(max(near_x - r["x"], 0.0, r["x"] - (near_x + 0.3)), max(abs(r["y"] - by) - 0.15, 0.0)) for r in allrows), 3)
             rec["stop_distance_pelvis_to_box_face_m"] = round(near_x - stop["pelvis_x"], 3)
             res["C"].append(rec)
-            res.setdefault("C_traces", {})[str(h)] = [[r["t"], round(r["x"], 3), round(r["y"], 3), round(r["yaw"], 3), r["reason"], r["dist"], r["fwd"], r["ginfo"], r["frame_age"]] for r in allrows][::2]
+            res.setdefault("C_traces", {})[str(h)] = [[r["t"], round(r["x"], 3), round(r["y"], 3), round(r["yaw"], 3), r["reason"], r["dist"], r["fwd"], r["ginfo"], r["frame_age"], r["floor"]] for r in allrows][::2]
             print("C", json.dumps(rec, default=str), flush=True)
             ses.teleop, ses.held = (0.0, 0.0, 0.0), False
             hide()
