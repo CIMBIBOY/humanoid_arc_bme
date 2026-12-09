@@ -76,6 +76,14 @@ class ObstacleStage:
     def cap_for(self, d: float) -> float:
         return min(self.v_nominal, math.sqrt(2.0 * self.a_stop * max(0.0, d - self.d_margin)))
 
+    def clear_memory(self) -> dict:
+        """The operator's deliberate release of a distance source that has its own memory (nav/footprint_guard). This stage keeps no memory of
+        its own. Never automatic. Returns what it held (nothing here)."""
+        source_clear = getattr(self.distance, "clear_memory", None)
+        if callable(source_clear):
+            source_clear()
+        return {}
+
     def apply(self, cmd) -> StageResult:
         r = self._apply(cmd)
         self.last = r
