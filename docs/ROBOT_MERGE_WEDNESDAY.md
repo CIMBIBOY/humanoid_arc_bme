@@ -166,3 +166,18 @@ Cheap test: teleop straight 6 s each at 0.35, 0.5, 0.6 m/s and compare smoothnes
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. This navigation was tested in Isaac with SONIC only with a lidar calculated from geometry and a
 near-perfect pose; the Isaac walks used the OLD obstacle guard, not the footprint guard of section 1.
+
+## 17. `deploy/robot_patches/robot_patch15_page_fixes.patch`: against the robot's `friday-demo` (b8ddee0), NOT against patch 14
+Found by running the robot's merged page (friday-demo) on the dev PC with fake sensors (lidar and footprint guard), in a browser engine:
+* **The status reply held a bare `Infinity`** (the obstacle stage's "nothing in range": `distance`, `cap`, the follower's `obstacle_cap`). A browser
+  cannot parse it, so the top bar stayed on `DISARMED` with dashes while the robot was armed and walking. The same line exists in the checkpoint code
+  (`obstacle_info = res.to_dict()`), so it may have happened on the robot before. Patch: `server.py` turns non-finite numbers into null. Verified:
+  strict JSON parse of the status, and the top bar shows `ARMED: MOVING`, loop and heartbeat. Test: `tests/onboard/test_web_json.py`.
+* `app.js`: the guard overlay crashed (`g.distance.toFixed` on null) and "clear" was shown for a missing reading; now "NO READING" when the scan is stale.
+Not patched, to know about: the guard line never shows the guard's failure reason (`scan.guard.reason`, e.g. "pose jumped: ... clear the memory");
+`clear_obstacle_memory` is defined twice in `operator_runtime.py` (the second wins); with the lidar guard CLEAR MEMORY answers "cleared" but does
+nothing; reloading the page drops a loaded route (the new tab starts in Joystick); the map grid is drawn at `pose.z - 0.834` while the lidar voxel
+floor is at `pose.z` (check "the map floor sits on the grid" standing, as in section 5); an inline style in index.html is refused by the CSP.
+In the fake world the footprint guard saw a 12 cm box at 2.5 m and stopped the robot at about 0.5 m; the lidar guard did not see it at all.
+Footprint mode: the planner's map cannot see objects under 0.15 m, so the route passed close to the low box and the robot stopped and turned
+several times before it got by (70 s).
