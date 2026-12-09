@@ -226,7 +226,17 @@ def build_operator(args, clock=time.monotonic):
 
     oc = (getattr(rt, "autonomy_cfg", None) or {}).get("obstacle", {}) or {}
     src = rt.autonomy if rt.autonomy is not None else rt.sensors
-    if src is not None and oc.get("source", "none") == "lidar":
+    if src is not None and oc.get("source", "none") == "footprint":
+        # Lidar + depth camera + own-body mask + 2D memory (nav/footprint_guard): sees low objects the lidar alone misses. Same fail-closed contract.
+        from .footprint_wiring import build_footprint_worker
+
+        try:
+            worker, rt.footprint_closers = build_footprint_worker(rt, src, rt.autonomy_cfg, clock=clock)
+        except (RuntimeError, ValueError) as exc:
+            raise SystemExit(f"obstacle guard (footprint) not started: {exc}")
+        rt.obstacle.distance = worker
+        rt.obstacle_info = None
+    elif src is not None and oc.get("source", "none") == "lidar":
         # Every drive mode goes through rt.obstacle (WASD, curvature, waypoints / map goals). With the lidar as its distance
         # source a wall ahead slows and stops the robot, and a silent lidar stops it (fail closed).
         if src.hub.lidar is None:
@@ -310,6 +320,8 @@ def serve(args) -> int:
     finally:
         if getattr(rt, "mapsvc", None) is not None:
             rt.mapsvc.close()
+        for close in reversed(getattr(rt, "footprint_closers", ()) or ()):
+            close()
         if rt.autonomy is not None:
             rt.autonomy.close()
         if getattr(rt, "sensors", None) is not None:

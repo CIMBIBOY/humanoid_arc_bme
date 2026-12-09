@@ -33,7 +33,7 @@ run() { if [ "$DRY" = 1 ]; then echo "+ $*"; else "$@"; fi; }
 deploy_running() { pgrep -f g1_deploy_onnx_ref >/dev/null 2>&1; }
 has_window() { tmux has-session -t "$SONIC_TMUX" 2>/dev/null && tmux list-windows -t "$SONIC_TMUX" -F '#W' | grep -qx "$1"; }
 # environment for the tmux window: tmux windows do NOT inherit this shell's variables when the tmux server already runs
-env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_SENSORS G1_NO_MAP; do out+="$v=$(printf %q "${!v}") "; done; echo "$out"; }
+env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP; do out+="$v=$(printf %q "${!v}") "; done; echo "$out"; }
 open_window() {   # name, command
     if tmux has-session -t "$SONIC_TMUX" 2>/dev/null; then run tmux new-window -t "$SONIC_TMUX" -n "$1" "$2"
     else run tmux new-session -d -s "$SONIC_TMUX" -n "$1" "$2"; fi
@@ -58,6 +58,7 @@ case "$ACTION" in
 --ui)
     has_window runtime && { echo "the runtime window already exists ($SONIC_TMUX:runtime). Run 'sonic --stop' first."; exit 1; }
     LOG="$RUNS/go_$TS.log"
+    if [ "$SONIC_GUARD_KIND" = footprint ]; then echo "obstacle_guard is FOOTPRINT (lidar + depth camera + memory): NEVER RUN ON THE ROBOT YET; the depth camera must be free and the 8 standing checks of docs/ROBOT_MERGE_WEDNESDAY.md come first."; fi
     if [ "$SONIC_GUARD" = 0 ]; then echo "!!! obstacle_guard is OFF in $CFG: nothing stops the robot at an obstacle except you !!!"; fi
     [ "$SONIC_SLAM" = 1 ] || echo "slam is off: no lidar, no DLIO, no obstacle guard, no map."
     deploy_running || echo "note: the SONIC deploy is not running (sonic --deploy). You can arm only when it shows 'Init Done'."

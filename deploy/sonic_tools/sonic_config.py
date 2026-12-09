@@ -11,6 +11,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 TOP = {"tmux_session", "deploy", "ui", "logging", "vendor", "send"}
 BINDS = {"tailscale", "lan", "localhost"}
+GUARDS = {"lidar", "footprint", "off"}
 
 
 class ConfigError(ValueError):
@@ -27,10 +28,15 @@ def load(path: Path | str) -> dict:
     if cfg.get("logging") != "always":
         raise ConfigError("logging must stay 'always': a run without logs is not allowed")
     ui, dep, off = cfg.get("ui") or {}, cfg.get("deploy") or {}, cfg.get("vendor") or {}
-    for key, kind in (("slam", bool), ("obstacle_guard", bool), ("mapping", bool)):
-        if not isinstance(ui.get(key), kind):
+    for key in ("slam", "mapping"):
+        if not isinstance(ui.get(key), bool):
             raise ConfigError(f"ui.{key} must be true or false")
-    if ui["obstacle_guard"] and not ui["slam"]:
+    g = ui.get("obstacle_guard")
+    g = {True: "lidar", False: "off"}.get(g, g)                      # true / false still work
+    if g not in GUARDS:
+        raise ConfigError(f"ui.obstacle_guard must be one of {sorted(GUARDS)} (or true / false)")
+    ui["obstacle_guard"] = g
+    if g != "off" and not ui["slam"]:
         raise ConfigError("ui.obstacle_guard needs ui.slam: true (the guard reads the lidar); a guard without a lidar is refused")
     if ui.get("bind") not in BINDS:
         raise ConfigError(f"ui.bind must be one of {sorted(BINDS)}")
@@ -54,7 +60,7 @@ def sensors_file(cfg: dict) -> str:
     ui = cfg["ui"]
     if not ui["slam"]:
         return ""
-    return "config/autonomy_lidar.yaml" if ui["obstacle_guard"] else "config/autonomy_noguard.yaml"
+    return {"lidar": "config/autonomy_lidar.yaml", "footprint": "config/autonomy_footprint.yaml", "off": "config/autonomy_noguard.yaml"}[ui["obstacle_guard"]]
 
 
 def exports(cfg: dict) -> str:
@@ -66,7 +72,8 @@ def exports(cfg: dict) -> str:
         "SONIC_LIMITS": ui["limits"],
         "SONIC_BIND": ui["bind"],
         "SONIC_SLAM": "1" if ui["slam"] else "0",
-        "SONIC_GUARD": "1" if ui["obstacle_guard"] else "0",
+        "SONIC_GUARD": "0" if ui["obstacle_guard"] == "off" else "1",
+        "SONIC_GUARD_KIND": ui["obstacle_guard"],
         "SONIC_SENSORS": sensors_file(cfg),
         "G1_NO_MAP": "0" if ui["mapping"] else "1",
         "SONIC_EXTRA": " ".join(shlex.quote(str(a)) for a in ui.get("extra_args", [])),

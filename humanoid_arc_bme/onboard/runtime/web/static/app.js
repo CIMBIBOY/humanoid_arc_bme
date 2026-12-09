@@ -506,6 +506,11 @@
   $("mapzoomout").onclick = () => { camDist = Math.min(40, camDist * 1.3); drawMap(); };
   $("mapview3d").onclick = () => { camPitch = 0.75; camYaw = Math.PI; drawMap(); };
   $("mapviewtop").onclick = () => { camPitch = 1.55; camYaw = Math.PI; drawMap(); };
+  $("clrmem").onclick = async () => {
+    if (!window.confirm("Clear the obstacle memory? Only if you have SEEN that nothing is in front of, beside or behind the robot's feet.")) return;
+    const r = await api("/api/obstacle/clear_memory", { confirm: "CLEAR MEMORY" });
+    $("mapinfo").textContent = r.ok ? "obstacle memory cleared" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
+  };
   $("mapclear").onclick = async () => { await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; };
   $("goalsend").onclick = async () => {
     if (!mapGoal) return;

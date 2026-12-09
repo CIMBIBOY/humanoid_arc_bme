@@ -190,6 +190,8 @@ class WebApp:
                     return 404, "text/plain", b"no such log"
                 return 200, "application/octet-stream", (rt.runlog.dir / name).read_bytes()
             return 404, "text/plain", b"not found"
+        if path == "/api/obstacle/clear_memory":
+            return self._json(rt.clear_obstacle_memory(str(p.get("confirm", "")), client=client))
         if path == "/api/heartbeat":
             return self._json(rt.heartbeat(p, client=client))
         if path == "/api/arm/request":

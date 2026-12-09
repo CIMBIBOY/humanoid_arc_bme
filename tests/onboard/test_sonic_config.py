@@ -56,3 +56,23 @@ def test_noguard_sensors_file_differs_from_the_guard_file_only_in_the_obstacle_s
     assert a["obstacle"]["source"] == "lidar" and b["obstacle"]["source"] == "none"
     a["obstacle"]["source"] = b["obstacle"]["source"]
     assert a == b
+
+
+def test_footprint_guard_choice_uses_its_sensors_file_and_needs_slam(tmp_path):
+    cfg = shipped(); cfg["ui"]["obstacle_guard"] = "footprint"
+    out = sc.exports(sc.load(write(tmp_path, cfg)))
+    assert "SONIC_SENSORS=config/autonomy_footprint.yaml" in out and "SONIC_GUARD_KIND=footprint" in out
+    cfg["ui"]["slam"] = False
+    with pytest.raises(sc.ConfigError):
+        sc.load(write(tmp_path, cfg))
+    cfg["ui"]["obstacle_guard"] = "bogus"
+    with pytest.raises(sc.ConfigError):
+        sc.load(write(tmp_path, cfg))
+
+
+def test_footprint_sensors_file_differs_from_the_lidar_file_only_in_the_obstacle_section():
+    a = yaml.safe_load((REPO / "config" / "autonomy_lidar.yaml").read_text())
+    b = yaml.safe_load((REPO / "config" / "autonomy_footprint.yaml").read_text())
+    assert b["obstacle"]["source"] == "footprint" and "footprint" in b["obstacle"]
+    a.pop("obstacle"); b.pop("obstacle")
+    assert a == b
