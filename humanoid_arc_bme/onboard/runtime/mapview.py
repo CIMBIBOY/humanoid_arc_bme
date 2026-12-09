@@ -23,8 +23,18 @@ SELF_RADIUS_M = 0.35        # body-frame returns closer than this (xy) are the r
 MAX_SCAN_AGE_POSE_S = 0.3   # a scan is only merged when the pose is this close in time (both stamped on arrival)
 
 
+def unique_voxels(v: np.ndarray) -> np.ndarray:
+    """np.unique(v, axis=0) for (N, 3) voxel indices, several times faster: one integer per voxel (+-2^20 cells = +-100 km at 10 cm)."""
+    off = 1 << 20
+    key = ((v[:, 0] + off) << 42) | ((v[:, 1] + off) << 21) | (v[:, 2] + off)
+    key.sort()
+    key = key[np.r_[True, key[1:] != key[:-1]]]
+    m = (1 << 21) - 1
+    return np.stack([(key >> 42) - off, ((key >> 21) & m) - off, (key & m) - off], axis=1).astype(np.int32)
+
+
 class MapView:
-    def __init__(self, voxel: float = 0.10, max_voxels: int = 60000, max_range: float = 15.0, trail_step: float = 0.05,
+    def __init__(self, voxel: float = 0.10, max_voxels: int = 120000, max_range: float = 15.0, trail_step: float = 0.05,
                  trail_max: int = 4000):
         if not (voxel > 0 and max_voxels >= 100 and max_range > 0 and trail_step > 0 and trail_max >= 10):
             raise ValueError("bad MapView parameters")
@@ -59,7 +69,7 @@ class MapView:
         if len(p) == 0:
             return 0
         world = p @ pose.rotation_matrix().T + np.asarray(pose.position)
-        idx = np.unique(np.floor(world / self.voxel).astype(np.int32), axis=0)
+        idx = unique_voxels(np.floor(world / self.voxel).astype(np.int64))
         with self._lock:
             for ix, iy, iz in idx.tolist():
                 self._vox[(ix, iy, iz)] = stamp
@@ -69,6 +79,13 @@ class MapView:
             self._version += 1
             self.scans += 1
         return len(idx)
+
+    def arrays(self) -> tuple:
+        """(voxel indices (N, 3), stamps (N,), pose or None): a consistent copy for the costmap view (web thread)."""
+        with self._lock:
+            keys, stamps = list(self._vox.keys()), list(self._vox.values())
+            pose = dict(self._pose) if self._pose else None
+        return np.array(keys, dtype=np.int32).reshape(-1, 3), np.array(stamps, dtype=np.float64), pose
 
     def clear(self) -> None:
         with self._lock:

@@ -307,6 +307,8 @@ class OperatorRuntime:
                 tgt = ZERO
             if mode != self.mode:
                 self._log_event("input_mode", {"from": self.mode, "to": mode})
+                if self.mode == "waypoints":
+                    self._end_path()                          # leaving the tab ends the route: coming back never resumes it
                 self.mode = mode
             applied = self.sup.heartbeat(now, tgt, mode, held=held, validated=True)
             back = getattr(self.sup, "heartbeat_back", None)
@@ -460,7 +462,24 @@ class OperatorRuntime:
                 return False, f"controller refused to arm: {e}"
             return True, "armed"
 
+    def _end_path(self) -> None:
+        """Drop any loaded path or goal (lock-free: only flags and a generation counter)."""
+        if self.nav is not None and hasattr(self.nav, "stop"):
+            try:
+                self.nav.stop()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def require_release(self) -> None:
+        """A new path or goal was loaded (call under the lock): while armed, stand until every input has been released once."""
+        if self.sup.armed:
+            self.sup.target = (0.0, 0.0, 0.0)
+            self.sup.held = False
+            self.sup.ramp.reset()
+            self.sup._need_neutral = True
+
     def disarm(self, reason: str = "operator") -> bool:
+        self._end_path()
         if not self.lock.acquire(timeout=0.1):  # loop hung: act on the robot side at once, like STOP
             self.stop(f"disarm:{reason}")
             return True
@@ -473,6 +492,7 @@ class OperatorRuntime:
         """Always acts. Returns True when the STOP went through the supervisor (latched, controller safe state). If the
         control thread is hung inside the lock, the controller's lock-free emergency_stop runs at once, the STOP is
         applied when the loop runs again, and this returns False (the UI then says: not confirmed, use the remote)."""
+        self._end_path()
         if self.lock.acquire(timeout=0.1):
             try:
                 self.sup.stop(self.clock(), source)

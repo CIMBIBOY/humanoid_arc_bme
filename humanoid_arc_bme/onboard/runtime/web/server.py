@@ -30,6 +30,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from ..costmap2d import costmap
+
 STATIC = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/style.css": "style.css"}
 CTYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
@@ -170,6 +172,12 @@ class WebApp:
                 except ValueError:
                     return self._json({"error": "max must be an integer"}, 400)
                 return self._json(dist.view3d(max_points=max(500, min(20000, mx))))
+            if path == "/api/costmap":
+                mv = getattr(rt, "mapview", None)
+                if mv is None:
+                    return self._json({"error": "no map", "available": False}, 404)
+                idx, stamps, pose = mv.arrays()
+                return self._json(costmap(idx, stamps, mv.voxel, None if pose is None else (pose["x"], pose["y"]), time.monotonic()))
             if path == "/api/map":
                 mv = getattr(rt, "mapview", None)
                 if mv is None:
@@ -227,7 +235,7 @@ class WebApp:
         if path == "/api/goto":
             # A goal in the ODOM frame (the frame the map shows). Only STARTS a path: the robot still moves only while armed
             # and while the HOLD input is pressed. Refused until DLIO delivers a pose.
-            if rt.nav is None or not hasattr(rt.nav, "set_goal_odom"):
+            if rt.nav is None or not (hasattr(rt.nav, "plan_goal") or hasattr(rt.nav, "set_goal_odom")):
                 return self._json({"ok": False, "reason": "no navigation module with map goals loaded"}, 409)
             raw = p.get("goals", [])
             if not isinstance(raw, list) or not raw or len(raw) > 20 or any(not isinstance(g, (list, tuple)) or len(g) != 2 for g in raw):
@@ -235,8 +243,21 @@ class WebApp:
             goals = [tuple(float(c) for c in g) for g in raw]
             if any(not math.isfinite(c) or abs(c) > 200 for g in goals for c in g):
                 raise ValueError("goal coordinates must be finite and within 200 m")
-            with rt.lock:
-                info = rt.nav.set_goal_odom(goals)
+            if hasattr(rt.nav, "plan_goal"):
+                try:
+                    with rt.lock:
+                        rt.nav.stop()                                     # the old route ends now, also when the new one is refused
+                        rt.nav.virtual = []                               # a new goal starts without the old "something stood here"
+                        rt.require_release()
+                    route = rt.nav.plan_goal(goals)                       # outside the lock: planning must not stall the control loop
+                    with rt.lock:
+                        info = rt.nav.start_goal(route)
+                        rt.require_release()
+                except ValueError as e:
+                    return self._json({"ok": False, "reason": str(e)}, 409)
+            else:
+                with rt.lock:
+                    info = rt.nav.set_goal_odom(goals)
             rt._log_event("goto_set", {"goals": goals, "info": info})
             return self._json({"ok": True, "info": info})
         if path == "/api/waypoints":
@@ -247,6 +268,7 @@ class WebApp:
                 raise ValueError("no waypoints")
             with rt.lock:
                 info = rt.nav.set_waypoints(wps)
+                rt.require_release()
             rt._log_event("waypoints_set", {"waypoints": wps, "info": info})
             return self._json({"ok": True, "info": info})
         return 404, "text/plain", b"not found"

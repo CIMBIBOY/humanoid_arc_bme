@@ -252,6 +252,16 @@ def build_operator(args, clock=time.monotonic):
         pass
     elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
         rt.mapview = MapView()
+        if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
+            from .planner2d import connect
+            connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
+            rt.nav.lock = rt.lock
+            from humanoid_arc_bme.onboard.runtime.path_follow import set_goal_speed
+            print(f"click-to-go speed: {set_goal_speed(rt.sup.lim.vx_max, rt.sup.lim.wz_max):.2f} m/s", flush=True)
+            if rt.sup.lim.vx_max < 0.32:
+                print("click-to-go WILL NOT WALK: the limits file allows less than the robot's walking speed (use g1_limits_today.yaml)", flush=True)
+            rt.nav.held_fn = lambda: bool(rt.sup.motion_authorised(rt.clock()))      # HOLD accepted, not just pressed
+            rt.nav.start_replanner()
         rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock)
     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
     host = resolve_bind(args)

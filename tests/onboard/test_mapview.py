@@ -174,6 +174,9 @@ def test_goto_is_refused_until_a_localizer_pose_exists_then_loads_an_odom_path(s
     if rt.nav is None or not hasattr(rt.nav, "set_goal_odom"):
         pytest.skip("no navigation module in this configuration")
     code, body, _ = req(base + "/api/goto", {"goals": [[2.0, 1.0]]})
+    if hasattr(rt.nav, "plan_goal"):      # click-to-go (patch 3): the route is planned on the map; this fixture has no planner, so it is refused.
+        assert code == 409 and json.loads(body)["ok"] is False and json.loads(body)["reason"]   # the planned route itself: tests/onboard/test_click_to_go.py
+        return
     assert code == 409 and "no localizer pose" in json.loads(body)["error"]
     rt.nav.external_pose(rt.clock(), 0.0, 0.0, 0.0)
     code, body, _ = req(base + "/api/goto", {"goals": [[2.0, 1.0]]})

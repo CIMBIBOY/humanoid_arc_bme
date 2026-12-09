@@ -233,6 +233,7 @@
     $("robot").textContent = JSON.stringify({ tilt_deg: s.tilt_deg, imu: s.imu, meta: s.meta, controller: s.controller_status,
       shadow: s.shadow, owner: s.owner, mode: s.mode, run_dir: s.run_dir, battery: "UNKNOWN (not in rt/lowstate)" }, null, 1);
     $("lowcmd").hidden = !(s.lowcmd && s.lowcmd.enabled);
+    $("goalstate").textContent = s.nav && s.nav.goal_path_points ? `route${s.nav.partial ? " (part of the way, the rest not mapped yet)" : ""}: ${s.nav.goal_stopped || s.nav.state}, replans ${s.nav.replans}` : "";
     $("navinfo").textContent = s.nav ? JSON.stringify(s.nav) : "No navigation module loaded (config nav_module): waypoints disabled.";
     $("wpsend").disabled = !s.nav;
     const ev = $("events"); ev.innerHTML = "";
@@ -359,6 +360,7 @@
     const grid = [];                                                    // 1 m floor grid around the view centre
     for (let i = -8; i <= 8; i++) { grid.push([[cx + i, cy - 8, zf], [cx + i, cy + 8, zf]], [[cx - 8, cy + i, zf], [cx + 8, cy + i, zf]]); }
     for (const g of grid) line3(g, "#1d242b", 1);
+    drawCost(zf);                                                       // on the floor, under the points
     // points: nearest last (painter's order), size grows as they get close
     const n = mapPts.length / 3, order = [], px = [], py = [], pd = [], pb = [];
     for (let i = 0; i < n; i++) {
@@ -456,6 +458,31 @@
     }
   }
 
+  // ---- costmap (view only): cells on the floor of the 3D view, polled at 1 Hz while the box is ticked
+  let costData = null, costBusy = false;
+  function drawCost(zf) {
+    if (!costData || !$("coston").checked) return;
+    const r = costData.res;
+    for (const [key, colour] of [["margin", "rgba(240,163,94,0.35)"], ["old", "rgba(140,50,50,0.7)"], ["occupied", "rgba(224,72,62,0.9)"]]) {
+      const c = costData[key] || [];
+      mctx.fillStyle = colour; mctx.beginPath();
+      for (let i = 0; i + 1 < c.length; i += 2) {
+        const x = c[i] * r, y = c[i + 1] * r;
+        const q = [proj(x, y, zf), proj(x + r, y, zf), proj(x + r, y + r, zf), proj(x, y + r, zf)];
+        if (q.some((v) => !v)) continue;
+        mctx.moveTo(q[0][0], q[0][1]); for (let k = 1; k < 4; k++) mctx.lineTo(q[k][0], q[k][1]); mctx.closePath();
+      }
+      mctx.fill();
+    }
+  }
+  async function pollCost() {
+    if (costBusy || !$("coston").checked) return;
+    costBusy = true;
+    try { const r = await api("/api/costmap", undefined, 1500); costData = r.status === 200 ? r.data : null; }
+    catch (e) { costData = null; }
+    finally { costBusy = false; }
+  }
+  setInterval(pollCost, 1000);
   async function pollMap() {
     if (!token || mapBusy || document.visibilityState !== "visible") return;
     mapBusy = true;
@@ -514,9 +541,17 @@
   $("mapclear").onclick = async () => { await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; };
   $("goalsend").onclick = async () => {
     if (!mapGoal) return;
-    const r = await api("/api/goto", { goals: [mapGoal] });
+    let r;
+    try { r = await api("/api/goto", { goals: [mapGoal] }, 15000); }   // planning a long route can take a while
+    catch (e) {                                                         // no answer: the server may still load it, so cancel
+      let dropped = false;
+      try { dropped = !!((await api("/api/goal/cancel", {})).data || {}).ok; } catch (e2) { /* STOP and disarm still drop the route */ }
+      $("goalmsg").textContent = dropped ? "no answer: goal cancelled, send it again" : "no answer and cancel NOT confirmed: press STOP, do not hold HOLD";
+      $("goalmsg").className = "msg stopfail";
+      return;
+    }
     const ok = r.data && r.data.ok;
-    $("goalmsg").textContent = ok ? "goal loaded: ARM, then hold HOLD TO RUN or G (release = stop)" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
+    $("goalmsg").textContent = ok ? "goal loaded: ARM, then release and hold HOLD TO RUN or G (release = stop)" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
     $("goalmsg").className = "msg " + (ok ? "stopok" : "stopfail");
     if (ok) { $("goalcancel").disabled = false; const t = document.querySelector('#modetabs button[data-mode="waypoints"]'); if (t) t.click(); }
   };

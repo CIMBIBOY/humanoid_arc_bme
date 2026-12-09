@@ -91,6 +91,7 @@
       <button id="mapclear" title="Forget the accumulated lidar voxels and the trail">Clear map</button>
       <button id="clrmem" title="Forget the obstacles the guard remembers (low objects under the sensors). Only while standing, after you have SEEN the way is clear.">Clear obstacle memory</button>
       <label title="Live lidar scan (2 Hz) and what the obstacle guard sees: its zone, the returns behind its reading"><input type="checkbox" id="scanon" checked> live scan + guard</label>
+      <label title="2D costmap of the accumulated map (1 Hz, view only): red = occupied, dark red = not seen lately, amber = robot-width margin"><input type="checkbox" id="coston"> costmap</label>
       <span class="hint">Click the map to place a goal, then <b>Send goal</b>. The robot moves only while it is armed AND you hold
         <b>HOLD TO RUN</b> or the <b>G</b> key (waypoints mode). Release = stop. Orbit with the mouse; colour = height above the floor's base.</span>
     </div>
@@ -101,6 +102,7 @@
       <button id="goalsend" disabled>Send goal</button>
       <button id="goalcancel" disabled>Cancel goal</button>
       <span id="goalmsg" class="msg"></span>
+      <span id="goalstate" class="hint"></span>
     </div>
   </section>
 

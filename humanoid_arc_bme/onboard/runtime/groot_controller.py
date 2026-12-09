@@ -30,6 +30,7 @@ import struct
 import threading
 import time
 
+from .planner_hold import PlannerHold
 from ..api.safety import Limits, clamp_joint_targets
 from ..g1_layout import LEFT_HAND_JOINTS, RIGHT_HAND_JOINTS, UPPER_BODY_JOINTS
 from .controllers import Controller
@@ -157,6 +158,7 @@ class GrootPlannerController(Controller):
         self.allow_control_stop, self.walk_mode = allow_control_stop, walk_mode
         self.min_walk_speed, self.move_eps, self.turn_eps = float(min_walk_speed), float(move_eps), float(turn_eps)
         self.clock = clock
+        self.hold = PlannerHold(clock)             # G1_MESSAGE_HOLD=1 (planner_hold.py); off = no effect
         self.limits = limits                       # S1 joint limits for the arm/hand targets; without them the arms are refused
         self._ub: dict[str, list[float]] | None = None   # last applied arm/hand targets, streamed until released
         self._ub_goal: dict[str, list[float]] | None = None
@@ -191,15 +193,21 @@ class GrootPlannerController(Controller):
         vy = max(-vx, min(vx, vy)) if vx > 0 else 0.0
         v = math.hypot(vx, vy)
         if v <= self.move_eps or v < self.min_walk_speed:  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
+            held = self.hold.release()
+            if held is not None and abs(self._cmd[2]) <= self.turn_eps:   # stopping: do not turn on the spot to a heading never sent
+                self.yaw = held
             self.last_planner = {"mode": MODE_IDLE, "movement": [0.0, 0.0, 0.0], "speed": -1.0}
             return build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
-        ux, uy = vx / v, vy / v
-        c, s = math.cos(self.yaw), math.sin(self.yaw)  # body-frame direction -> heading-reference frame
-        movement = (c * ux - s * uy, s * ux + c * uy, 0.0)
-        self.last_planner = {"mode": self.walk_mode, "movement": [round(m, 3) for m in movement], "speed": round(v, 3)}
-        return build_planner_message(self.walk_mode, movement, self._facing(), v, -1.0, **self._optional())
+        speed, yaw, rel = self.hold(self.walk_mode, v, self.yaw, math.atan2(vy, vx), self._cmd[2] if abs(self._cmd[2]) > self.turn_eps else 0.0)
+        movement = (math.cos(yaw + rel), math.sin(yaw + rel), 0.0)      # body-frame direction -> heading-reference frame
+        facing = (math.cos(yaw), math.sin(yaw), 0.0)
+        self.last_planner = {"mode": self.walk_mode, "movement": [round(m, 3) for m in movement], "speed": round(speed, 3)}
+        return build_planner_message(self.walk_mode, movement, facing, speed, -1.0, **self._optional())
 
     def _send_idle(self) -> None:
+        held = self.hold.release()                        # STOP / disarm / fault while walking: keep the facing last sent
+        if held is not None:
+            self.yaw = held
         self.tx.send(build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0))
 
     # ---- sender
@@ -282,6 +290,7 @@ class GrootPlannerController(Controller):
             return
         with self._lock:
             self._fault = None
+            self.hold.reset()
             self._cmd, self._last_send, self._last_step = (0.0, 0.0, 0.0), -math.inf, now
             self.yaw = 0.0  # matches a freshly initialised deploy heading (facing (1,0,0)); drift is a known gap
             if self.select_planner or self.start_control:
@@ -329,7 +338,7 @@ class GrootPlannerController(Controller):
         return self._fault
 
     def status(self):
-        return {"name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
+        return {"message_hold": self.hold.enabled, "name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
                 "upper_body": self._ub is not None,
                 "yaw": self.yaw, "cmd": list(self._cmd), "step_deadline_s": self.step_deadline, "fault": self._fault}
 
