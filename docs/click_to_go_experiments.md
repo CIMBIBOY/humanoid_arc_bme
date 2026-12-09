@@ -296,3 +296,13 @@ still 2.4-2.6 m away. With the joint angles of the frame time (--sync-joints) no
 about 1.4-1.8 m from the box (slow frames, pose_jump_m 0.6). The turn-away question was not answered by a clean run: in fp4 the stage allowed
 a turn on the spot ("turn_only") with the reading at 0.49 m (turn clearance 0.45 m) and turned 55 degrees, then stayed blocked at 0.30 m.
 Needs: a sensor model with fresh frames, or the robot.
+
+### fp7-fp9 (2026-12-09): the same walk with the sensors at 10 Hz (--two-process: physics+deploy in their own process, frames 0.1 s old)
+fp7 (10 cm box 3 m ahead): walked 0.8 m, then the guard stopped it (reading 0.0-0.08) with the box 2.2 m away and scene clearance 0.95 m; flagged cells
+7-9 cm high in a line 0.27-0.85 m to the right of the body. Cause not found (the scene has no sills or low objects there: rooms are carpet, door
+threshold 0.0).
+fp9 (empty floor, box moved away): walked 3.1 m (x 4.44 -> 7.54) at 0.35 m/s with the forward reading "nothing" until a real wall: no false
+stop. The commanded stop came at reading 0.43 (cap 0.25 at 0.61); the robot coasted on to reading 0.28 (about 0.15 m of coasting). The operator's
+turn on the spot was refused ("blocked", yaw change -0.2 deg, wz passed 0.0): the stage needs a reading >= turn_clearance_m 0.45 to allow a turn.
+=> THE DEAD END IS CONFIRMED with the robot's own stage and 10 Hz sensors: it stops closer than it may turn, and cannot rotate away (no rear sensor).
+=> 1 of 2 walks had an unexplained false stop. Both on the list for the robot (walking check 9).
