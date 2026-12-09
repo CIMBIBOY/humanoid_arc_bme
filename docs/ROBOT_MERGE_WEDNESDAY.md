@@ -187,3 +187,10 @@ floor is at `pose.z` (check "the map floor sits on the grid" standing, as in sec
 In the fake world the footprint guard saw a 12 cm box at 2.5 m and stopped the robot at about 0.5 m; the lidar guard did not see it at all.
 Footprint mode: the planner's map cannot see objects under 0.15 m, so the route passed close to the low box and the robot stopped and turned
 several times before it got by (70 s).
+
+## 18. Patch 16: two speed switches (off unless set; applies on friday-demo b8ddee0, with or without patch 15)
+`deploy/robot_patches/robot_patch16_walk_start_and_floor_switches.patch`, sha256 42b873a6cbc60cf65574bd994b13c9533ad780fe604a5c198df1c6e38c46d316.
+* `G1_WALK_START=1`: a walk starts at 0.3 m/s instead of ramping up from zero (the robot does not step below 0.3). Expected to save about 1.5 s per start (Isaac: not measured alone).
+* `G1_WALK_FLOOR=1`: keep walking at 0.3 or more through moderate turns instead of slowing below it. Isaac: 15.5 s against 17.9 s, 9/9 reached, closest pass 0.31 m against 0.345 m.
+* Both are passed through `deploy/go.sh` and `deploy/sonic` (the tmux window environment). Unset = today's behaviour. Nothing in the obstacle stage or the guard changes.
+* KNOWN RISK, seen in Isaac with the start switch (1 of 9 runs): the robot started at full 0.3, stopped inside the stage's turn clearance (true clearance 0.43 m, turning needs a reading of 0.45 m), and then neither walked (blocked) nor turned (refused) for 12 s; replans did not help ("no way through after 15 replans"). Do not use the start switch near obstacles until that clearance is looked at; the first tests are in open floor.

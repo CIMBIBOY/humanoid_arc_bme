@@ -27,6 +27,8 @@ for a in ("--scene", "--deploy-dir", "--deploy-ld", "--out"):
     ap.add_argument(a, required=True)
 ap.add_argument("--phases", default="A,B,C")
 ap.add_argument("--sync-joints", action="store_true", help="the guard gets the joint angles of the time of its (older) sensor frame, as with fresh frames; without: the current ones")
+ap.add_argument("--two-process", action="store_true", help="physics + deploy in their own process (sim_physics.py), this one draws the sensors at the configured 10 Hz; the box is then fixed: --box x,y,w,d,h")
+ap.add_argument("--box", default="7.55,1.2,0.3,0.3,0.1", help="two-process only: the box (centre x, y, width, depth, height)")
 ap.add_argument("--robot-tree", default="", help="unused (the guard comes from this repo; identical to the robot branch's file)")
 args = ap.parse_args()
 
@@ -75,11 +77,41 @@ def main() -> None:
 
     def hook(b):
         from isaacsim.core.api.objects import FixedCuboid
+        if args.two_process:
+            b.nav_boxes = [FixedCuboid("/World/TestBox0", position=np.array([BOX[0], BOX[1], BOX[4] / 2.0]), scale=np.array(BOX[2:5]), color=np.array([0.8, 0.3, 0.2]))]
+            return
         b.nav_boxes = [FixedCuboid("/World/NavBox0", position=np.array([100.0, 120.0, 0.5]), scale=np.array([0.3, 0.3, 0.15]), color=np.array([0.8, 0.3, 0.2]))]
+
+    physics = None
+    BOX = tuple(float(v) for v in args.box.split(","))
+    link_file = base + "_link.json"
+    if args.two_process:
+        import atexit
+        import subprocess
+        Path(link_file).unlink(missing_ok=True)
+        plog = open(base + "_physics.log", "w")
+        physics = subprocess.Popen([sys.executable, str(Path(__file__).with_name("sim_physics.py")), "--scene", args.scene, "--deploy-dir", args.deploy_dir,
+                                    "--deploy-ld", args.deploy_ld, "--link-file", link_file, "--add-obstacles", args.box,
+                                    "--run-dir", base + "_physics"], stdout=plog, stderr=subprocess.STDOUT)
+
+        def _stop_physics():
+            if physics.poll() is None:
+                physics.terminate()
+                try:
+                    physics.wait(20)
+                except subprocess.TimeoutExpired:
+                    physics.kill()
+        atexit.register(_stop_physics)
+        t0 = time.time()
+        while "SIM_PHYSICS_READY" not in Path(plog.name).read_text(errors="replace"):          # one Isaac process loads at a time (as c2g_sim does)
+            if physics.poll() is not None or time.time() - t0 > 400.0:
+                raise RuntimeError("the physics process did not become ready; see " + plog.name)
+            time.sleep(1.0)
+        print("FP_PHYSICS_READY", round(time.time() - t0, 1), flush=True)
 
     SS.DEFAULT_LIMITS = Path("/var/lib/sim-cache/work/robot_tree/config/g1_limits_today.yaml")
     bench = Bench(args.scene, base + "_runlog", controller="sonic", deploy_dir=args.deploy_dir, deploy_ld=args.deploy_ld, realtime=True,
-                  defer_boot=True, setup_hook=hook, cameras=("d435",), ctrl_extra={"facing_state_path": base + "_facing.json"})
+                  defer_boot=True, setup_hook=hook, cameras=("d435",), role="render" if physics else "full", link_file=link_file if physics else None, ctrl_extra={"facing_state_path": base + "_facing.json"})
     ses, rig, sim = bench.ses, bench.rig, bench.sim
     bench.start_controller()
 
@@ -129,7 +161,7 @@ def main() -> None:
         return None if est is None or not est.healthy else (est.pose.position[0], est.pose.position[1], est.pose.yaw())
 
     guard = FootprintGuard(Src(rig.lidar_frame), depth=depth, joints_fn=joints_fn, attitude_fn=attitude_fn, pose_fn=pose_fn,
-                           cfg=FootprintConfig(max_age_s=1.0, pose_jump_m=0.6), clock=clock)   # sim lidar: one frame per 0.5 s, so the pose moves further between updates than at 10 Hz    # the simulated lidar delivers a frame every 0.5 s (the real one 10 Hz)
+                           cfg=FootprintConfig() if args.two_process else FootprintConfig(max_age_s=1.0, pose_jump_m=0.6), clock=clock)   # sim lidar: one frame per 0.5 s, so the pose moves further between updates than at 10 Hz    # the simulated lidar delivers a frame every 0.5 s (the real one 10 Hz)
 
     class Dist:
         """The stage's distance source: refresh the depth frame, update, read (all on simulation time)."""
@@ -156,11 +188,15 @@ def main() -> None:
     sim.every(0.1, sample)
 
     def place(h, near_x, w=0.3, d=0.3, y=None):
+        if args.two_process:
+            return                                                   # the box is fixed (--box)
         c = bench.nav_boxes[0]
         c.set_local_scale(np.array([w, d, h]))
         c.set_world_pose(np.array([near_x + w / 2, START[1] if y is None else y, h / 2]))
 
     def hide():
+        if args.two_process:
+            return
         bench.nav_boxes[0].set_world_pose(np.array([100.0, 120.0, 0.5]))
 
     def stand(seconds=8.0):
@@ -241,10 +277,10 @@ def main() -> None:
     # ------------------------------------------------------------------ C: walk up to a low box, turn, go on
     if "C" in PHASES:
         res["C"] = []
-        for h in (0.10, 0.20):
+        for h in ((BOX[4],) if args.two_process else (0.10, 0.20)):
             ok, why = stand(6.0)
             tr = bench.truth()
-            near_x = float(tr["pos"][0]) + 3.0
+            near_x = BOX[0] - BOX[2] / 2 if args.two_process else float(tr["pos"][0]) + 3.0
             place(h, near_x)
             ses.run(1.5)
             ses.held = True
@@ -262,6 +298,14 @@ def main() -> None:
             stop["cells_body_m_nearest_20"] = sorted(([round(float(a), 2), round(float(b), 2), round(float(c), 2)] for a, b, c in cw), key=lambda q: math.hypot(q[0], q[1]))[:20]
             stop["fwd_hits_cm"] = v["fwd"]["hits"][:10]
             stop["ignored_near_count"] = v.get("ignored_near_count")
+            att = attitude_fn()
+            stop["tilt_deg_truth"] = round(float(tr["tilt_deg"]), 2)
+            stop["attitude_used_deg"] = None if att is None else [round(math.degrees(float(a)), 2) for a in att]
+            zs = [q[2] for q in (cw.tolist())]
+            stop["cells_z_below_0.15"] = sum(1 for z in zs if z < 0.15)
+            stop["cells_z_hist_cm"] = {str(k): sum(1 for z in zs if k <= z * 100 < k + 3) for k in range(0, 30, 3)}
+            w = [r for r in log if r["t"] >= sim.t - 6.0 and r["fwd"] is not None]
+            stop["fwd_last6s"] = [[r["t"], round(r["x"], 2), None if r["fwd"] == math.inf else round(r["fwd"], 2), round(float(math.hypot(*r["last_cmd"][:2])), 2)] for r in w][::3][:25]
             stop["scene_clearance_here_m"] = round(float(truth_clear(float(tr["pos"][0]), float(tr["pos"][1]))), 2)
             rec = {"h": h, "box_near_face_x": round(near_x, 2), "stop": stop}
             # the operator turns on the spot (left), then walks on at the turned heading
