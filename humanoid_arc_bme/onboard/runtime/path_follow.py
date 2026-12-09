@@ -324,6 +324,8 @@ class NavSessionAdapter:
         against dead reckoning in a different frame)."""
         if not self.has_external_pose:
             raise PermissionError("no localizer pose yet (DLIO not running): a map goal cannot be followed")
+        self.gen += 1                    # a route planned or running before this call is void; the old map goal's path must not shadow this one
+        self.goal_path = None
         now = self.clock() if now is None else now
         p = self.s.odom.pose(now)
         pts = [[p.x, p.y]] + [[float(g[0]), float(g[1])] for g in goals]
