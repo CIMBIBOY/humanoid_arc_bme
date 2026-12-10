@@ -75,7 +75,7 @@ def test_stopping_resets():
 
 
 def test_held_back_standing_in_place_while_commanded_to_walk():
-    first, *_ = run(DisturbanceGuard(), 5.0, (0.35, 0, 0), v=(0.0, 0, 0))
+    first, *_ = run(DisturbanceGuard(), 8.0, (0.35, 0, 0), v=(0.0, 0, 0))
     assert first and first.startswith("held_back")
 
 
@@ -90,14 +90,14 @@ def test_one_zero_tick_does_not_reopen_the_grace():
     g = DisturbanceGuard()
     first, pose, t = run(g, 3.0, (0.35, 0, 0), v=(0.25, 0, 0))
     assert g.update(t + 0.05, (pose[0], pose[1], pose[2]), (0, 0, 0)) is None     # a key flicker: one zero tick
-    first, *_ = run(g, 3.0, (0.35, 0, 0), v=(0.0, 0, 0), start=pose, t0=t + 0.05)  # robot held still
+    first, *_ = run(g, 6.0, (0.35, 0, 0), v=(0.0, 0, 0), start=pose, t0=t + 0.05)  # robot held still
     assert first and first.startswith("held_back")
 
 
 def test_gap_does_not_reopen_the_grace():
     g = DisturbanceGuard()
     first, pose, t = run(g, 3.0, (0.35, 0, 0), v=(0.25, 0, 0))
-    first, *_ = run(g, 3.5, (0.35, 0, 0), v=(0.0, 0, 0), start=pose, t0=t + 0.6)   # 0.6 s without samples, then held still
+    first, *_ = run(g, 6.0, (0.35, 0, 0), v=(0.0, 0, 0), start=pose, t0=t + 0.6)   # 0.6 s without samples, then held still
     assert first and first.startswith("held_back")
 
 
@@ -115,3 +115,18 @@ def test_sway_that_does_not_cancel_over_the_window():
     # side speed 0.3 m/s for 0.4 s then back: a window of 0.5 s sees up to ~0.2 m/s, below the 0.5 limit
     g = DisturbanceGuard()
     assert run(g, 6.0, (0.35, 0, 0), v=(0.25, 0, 0), sway=0.5)[0] is None
+
+
+def test_missing_pose_sample_does_not_reopen_the_grace():
+    g = DisturbanceGuard()
+    first, pose, t = run(g, 3.0, (0.35, 0, 0), v=(0.25, 0, 0))
+    assert g.update(t + 0.05, None, (0.35, 0, 0)) is None
+    first, *_ = run(g, 6.0, (0.35, 0, 0), v=(0.0, 0, 0), start=pose, t0=t + 0.05)
+    assert first and first.startswith("held_back")
+
+
+def test_turn_that_continues_after_the_command_drops_is_not_a_hand():
+    g = DisturbanceGuard()
+    first, pose, t = run(g, 3.0, (0.3, 0, 0.5), v=(0.25, 0, 0.5))
+    first, pose, t = run(g, 1.0, (0.3, 0, 0.0), v=(0.25, 0, 0.45), start=pose, t0=t)     # still turning ~1 s after the command stopped
+    assert first is None

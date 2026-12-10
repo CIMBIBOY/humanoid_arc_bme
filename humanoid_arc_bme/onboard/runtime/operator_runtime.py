@@ -672,11 +672,11 @@ class OperatorRuntime:
     def _push_stop(self, now: float, cmd: tuple, permit=None) -> tuple:
         """The robot's motion differs from the command (someone pushes, holds or turns it): command zero NOW and stay armed and standing, the
         same state as a lost heartbeat (inhibit): motion again only after the operator released every key / HOLD once. Never raises.
-        Not judged while a skill permit drives (a door task pushes and pulls on purpose; the skill has its own checks)."""
+        Not judged while a non-navigation skill permit drives (a door task pushes and pulls on purpose; the skill has its own checks)."""
         g = self.push_guard
         if g is None:
             return cmd
-        if permit is not None:
+        if permit is not None and getattr(permit, "skill", "") != "nav":     # a door / handle skill pushes and pulls on purpose; a nav walk is judged
             g.reset()
             return cmd
         try:

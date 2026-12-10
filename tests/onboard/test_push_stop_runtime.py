@@ -42,11 +42,17 @@ def test_normal_walk_passes_the_command_through():
     assert out == (0.35, 0, 0) and rt.pushed is None and calls == {"inhibit": 0, "brake": 0}
 
 
-def test_skill_permit_is_not_judged():
+
+
+def test_nav_permit_is_judged_a_door_permit_is_not():
     rt, log, calls = stub(None)
     rt.push_pose = lambda: rt.cur
-    out, _ = drive(rt, 6.0, 0.0, permit=object())
+    out, _ = drive(rt, 8.0, 0.0, permit=SimpleNamespace(skill="door"))
     assert out == (0.35, 0, 0) and calls["inhibit"] == 0
+    rt2, log2, calls2 = stub(None)
+    rt2.push_pose = lambda: rt2.cur
+    out, _ = drive(rt2, 8.0, 0.0, permit=SimpleNamespace(skill="nav"))
+    assert out == (0.0, 0.0, 0.0) and calls2["inhibit"] == 1
 
 
 def test_no_pose_while_walking_is_logged_not_stopped():

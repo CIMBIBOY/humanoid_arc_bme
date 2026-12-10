@@ -2,11 +2,11 @@
 
 It compares the commanded velocity (vx forward, vy left, wz turn; robot frame) with the motion the robot really made (pose from odometry),
 averaged over short windows. Normal gait sways (single samples: side speed up to 0.4-0.9 m/s, turn rate several rad/s in Isaac), so single
-samples are never used. Measured on a straight 0.35 m/s walk in Isaac after the first 2.5 s (5 runs, N small), the largest normal values were:
-  window 0.5 s: |side| 0.28 m/s, |turn| 0.37 rad/s, forward 0.41 .. -0.04 m/s
+samples are never used. Measured on a straight 0.35 m/s walk in Isaac after the first 2.5 s (7 logs, N small; recomputed with this class's own windows), the largest normal values were:
+  window 0.5 s: |side| 0.28 m/s, |turn| 0.47 rad/s, forward 0.41 .. +0.05 m/s
   window 1.0 s: |side| 0.13,     |turn| 0.19,       forward 0.39 ..  0.06
-  window 1.5 s: |side| 0.07,     |turn| 0.11,       forward 0.37 ..  0.14
-The limits below are about twice those. Reasons it returns:
+  window 1.5 s: |side| 0.10,     |turn| 0.11,       forward 0.37 ..  0.14
+The limits below are 1.7 to 2 times those (fast turn limit 1.7x). On Isaac click-to-go routes (125 trials, no pushes) it still stops 43 of them falsely (mostly held_back): not for navigation yet. Reasons it returns:
   pushed_sideways / turned_by_hand   side speed or turn rate differs from the command (fast window: hard shove; 1 s window: gentle push)
   pushed_back                        walking forward but the robot moves backwards
   pushed_on                          forward speed exceeds the command by a lot
@@ -34,11 +34,14 @@ class DisturbanceConfig:
     mid_s: float = 1.0
     mid_side_mps: float = 0.25
     mid_yaw_rps: float = 0.4
-    mid_back_mps: float = 0.0         # moving backwards at all over 1 s while commanded forward
+    mid_back_mps: float = 0.10        # moving backwards faster than this over 1 s while commanded forward
     mid_fwd_excess_mps: float = 0.3
     slow_s: float = 1.5
     slow_stall_mps: float = 0.05      # forward speed below this over 1.5 s while commanded >= stall_cmd_mps: held back / blocked
     stall_cmd_mps: float = 0.3
+    stall_grace_s: float = 5.0        # the held-back rule waits this long after the command started: in Isaac the robot begins to step 1.5-2.6 s late
+    yaw_lag_s: float = 1.0            # the robot keeps turning / moving on after the command drops (SONIC's facing reference leads the body): the
+                                      # turn and the forward-on rules compare with the largest command of the window PLUS this much history
     max_gap_s: float = 0.3            # a pose sample gap longer than this restarts the window
     start_grace_s: float = 2.0        # after the command starts from standing the first steps lurch (Isaac: up to 90 deg turn): no judgement
     still_cmd: float = 0.05           # a command below this in every component = standing: nothing to compare
@@ -69,7 +72,7 @@ class DisturbanceGuard:
         Returns a reason string or None."""
         c = self.cfg
         if pose is None or not all(math.isfinite(v) for v in (t, *pose, *cmd)) or (pose_t is not None and not (-1e-3 <= t - pose_t <= c.max_pose_age_s)):
-            self.reset()
+            self._w.clear()                                                  # no judgement across a missing pose; the start grace is NOT restarted
             return None
         if self._w and (t - self._w[-1][0] > c.max_gap_s or t < self._w[-1][0]):
             self._w.clear()                                                  # a gap: no judgement across it; the start grace is NOT restarted
@@ -86,7 +89,7 @@ class DisturbanceGuard:
         if self._w:
             yaw = self._w[-1][3] + _wrap(pose[2] - self._w[-1][3])        # unwrapped
         self._w.append((t, pose[0], pose[1], yaw, tuple(cmd)))
-        keep = c.slow_s
+        keep = c.slow_s + c.yaw_lag_s
         while len(self._w) > 2 and t - self._w[1][0] >= keep:             # keep the sample just outside the longest window as its start
             self._w.popleft()
         if t - self._moving_since < c.start_grace_s:
@@ -96,7 +99,7 @@ class DisturbanceGuard:
         if r:
             return r
         s = self._stats(t, pose, yaw, c.slow_s)
-        if s is not None and s["vx_c"] >= c.stall_cmd_mps and s["vx_m"] < c.slow_stall_mps:
+        if s is not None and t - self._moving_since >= c.stall_grace_s and s["vx_c"] >= c.stall_cmd_mps and s["vx_m"] < c.slow_stall_mps:
             return f"held_back:{s['vx_m']:+.2f}m/s_of_{s['vx_c']:.2f}"
         return None
 
@@ -113,9 +116,11 @@ class DisturbanceGuard:
         dx, dy = pose[0] - x0, pose[1] - y0
         cy, sy = math.cos(yaw0), math.sin(yaw0)
         win = [m for m in self._w if m[0] >= t0]
+        hist = [m for m in self._w if m[0] >= t0 - self.cfg.yaw_lag_s]      # the window plus the lag before it
         n = len(win)
         out = {"vx_m": (cy * dx + sy * dy) / dt, "vy_m": (-sy * dx + cy * dy) / dt, "wz_m": (yaw - yaw0) / dt,
-               "vx_c": sum(m[4][0] for m in win) / n, "vy_c": sum(m[4][1] for m in win) / n, "wz_c": sum(m[4][2] for m in win) / n}
+               "vx_c": sum(m[4][0] for m in win) / n, "vy_c": sum(m[4][1] for m in win) / n, "wz_c": sum(m[4][2] for m in win) / n,
+               "wz_lo": min(m[4][2] for m in hist), "wz_hi": max(m[4][2] for m in hist), "vx_hi": max(m[4][0] for m in hist)}
         self.info[window] = out
         return out
 
@@ -127,8 +132,9 @@ class DisturbanceGuard:
             return f"pushed_sideways:{s['vy_m'] - s['vy_c']:+.2f}m/s"
         if s["vx_c"] >= self.cfg.stall_cmd_mps and s["vx_m"] < -back:     # not at low commands (below ~0.3 m/s SONIC steps in place)
             return f"pushed_back:{s['vx_m']:+.2f}m/s"
-        if s["vx_m"] - s["vx_c"] > fwd_excess:
-            return f"pushed_on:{s['vx_m'] - s['vx_c']:+.2f}m/s"
-        if abs(s["wz_m"] - s["wz_c"]) > yaw_rps:
-            return f"turned_by_hand:{s['wz_m'] - s['wz_c']:+.2f}rad/s"
+        if s["vx_m"] - s["vx_hi"] > fwd_excess:
+            return f"pushed_on:{s['vx_m'] - s['vx_hi']:+.2f}m/s"
+        dev = max(s["wz_m"] - s["wz_hi"], s["wz_lo"] - s["wz_m"])               # outside everything commanded lately
+        if dev > yaw_rps:
+            return f"turned_by_hand:{dev:+.2f}rad/s"
         return None
