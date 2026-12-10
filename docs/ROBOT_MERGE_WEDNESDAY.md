@@ -194,3 +194,15 @@ several times before it got by (70 s).
 * `G1_WALK_FLOOR=1`: keep walking at 0.3 or more through moderate turns instead of slowing below it. Isaac: 15.5 s against 17.9 s, 9/9 reached, closest pass 0.31 m against 0.345 m.
 * Both are passed through `deploy/go.sh` and `deploy/sonic` (the tmux window environment). Unset = today's behaviour. Nothing in the obstacle stage or the guard changes.
 * CORRECTION (2026-12-09): the "dead end" seen in Isaac (stopped at a reading below `turn_clearance_m` 0.45: no walking, turning refused) belongs to the isaac6 obstacle stage (679 lines). The ROBOT branch stage (friday-demo, 139 lines) has no turn clearance: a pure turn always passes while the sensor is healthy, only translation is blocked inside `d_margin` 0.5 m. So the robot can turn away, but it will also turn with something 0.2-0.3 m from the body axis; the Isaac measurement (docs/project_notes/obstacle_measured_sim.md) says a turn in place needs 0.40-0.45 m pelvis-axis-to-wall for zero contact of any link. The Isaac start-switch failure (1 of 9) was with the isaac6 stage; what the start switch does on the robot stage is unmeasured.
+
+## 19. Patch 17: the push guard (someone moves the robot while it walks)
+
+`deploy/robot_patches/robot_patch17_push_guard.patch` (against b8ddee0, applies with patch 16 on top; sha256 40a39db74b629f87277acd63aa956fadebe12829fa350e1d10b471a3ec4443b1).
+What it does: compares the walking command with the real motion (the localizer's pose) over 0.5 / 1.0 / 1.5 s windows. If someone pushes, pulls, holds or turns the robot
+(sideways, back, forward-on, turned by hand, or held while commanded >= 0.3 m/s forward) the runtime commands zero and stays armed and standing (the same state as a lost
+heartbeat). Walking again needs the operator to release every key / HOLD once. Logged as `pushed_stop`; `rt.pushed` holds the reason. Not judged while a skill permit drives (doors).
+On by default when a localizer exists (`G1_PUSH_GUARD=0` turns it off); the start prints "push guard: on" or "OFF".
+Measured only in Isaac with the true pose (straight walk 0.35 m/s, 6 pushes 20-100 N, 1 in-runtime run). NOT measured: DLIO pose quality/latency on the robot, arcs, other speeds.
+Robot checks (you at the robot, vendor remote in hand, nothing else near): (a) walk 10 m at 0.35 m/s: no `pushed_stop` in the log (if it stops by itself, send the log and set G1_PUSH_GUARD=0);
+(b) walk, then push gently from the side with a hand: the robot stops and stands, no step-through; (c) hold the key: it stays standing; release, press: it walks.
+Not covered: commands below 0.3 m/s, pure turns below ~0.4 rad/s, a held robot commanded sideways or backwards.

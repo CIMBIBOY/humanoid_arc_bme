@@ -1,0 +1,435 @@
+diff --git a/humanoid_arc_bme/onboard/nav/disturbance_guard.py b/humanoid_arc_bme/onboard/nav/disturbance_guard.py
+new file mode 100644
+index 0000000..38dc3c3
+--- /dev/null
++++ b/humanoid_arc_bme/onboard/nav/disturbance_guard.py
+@@ -0,0 +1,134 @@
++"""Someone is moving the robot: its real motion does not match the command. Pure logic, no robot I/O.
++
++It compares the commanded velocity (vx forward, vy left, wz turn; robot frame) with the motion the robot really made (pose from odometry),
++averaged over short windows. Normal gait sways (single samples: side speed up to 0.4-0.9 m/s, turn rate several rad/s in Isaac), so single
++samples are never used. Measured on a straight 0.35 m/s walk in Isaac after the first 2.5 s (5 runs, N small), the largest normal values were:
++  window 0.5 s: |side| 0.28 m/s, |turn| 0.37 rad/s, forward 0.41 .. -0.04 m/s
++  window 1.0 s: |side| 0.13,     |turn| 0.19,       forward 0.39 ..  0.06
++  window 1.5 s: |side| 0.07,     |turn| 0.11,       forward 0.37 ..  0.14
++The limits below are about twice those. Reasons it returns:
++  pushed_sideways / turned_by_hand   side speed or turn rate differs from the command (fast window: hard shove; 1 s window: gentle push)
++  pushed_back                        walking forward but the robot moves backwards
++  pushed_on                          forward speed exceeds the command by a lot
++  held_back                          commanded forward 0.3 m/s or more, the robot barely advances over 1.5 s (a person in the way / holding it)
++A robot that walks slower than commanded (measured about 70 %) is not a difference of these kinds. No pose, an old pose, or a gap in the
++samples gives no judgement (None, window cleared); the caller decides what a missing pose means. Coverage limits: commands below 0.3 m/s, pure turns
++below ~0.4 rad/s and sideways/backward commands held still are not caught (measured and set for forward walking at 0.35 m/s only). The first `start_grace_s` after the command
++starts from standing is not judged (the first steps lurch). The caller acts on a non-None result: command zero and stand (inhibit).
++"""
++
++from __future__ import annotations
++
++import math
++from collections import deque
++from dataclasses import dataclass
++
++
++@dataclass(frozen=True)
++class DisturbanceConfig:
++    fast_s: float = 0.5
++    fast_side_mps: float = 0.5
++    fast_yaw_rps: float = 0.8
++    fast_back_mps: float = 0.15       # forward speed below minus this while commanded forward
++    fast_fwd_excess_mps: float = 0.6
++    mid_s: float = 1.0
++    mid_side_mps: float = 0.25
++    mid_yaw_rps: float = 0.4
++    mid_back_mps: float = 0.0         # moving backwards at all over 1 s while commanded forward
++    mid_fwd_excess_mps: float = 0.3
++    slow_s: float = 1.5
++    slow_stall_mps: float = 0.05      # forward speed below this over 1.5 s while commanded >= stall_cmd_mps: held back / blocked
++    stall_cmd_mps: float = 0.3
++    max_gap_s: float = 0.3            # a pose sample gap longer than this restarts the window
++    start_grace_s: float = 2.0        # after the command starts from standing the first steps lurch (Isaac: up to 90 deg turn): no judgement
++    still_cmd: float = 0.05           # a command below this in every component = standing: nothing to compare
++    still_s: float = 0.5              # ...for at least this long = a real stop: the window and the start grace restart (one zero tick does not)
++    max_pose_age_s: float = 0.3       # a pose older than this (its own stamp, when given) is no pose
++
++
++def _wrap(a: float) -> float:
++    return (a + math.pi) % (2 * math.pi) - math.pi
++
++
++class DisturbanceGuard:
++    def __init__(self, cfg: DisturbanceConfig | None = None):
++        self.cfg = cfg or DisturbanceConfig()
++        self._w: deque = deque()          # (t, x, y, yaw_unwrapped, cmd)
++        self._moving_since: float | None = None
++        self._still_since: float | None = None
++        self.info: dict = {}
++
++    def reset(self) -> None:
++        self._w.clear()
++        self._moving_since = None
++        self._still_since = None
++        self.info = {}
++
++    def update(self, t: float, pose, cmd, pose_t: float | None = None) -> str | None:
++        """pose = (x, y, yaw) in a fixed frame, or None; cmd = (vx, vy, wz) commanded now; pose_t = the pose's own timestamp (same clock as t), if known.
++        Returns a reason string or None."""
++        c = self.cfg
++        if pose is None or not all(math.isfinite(v) for v in (t, *pose, *cmd)) or (pose_t is not None and not (-1e-3 <= t - pose_t <= c.max_pose_age_s)):
++            self.reset()
++            return None
++        if self._w and (t - self._w[-1][0] > c.max_gap_s or t < self._w[-1][0]):
++            self._w.clear()                                                  # a gap: no judgement across it; the start grace is NOT restarted
++        if max(abs(v) for v in cmd) < c.still_cmd:                           # standing
++            if self._still_since is None:
++                self._still_since = t
++            if t - self._still_since >= c.still_s:
++                self.reset()                                                 # a real stop: the next walk starts from standing (grace again)
++            return None
++        self._still_since = None
++        if self._moving_since is None:
++            self._moving_since = t
++        yaw = pose[2]
++        if self._w:
++            yaw = self._w[-1][3] + _wrap(pose[2] - self._w[-1][3])        # unwrapped
++        self._w.append((t, pose[0], pose[1], yaw, tuple(cmd)))
++        keep = c.slow_s
++        while len(self._w) > 2 and t - self._w[1][0] >= keep:             # keep the sample just outside the longest window as its start
++            self._w.popleft()
++        if t - self._moving_since < c.start_grace_s:
++            return None
++        r = self._check(t, pose, yaw, c.fast_s, c.fast_side_mps, c.fast_yaw_rps, c.fast_back_mps, c.fast_fwd_excess_mps)
++        r = r or self._check(t, pose, yaw, c.mid_s, c.mid_side_mps, c.mid_yaw_rps, c.mid_back_mps, c.mid_fwd_excess_mps)
++        if r:
++            return r
++        s = self._stats(t, pose, yaw, c.slow_s)
++        if s is not None and s["vx_c"] >= c.stall_cmd_mps and s["vx_m"] < c.slow_stall_mps:
++            return f"held_back:{s['vx_m']:+.2f}m/s_of_{s['vx_c']:.2f}"
++        return None
++
++    def _stats(self, t, pose, yaw, window):
++        """Mean measured (robot frame at the window start) and commanded velocities over the last `window` s; None until that much is recorded."""
++        start = None
++        for smp in self._w:
++            if t - smp[0] >= window - 1e-9:
++                start = smp                                               # the newest sample at least `window` old
++        if start is None:
++            return None
++        t0, x0, y0, yaw0, _ = start
++        dt = t - t0
++        dx, dy = pose[0] - x0, pose[1] - y0
++        cy, sy = math.cos(yaw0), math.sin(yaw0)
++        win = [m for m in self._w if m[0] >= t0]
++        n = len(win)
++        out = {"vx_m": (cy * dx + sy * dy) / dt, "vy_m": (-sy * dx + cy * dy) / dt, "wz_m": (yaw - yaw0) / dt,
++               "vx_c": sum(m[4][0] for m in win) / n, "vy_c": sum(m[4][1] for m in win) / n, "wz_c": sum(m[4][2] for m in win) / n}
++        self.info[window] = out
++        return out
++
++    def _check(self, t, pose, yaw, window, side, yaw_rps, back, fwd_excess):
++        s = self._stats(t, pose, yaw, window)
++        if s is None:
++            return None
++        if abs(s["vy_m"] - s["vy_c"]) > side:
++            return f"pushed_sideways:{s['vy_m'] - s['vy_c']:+.2f}m/s"
++        if s["vx_c"] >= self.cfg.stall_cmd_mps and s["vx_m"] < -back:     # not at low commands (below ~0.3 m/s SONIC steps in place)
++            return f"pushed_back:{s['vx_m']:+.2f}m/s"
++        if s["vx_m"] - s["vx_c"] > fwd_excess:
++            return f"pushed_on:{s['vx_m'] - s['vx_c']:+.2f}m/s"
++        if abs(s["wz_m"] - s["wz_c"]) > yaw_rps:
++            return f"turned_by_hand:{s['wz_m'] - s['wz_c']:+.2f}rad/s"
++        return None
+diff --git a/humanoid_arc_bme/onboard/runtime/cli.py b/humanoid_arc_bme/onboard/runtime/cli.py
+index 036a9df..fbc91b9 100644
+--- a/humanoid_arc_bme/onboard/runtime/cli.py
++++ b/humanoid_arc_bme/onboard/runtime/cli.py
+@@ -246,6 +246,22 @@ def build_operator(args, clock=time.monotonic):
+         rt.obstacle.distance = LidarDistance(src.hub.lidar, clock=clock, **{k: v for k, v in oc.items() if k != "source"})
+         rt.obstacle_info = None
+ 
++    # Someone moving the robot (nav/disturbance_guard): the odometry pose does not match the walking command -> zero and stand (inhibit).
++    # G1_PUSH_GUARD=0 turns it off. Needs the localizer's pose (the pose stamp is not checked here: its clock is not known to be this one).
++    if src is not None and src.hub.localizer is not None and os.environ.get("G1_PUSH_GUARD", "1") != "0":
++        from humanoid_arc_bme.onboard.nav.disturbance_guard import DisturbanceGuard
++
++        _loc = src.hub.localizer
++
++        def _push_pose():
++            est = _loc.estimate(clock())
++            return None if est is None or not est.healthy else (est.pose.position[0], est.pose.position[1], est.pose.yaw())
++
++        rt.push_guard, rt.push_pose = DisturbanceGuard(), _push_pose
++        print("push guard: on (odometry pose; walking that does not match the command stops the robot)", flush=True)
++    else:
++        print("push guard: OFF (no localizer, or G1_PUSH_GUARD=0)", flush=True)
++
+     rt.resources = ResourceMonitor()
+     rt.mapview = rt.mapsvc = None
+     if os.environ.get("G1_NO_MAP") == "1":      # the map is advisory; this frees CPU for the 50 Hz control loop
+diff --git a/humanoid_arc_bme/onboard/runtime/operator_runtime.py b/humanoid_arc_bme/onboard/runtime/operator_runtime.py
+index f1f6c48..f818ae1 100644
+--- a/humanoid_arc_bme/onboard/runtime/operator_runtime.py
++++ b/humanoid_arc_bme/onboard/runtime/operator_runtime.py
+@@ -133,6 +133,12 @@ class OperatorRuntime:
+         self.max_period = 0.0
+         self.ticks = 0
+         self.last_cmd = (0.0, 0.0, 0.0)
++        # Someone moving the robot (nav/disturbance_guard): the real motion (odometry pose) does not match the command -> zero and stand.
++        # Off until the wiring sets both: push_guard (DisturbanceGuard) and push_pose (() -> (x, y, yaw) or None).
++        self.push_guard = None
++        self.push_pose = None
++        self.pushed: dict | None = None
++        self._push_blind_log = -math.inf
+         self.frames: dict = {}
+         self._last_cam = -math.inf
+         self._plot = collections.deque(maxlen=int(self.cfg.plot_seconds * 10))
+@@ -667,6 +673,7 @@ class OperatorRuntime:
+                 self._log_event("s1_" + e.rule, {"subject": e.subject, "requested": e.requested, "applied": e.applied})
+             cmd = (base.vx, base.vy, base.wz)
+             cmd = self._obstacle_stage(now, cmd, permit)  # tightening only; a stop is an explicit zero step (streaming continues)
++            cmd = self._push_stop(now, cmd, permit)
+             self.last_cmd = cmd
+             info = self.controller.step(now, self.dt, self.state, cmd)
+             self.runlog.command({"t": now, "controller": self.controller_name, "target": list(self.sup.target),
+@@ -674,6 +681,9 @@ class OperatorRuntime:
+                                  "permit": None if permit is None else permit.task_id,
+                                  "obstacle": self.obstacle_info, **(info or {})})
+         else:
++            if self.push_guard is not None:
++                self.push_guard.reset()
++            self.pushed = None
+             self.last_cmd = cmd
+             if self.controller is not None:                 # MEDIUM-5: no controller selected is not a tick fault
+                 self.controller.idle(now, self.state)
+@@ -686,6 +696,39 @@ class OperatorRuntime:
+             self._last_plot = now
+             self._plot.append(self._plot_row(now, tilt))
+ 
++    def _push_stop(self, now: float, cmd: tuple, permit=None) -> tuple:
++        """The robot's motion differs from the command (someone pushes, holds or turns it): command zero NOW and stay armed and standing, the
++        same state as a lost heartbeat (inhibit): motion again only after the operator released every key / HOLD once. Never raises.
++        Not judged while a skill permit drives (a door task pushes and pulls on purpose; the skill has its own checks)."""
++        g = self.push_guard
++        if g is None:
++            return cmd
++        if permit is not None:
++            g.reset()
++            return cmd
++        try:
++            got = self.push_pose() if self.push_pose is not None else None
++            pose, pose_t = (None, None) if got is None else (tuple(got[:3]), got[3] if len(got) > 3 else None)
++            why = g.update(now, pose, cmd, pose_t)
++            blind = pose is None and max(abs(v) for v in cmd) >= g.cfg.still_cmd
++        except Exception as e:  # noqa: BLE001 - a broken check must not look like "nobody is pushing": stop (only while moving), say why
++            if max(abs(v) for v in cmd) < g.cfg.still_cmd:
++                return cmd
++            why, blind = f"push_check_error:{type(e).__name__}", False
++        if blind:                                                           # walking with no odometry pose: not judged; say so (once per 5 s)
++            if now - self._push_blind_log >= 5.0:
++                self._push_blind_log = now
++                self._safe_log("push_guard_blind", {"reason": "no odometry pose"})
++        if why is None:
++            return cmd
++        g.reset()
++        self.pushed = {"t": now, "why": why, "cmd": [round(float(v), 3) for v in cmd]}
++        self.sup._inhibit(now)
++        if hasattr(self.controller, "brake_now"):
++            self.controller.brake_now(now)
++        self._safe_log("pushed_stop", self.pushed)
++        return (0.0, 0.0, 0.0)
++
+     def _obstacle_stage(self, now: float, cmd: tuple, permit=None) -> tuple:
+         if permit is not None and not self.obstacle.has_sensor and math.hypot(cmd[0], cmd[1]) > 0.0:
+             return self._permit_no_sensor(now, cmd, permit)
+diff --git a/tests/onboard/test_disturbance_guard.py b/tests/onboard/test_disturbance_guard.py
+new file mode 100644
+index 0000000..db684f2
+--- /dev/null
++++ b/tests/onboard/test_disturbance_guard.py
+@@ -0,0 +1,117 @@
++import math
++
++from humanoid_arc_bme.onboard.nav.disturbance_guard import DisturbanceConfig, DisturbanceGuard
++
++
++def run(g, seconds, cmd, v=(0.0, 0.0, 0.0), start=(0.0, 0.0, 0.0), t0=0.0, dt=0.05, sway=0.0):
++    """Robot moves at body-frame velocity v (+ a sway of side speed `sway` at 2 Hz); returns (first reason, final pose, final t)."""
++    x, y, yaw = start
++    t, first = t0, None
++    for i in range(int(seconds / dt)):
++        t = t0 + (i + 1) * dt
++        vy = v[1] + sway * math.sin(2 * math.pi * 2.0 * t)
++        x += (math.cos(yaw) * v[0] - math.sin(yaw) * vy) * dt
++        y += (math.sin(yaw) * v[0] + math.cos(yaw) * vy) * dt
++        yaw += v[2] * dt
++        r = g.update(t, (x, y, yaw), cmd)
++        first = first or r
++    return first, (x, y, yaw), t
++
++
++def test_normal_walk_with_sway_and_slower_than_commanded():
++    g = DisturbanceGuard()
++    assert run(g, 6.0, (0.35, 0, 0), v=(0.24, 0, 0), sway=0.4)[0] is None      # 70 % of the command, gait sway
++
++
++def test_standing_is_quiet():
++    assert run(DisturbanceGuard(), 3.0, (0, 0, 0))[0] is None
++
++
++def test_sideways_shove_trips():
++    g = DisturbanceGuard()
++    first, pose, t = run(g, 3.0, (0.35, 0, 0), v=(0.25, 0, 0))
++    assert first is None
++    first, *_ = run(g, 1.0, (0.35, 0, 0), v=(0.25, 0.9, 0), start=pose, t0=t)
++    assert first and first.startswith("pushed_sideways")
++
++
++def test_pushed_back_trips():
++    g = DisturbanceGuard()
++    first, *_ = run(g, 3.5, (0.35, 0, 0), v=(-0.4, 0, 0))
++    assert first and first.startswith("pushed_back")
++
++
++def test_pushed_on_and_turned_by_hand():
++    assert run(DisturbanceGuard(), 3.5, (0.35, 0, 0), v=(0.95, 0, 0))[0].startswith("pushed_on")
++    assert run(DisturbanceGuard(), 3.5, (0.35, 0, 0), v=(0.25, 0, 1.6))[0].startswith("turned_by_hand")
++
++
++def test_commanded_turn_is_not_a_disturbance():
++    assert run(DisturbanceGuard(), 4.0, (0.2, 0, 0.5), v=(0.15, 0, 0.45))[0] is None
++
++
++def test_no_pose_or_gap_gives_no_judgement():
++    g = DisturbanceGuard()
++    assert g.update(0.0, None, (0.35, 0, 0)) is None
++    run(g, 1.0, (0.35, 0, 0), v=(0.25, 0, 0))
++    assert g.update(5.0, (50.0, 0.0, 0.0), (0.35, 0, 0)) is None               # 4 s gap restarts the window, no jump judged
++    assert g.update(5.05, (50.0, 0.0, 0.0), (0.35, 0, 0)) is None
++
++
++def test_yaw_wraps():
++    g = DisturbanceGuard()
++    assert run(g, 3.0, (0, 0, 0.5), v=(0, 0, 0.45), start=(0, 0, 3.0))[0] is None
++
++
++def test_start_up_lurch_is_not_judged():
++    g = DisturbanceGuard()
++    assert run(g, 1.8, (0.35, 0, 0), v=(0.0, 0.9, 0.0))[0] is None             # inside the 2 s start grace
++
++
++def test_stopping_resets():
++    g = DisturbanceGuard()
++    run(g, 3.0, (0.35, 0, 0), v=(0.25, 0, 0))
++    assert run(g, 1.0, (0, 0, 0), v=(0.3, 0.8, 0.0))[0] is None                # command zero: standing, nothing compared
++
++
++def test_held_back_standing_in_place_while_commanded_to_walk():
++    first, *_ = run(DisturbanceGuard(), 5.0, (0.35, 0, 0), v=(0.0, 0, 0))
++    assert first and first.startswith("held_back")
++
++
++def test_gentle_sideways_push_over_one_second():
++    g = DisturbanceGuard()
++    first, pose, t = run(g, 3.0, (0.35, 0, 0), v=(0.25, 0, 0))
++    first, *_ = run(g, 1.2, (0.35, 0, 0), v=(0.25, 0.32, 0), start=pose, t0=t)
++    assert first and first.startswith("pushed_sideways")
++
++
++def test_one_zero_tick_does_not_reopen_the_grace():
++    g = DisturbanceGuard()
++    first, pose, t = run(g, 3.0, (0.35, 0, 0), v=(0.25, 0, 0))
++    assert g.update(t + 0.05, (pose[0], pose[1], pose[2]), (0, 0, 0)) is None     # a key flicker: one zero tick
++    first, *_ = run(g, 3.0, (0.35, 0, 0), v=(0.0, 0, 0), start=pose, t0=t + 0.05)  # robot held still
++    assert first and first.startswith("held_back")
++
++
++def test_gap_does_not_reopen_the_grace():
++    g = DisturbanceGuard()
++    first, pose, t = run(g, 3.0, (0.35, 0, 0), v=(0.25, 0, 0))
++    first, *_ = run(g, 3.5, (0.35, 0, 0), v=(0.0, 0, 0), start=pose, t0=t + 0.6)   # 0.6 s without samples, then held still
++    assert first and first.startswith("held_back")
++
++
++def test_low_command_stepping_in_place_is_not_pushed_back():
++    assert run(DisturbanceGuard(), 6.0, (0.25, 0, 0), v=(-0.03, 0, 0))[0] is None
++
++
++def test_old_pose_is_no_pose():
++    g = DisturbanceGuard()
++    assert g.update(10.0, (0, 0, 0), (0.35, 0, 0), pose_t=9.0) is None
++    assert not g._w
++
++
++def test_sway_that_does_not_cancel_over_the_window():
++    # side speed 0.3 m/s for 0.4 s then back: a window of 0.5 s sees up to ~0.2 m/s, below the 0.5 limit
++    g = DisturbanceGuard()
++    assert run(g, 6.0, (0.35, 0, 0), v=(0.25, 0, 0), sway=0.5)[0] is None
+diff --git a/tests/onboard/test_push_stop_runtime.py b/tests/onboard/test_push_stop_runtime.py
+new file mode 100644
+index 0000000..176ff96
+--- /dev/null
++++ b/tests/onboard/test_push_stop_runtime.py
+@@ -0,0 +1,64 @@
++from types import SimpleNamespace
++
++from humanoid_arc_bme.onboard.nav.disturbance_guard import DisturbanceGuard
++from humanoid_arc_bme.onboard.runtime.operator_runtime import OperatorRuntime
++
++
++def stub(pose_fn):
++    log, calls = [], {"inhibit": 0, "brake": 0}
++    sup = SimpleNamespace(_inhibit=lambda now: calls.__setitem__("inhibit", calls["inhibit"] + 1))
++    ctrl = SimpleNamespace(brake_now=lambda now: calls.__setitem__("brake", calls["brake"] + 1))
++    rt = SimpleNamespace(push_guard=DisturbanceGuard(), push_pose=pose_fn, pushed=None, _push_blind_log=-1e9, sup=sup, controller=ctrl,
++                         _safe_log=lambda k, v=None: log.append((k, v)))
++    return rt, log, calls
++
++
++def drive(rt, seconds, v, t0=0.0, x0=0.0, cmd=(0.35, 0, 0), permit=None, dt=0.05):
++    out, x = None, x0
++    for i in range(int(seconds / dt)):
++        t = t0 + (i + 1) * dt
++        x += v * dt
++        rt.cur = (x, 0.0, 0.0)
++        out = OperatorRuntime._push_stop(rt, t, cmd, permit)
++        if out == (0.0, 0.0, 0.0) and cmd != (0.0, 0.0, 0.0):
++            return out, t
++    return out, t
++
++
++def test_held_robot_is_stopped_inhibited_and_braked():
++    rt, log, calls = stub(None)
++    rt.push_pose = lambda: rt.cur
++    rt.cur = (0.0, 0.0, 0.0)
++    out, _ = drive(rt, 6.0, 0.0)
++    assert out == (0.0, 0.0, 0.0)
++    assert rt.pushed and rt.pushed["why"].startswith("held_back")
++    assert calls == {"inhibit": 1, "brake": 1} and any(k == "pushed_stop" for k, _ in log)
++
++
++def test_normal_walk_passes_the_command_through():
++    rt, log, calls = stub(None)
++    rt.push_pose = lambda: rt.cur
++    out, _ = drive(rt, 6.0, 0.25)
++    assert out == (0.35, 0, 0) and rt.pushed is None and calls == {"inhibit": 0, "brake": 0}
++
++
++def test_skill_permit_is_not_judged():
++    rt, log, calls = stub(None)
++    rt.push_pose = lambda: rt.cur
++    out, _ = drive(rt, 6.0, 0.0, permit=object())
++    assert out == (0.35, 0, 0) and calls["inhibit"] == 0
++
++
++def test_no_pose_while_walking_is_logged_not_stopped():
++    rt, log, calls = stub(lambda: None)
++    out, _ = drive(rt, 3.0, 0.25)
++    assert out == (0.35, 0, 0) and any(k == "push_guard_blind" for k, _ in log) and calls["inhibit"] == 0
++
++
++def test_broken_check_stops_only_while_moving():
++    def boom():
++        raise RuntimeError("x")
++    rt, log, calls = stub(boom)
++    assert OperatorRuntime._push_stop(rt, 1.0, (0.0, 0.0, 0.0)) == (0.0, 0.0, 0.0) and calls["inhibit"] == 0
++    assert OperatorRuntime._push_stop(rt, 1.05, (0.35, 0.0, 0.0)) == (0.0, 0.0, 0.0) and calls["inhibit"] == 1
++    assert rt.pushed["why"].startswith("push_check_error")
