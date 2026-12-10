@@ -13,6 +13,7 @@ that one FSM id, waits, and prints the FSM id before and after. A timeout (3104)
 worse). Not imported by the runtime; no model, planner or navigation can call it. Nothing here has been run on the robot: the FSM ids differ between
 the C++ and the Python SDK (Start 500 vs 200) and what each does on this firmware is unverified: run `read` first, with the robot standing, then see
 docs/STAND_UP_PLAN.md for the test order. Needs unitree_sdk2py (the robot's Python SDK).
+Opus review 2026-12-10: for a stand-up from the floor use the vendor REMOTE procedure instead (docs/STAND_UP_PLAN.md section 6); this script has no Damp step, no orientation check, only checks SONIC on this machine, and the Python client's service name (`loco`) may differ from the C++ one (`sport`). The Dex3 hands add a damage risk in lying/squat starts.
 Have the vendor remote in your hand with its damping combination known; keep people 2 m away.
 """
 from __future__ import annotations
