@@ -43,6 +43,8 @@ Nothing here has been run. No robot was touched. Status tags: READ = read in cod
 * Runtime: a posture check that blocks motion commands unless standing (from the IMU and pelvis height) plus a status line.
 * Isaac: the vendor controller is not in the simulator, so S2-S4 cannot be rehearsed there; a SONIC-only squat/kneel and tracking test is possible but does not test the vendor commands.
 
-## 5. Open questions for you
-* Is a stand-up from the floor needed for the demo, or only a recovery after a fall? (It decides whether S4 matters before Friday.)
-* May I write `vendor_posture.py` now (nothing runs until you approve each step)?
+## 5. Your answers (2026-12-10) and what follows
+* Stand-up from the FLOOR is needed (yes); recovery after a fall maybe; and the motions from standing too (read as: sit down / squat from standing, and stand up again; if you meant something else, say so).
+* So S2 (squat -> stand), S3 (stand -> sit -> stand) and S4 (lying -> stand) are all in scope, in that order. There is no vendor "lie down" command in either SDK (only Lie2StandUp): getting the robot onto the floor for S4 is done by hand with two people (or damping from a sit), never by a command.
+* `deploy/scripts/vendor_posture.py` is written (dry run by default, `--go` plus a typed word to send, refuses while the SONIC deploy runs, prints the FSM id before and after, `read` only reads). It has NOT been run on the robot and the Python SDK has no getter methods, so `read` calls the getter APIs directly (UNVERIFIED that the firmware answers). First use: `read` with the robot standing, you present.
+* Still missing: the runtime posture check (refuse motion unless standing under SONIC) and the way back from the vendor service to SONIC (the SONIC deploy releases the vendor mode itself at start-up, so after a vendor stand-up the normal SONIC start should work; UNVERIFIED).
