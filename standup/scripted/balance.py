@@ -62,11 +62,21 @@ E_REF = np.array([0.0, 0.0])
 ANKLE_P = [4, 10]
 ANKLE_R = [5, 11]
 HIP_P = [0, 6]
+KNEE = [3, 9]
+ROLL_CAP = 0.25     # rad: largest knee change of the leg-length roll term (hip and ankle pitch take half each)
 
 
 class Balancer:
-    def __init__(self, kx=6.0, kv=1.2, ky=3.0, kvy=0.6, max_shift=0.5, dt=0.02, com_pelvis=None, e_ref=None, hip_k=0.0, ki=0.0, bias=None):
+    def __init__(self, kx=6.0, kv=1.2, ky=3.0, kvy=0.6, max_shift=0.5, dt=0.02, com_pelvis=None, e_ref=None, hip_k=0.0, ki=0.0, bias=None,
+                 k_roll=0.0, k_roll_d=0.0):
         self.kx, self.kv, self.ky, self.kvy, self.max_shift, self.dt = kx, kv, ky, kvy, max_shift, dt
+        # Leg-length roll term (off at 0): in a deep squat the ankle roll has almost no lateral authority, and the PD sag of the
+        # more loaded leg tips the pelvis further onto it (2026-12-11 robot runs 235553 / 000639: left hip 0.35 rad behind at 69 Nm,
+        # right leg unloading, side fall). Lengthen the leg on the low side and shorten the other: knee -/+ s, hip and ankle
+        # pitch +/- s/2 each (keeps hip+knee+ankle pitch, so the soles stay parallel to the pelvis).
+        self.k_roll, self.k_roll_d = k_roll, k_roll_d
+        self.prev_roll = None
+        self.roll_rate = 0.0
         self.com_b = COM_PELVIS if com_pelvis is None else np.asarray(com_pelvis)
         self.e_ref = E_REF if e_ref is None else np.asarray(e_ref)
         self.hip_k = hip_k
@@ -104,4 +114,22 @@ class Balancer:
         d[ANKLE_R] = sr
         if self.hip_k:
             d[HIP_P] = np.clip(self.hip_k * sp, -self.max_shift, self.max_shift)
+        if self.k_roll or self.k_roll_d:
+            d += self.roll_offsets(quat)
         return d, e
+
+    def roll_offsets(self, quat):
+        """29-vector of leg-length offsets from the pelvis roll (positive roll = left side up) and its filtered rate."""
+        R = quat_to_rot(quat)
+        roll = math.atan2(R[2, 1], R[2, 2])
+        if self.prev_roll is not None:
+            self.roll_rate = 0.6 * self.roll_rate + 0.4 * (roll - self.prev_roll) / self.dt
+        self.prev_roll = roll
+        s = float(np.clip(self.k_roll * roll + self.k_roll_d * self.roll_rate, -ROLL_CAP, ROLL_CAP))
+        d = np.zeros(29)
+        for side, sg in ((0, 1.0), (1, -1.0)):   # left: roll < 0 (left side low) -> knee extends; right: the opposite
+            dk = sg * s
+            d[KNEE[side]] += dk
+            d[HIP_P[side]] -= dk / 2
+            d[ANKLE_P[side]] -= dk / 2
+        return d

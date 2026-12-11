@@ -1,0 +1,484 @@
+[0;36m
+╔══════════════════════════════════════════════════════════════════════╗
+║                         G1 DEPLOY LAUNCHER                           ║
+╚══════════════════════════════════════════════════════════════════════╝
+[0m
+[0;34m[Interface Resolution][0m
+Requested mode: real
+Resolved interface: [0;32menP8p1s0[0m
+Environment type:   [0;32mreal[0m
+
+[0;34m[Step 1/4][0m Checking prerequisites...
+
+Checking required model files...
+[0;32m✅ Found: policy/release/model_decoder.onnx[0m
+[0;32m✅ Found: policy/release/model_encoder.onnx[0m
+[0;32m✅ Found: policy/release/observation_config.yaml[0m
+[0;32m✅ Found: planner/target_vel/V2/planner_sonic.onnx[0m
+[0;32m✅ Found: reference/example/[0m
+
+[0;34m[Step 2/4][0m Checking/Installing dependencies...
+[0;32m✅ just is already installed[0m
+[0;32m✅ All essential tools are installed[0m
+
+[0;34m[Step 3/4][0m Setting up environment and building...
+Sourcing environment setup...
+🔧 Setting up G1 Deploy environment...
+🚀 Setting Jetson to max performance...
+✅ ONNX Runtime found at: /opt/onnxruntime
+🔍 Detected: ubuntu on aarch64, using library path: /usr/lib/aarch64-linux-gnu
+⚠️  ROS2 not found in common locations:
+   /opt/ros/<distro>
+   /usr/local/ros/<distro>
+   /home/unitree/ros2_ws/install/<distro>
+   Install ROS2 system-wide for ROS2InputHandler support
+   Building will continue without ROS2InputHandler
+✅ FastRTPS production profile configured
+✅ TensorRT environment configured
+🤖 Jetson system detected - setting up DLA library paths for runtime
+   📁 Added DLA library path to current session (runtime + build-time)
+   ℹ️  Your executable should now be able to find DLA libraries at runtime
+🔧 Setting up CUDA environment...
+✅ CUDA toolkit found at: /usr/local/cuda
+   Added to PATH: /usr/local/cuda/bin
+   Added CUDA libraries to LD_LIBRARY_PATH
+   ✅ Added CUDA aarch64-linux libraries (includes libcudla for TensorRT DLA support)
+✅ Using CUDA libraries from toolkit (prioritized over system runtime libs)
+✅ Git LFS configured
+
+🔍 Verifying essential tools:
+✅ cmake: /usr/bin/cmake
+✅ clang: /usr/bin/clang
+✅ just: /usr/local/bin/just
+✅ git: /usr/bin/git
+
+🎉 Environment setup complete!
+
+📝 You can now run:
+   just build    # Build the project
+   just --list   # See all available commands
+
+Building the project...
+Configuring the build system...
+-- C++ Compiler: /usr/bin/c++
+-- C++ Compiler ID: GNU
+-- C++ Compiler Version: 11.4.0
+-- 🎯 Using CUDAToolkit_ROOT from environment: /usr/local/cuda
+-- 🔍 Using CUDA_HOME from environment: /usr/local/cuda
+-- ✅ CUDA Toolkit found: version 12.6.68
+--    CUDA Root: /usr/local/cuda
+--    CUDA Libraries: /usr/local/cuda/lib64
+--    🚀 CUDA 12.6+ detected - enabling optimized features
+-- Current system architecture: aarch64
+-- Importing: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddsc.so
+-- Importing: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddscxx.so
+-- Unitree SDK library found at: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/thirdparty/unitree_sdk2/lib/aarch64/libunitree_sdk2.a
+-- Importing: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/thirdparty/unitree_sdk2/lib/aarch64/libunitree_sdk2.a
+-- blah = /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/../../cmake
+-- ROS2 disabled (HAS_ROS2 unset or 0)
+-- ✅ msgpack found at: /usr/include
+-- ✅ ARM64 detected - enabling DLA (cudla) support
+--    Using CUDA library path: /usr/local/cuda/targets/aarch64-linux/lib
+--    Using CUDLA library: -lcudla
+-- ✅ ZMQ support enabled for main executable
+-- ✅ Added zmq_pose_subscriber_test (ZMQ found)
+-- ✅ Added zmq_python_sender_test (ZMQ found)
+-- ROS2 not found - building without ROS2InputHandler support
+-- Configuring done
+-- Generating done
+-- Build files have been written to: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/build
+Building the project...
+Consolidate compiler generated dependencies of target freq_test
+Consolidate compiler generated dependencies of target zmq_python_sender_test
+Consolidate compiler generated dependencies of target TRTInference
+Consolidate compiler generated dependencies of target zmq_pose_subscriber_test
+Consolidate compiler generated dependencies of target g1_deploy_shared
+Consolidate compiler generated dependencies of target audio_thread
+Consolidate compiler generated dependencies of target gtest
+[ 13%] Built target freq_test
+[ 13%] Built target TRTInference
+[ 20%] Built target zmq_python_sender_test
+[ 26%] Built target zmq_pose_subscriber_test
+[ 46%] Built target g1_deploy_shared
+[ 53%] Built target audio_thread
+[ 60%] Built target gtest
+Consolidate compiler generated dependencies of target gtest_main
+Consolidate compiler generated dependencies of target gmock
+Consolidate compiler generated dependencies of target g1_deploy_onnx_ref
+[ 73%] Built target gmock
+[ 73%] Built target gtest_main
+Consolidate compiler generated dependencies of target gmock_main
+[ 80%] Built target g1_deploy_onnx_ref
+[ 86%] Built target gmock_main
+Consolidate compiler generated dependencies of target run_tests
+[100%] Built target run_tests
+
+[0;34m[Step 4/4][0m Ready to deploy!
+
+[0;36m═══════════════════════════════════════════════════════════════════════[0m
+[0;36m                         DEPLOYMENT CONFIGURATION                       [0m
+[0;36m═══════════════════════════════════════════════════════════════════════[0m
+
+  Environment:        [0;32mreal[0m
+  Network Interface:  [0;32menP8p1s0[0m
+  Decoder Model:      [0;32mpolicy/release/model_decoder.onnx[0m
+  Encoder Model:      [0;32mpolicy/release/model_encoder.onnx[0m
+  Motion Data:        [0;32mreference/example/[0m
+  Obs Config:         [0;32mpolicy/release/observation_config.yaml[0m
+  Planner:            [0;32mplanner/target_vel/V2/planner_sonic.onnx[0m
+  Input Type:         [0;32mzmq_manager[0m
+  Output Type:        [0;32mall[0m
+  ZMQ Host:           [0;32m127.0.0.1[0m
+
+[0;36m═══════════════════════════════════════════════════════════════════════[0m
+
+[1;33mThe following command will be executed:[0m
+
+[0;34mjust run g1_deploy_onnx_ref enP8p1s0 policy/release/model_decoder.onnx reference/example/ \033[0m
+[0;34m    --obs-config policy/release/observation_config.yaml \033[0m
+[0;34m    --encoder-file policy/release/model_encoder.onnx \033[0m
+[0;34m    --planner-file planner/target_vel/V2/planner_sonic.onnx \033[0m
+[0;34m    --input-type zmq_manager \033[0m
+[0;34m    --output-type all \033[0m
+[0;34m    --zmq-host 127.0.0.1[0m
+
+[0;36m═══════════════════════════════════════════════════════════════════════[0m
+
+[1;33m⚠️  WARNING: This will start the REAL robot control system![0m
+
+[0;32mProceed with deployment? [Y/n]: [0m
+[0;32m🚀 Starting deployment...[0m
+
+[DEBUG] Program starting...
+[DEBUG] Arguments validated...
+[INFO] Using observation config: policy/release/observation_config.yaml
+[INFO] Using encoder file: policy/release/model_encoder.onnx
+[INFO] Using planner file: planner/target_vel/V2/planner_sonic.onnx
+[INFO] Using input type: zmq_manager
+[INFO] Using output type: all
+[DEBUG] Creating G1Deploy object...
+[standing-start] config: SONIC_START_GATE_FILE=/tmp/sonic_gate SONIC_STANDING_START_RAMP_S=0.5 SONIC_START_GATE_TIMEOUT_S=(unset)
+[standing-start] mode: standing start, INIT ramp 0.500000 s, gated
+G1 type: 5
+Reading motion data from CSV files in: reference/example/
+Found 13 motion folders
+✓ Loaded neutral_kick_R_001__A543 (165 timesteps)
+✓ Loaded tired_one_leg_jumping_R_001__A359_M (500 timesteps)
+✓ Loaded walking_quip_360_R_002__A428_M (455 timesteps)
+✓ Loaded tired_forward_lunge_R_001__A359_M (810 timesteps)
+✓ Loaded forward_lunge_R_001__A359_M (399 timesteps)
+✓ Loaded squat_001__A359 (424 timesteps)
+✓ Loaded dance_in_da_party_001__A464 (497 timesteps)
+✓ Loaded tired_one_leg_jumping_R_001__A359 (500 timesteps)
+✓ Loaded macarena_001__A545 (1375 timesteps)
+✓ Loaded walking_quip_360_R_002__A428 (455 timesteps)
+✓ Loaded dance_in_da_party_001__A464_M (497 timesteps)
+✓ Loaded neutral_kick_R_001__A543_M (165 timesteps)
+✓ Loaded macarena_001__A545_M (1375 timesteps)
+✓ Motion data loaded successfully!
+Started with motion: neutral_kick_R_001__A543 (paused at frame 0)
+Loading policy model...
+hash value in file 408536f955573826fe44f92ef5cb6dc6d235a591f3ab58fb351cde7ea556b359
+hash of onnx/gpu type 408536f955573826fe44f92ef5cb6dc6d235a591f3ab58fb351cde7ea556b359
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: Loaded engine size: 38 MiB
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MemUsageChange] TensorRT-managed allocation in IExecutionContext creation: CPU +0, GPU +0, now: CPU 0, GPU 38 (MiB)
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: obs_dict [1, 994]. 994 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: OUTPUT Tensor: action [1, 29]. 29 elements of type FLOAT
+✓ Successfully converted ONNX to TRT: policy/release/policy_model_decoder.trt
+✓ Policy engine initialized successfully!
+  Model: policy/release/model_decoder.onnx
+  Input dimension: 994
+  Action dimension: 29
+  Input tensor: obs_dict
+  Output tensor: action
+  Precision: FP32
+Capturing control policy CUDA graph...
+✓ Control policy CUDA graph captured successfully!
+✓ Policy model loaded successfully!
+Loading observation configuration...
+Using observation config file: policy/release/observation_config.yaml
+Parsing observation config file: policy/release/observation_config.yaml
+Found observations section at line 5
+  Parsed observation: token_state -> enabled
+  Parsed observation: his_base_angular_velocity_10frame_step1 -> enabled
+  Parsed observation: his_body_joint_positions_10frame_step1 -> enabled
+  Parsed observation: his_body_joint_velocities_10frame_step1 -> enabled
+  Parsed observation: his_last_actions_10frame_step1 -> enabled
+  Parsed observation: his_gravity_dir_10frame_step1 -> enabled
+Found encoder section at line 25
+  Encoder dimension: 64
+  Encoder use_fp16: false
+  Found encoder_observations subsection
+    Encoder obs: encoder_mode_4 -> enabled
+    Encoder obs: motion_joint_positions_10frame_step5 -> enabled
+    Encoder obs: motion_joint_velocities_10frame_step5 -> enabled
+    Encoder obs: motion_root_z_position_10frame_step5 -> enabled
+    Encoder obs: motion_root_z_position -> enabled
+    Encoder obs: motion_anchor_orientation -> enabled
+    Encoder obs: motion_anchor_orientation_10frame_step5 -> enabled
+    Encoder obs: motion_joint_positions_lowerbody_10frame_step5 -> enabled
+    Encoder obs: motion_joint_velocities_lowerbody_10frame_step5 -> enabled
+    Encoder obs: vr_3point_local_target -> enabled
+    Encoder obs: vr_3point_local_orn_target -> enabled
+    Encoder obs: smpl_joints_10frame_step1 -> enabled
+    Encoder obs: smpl_anchor_orientation_10frame_step1 -> enabled
+    Encoder obs: motion_joint_positions_wrists_10frame_step1 -> enabled
+  Found encoder_modes subsection (after encoder_observations)
+    Found mode: g1
+      Mode ID: 0
+      Found required_observations for mode g1
+        - encoder_mode_4
+        - motion_joint_positions_10frame_step5
+        - motion_joint_velocities_10frame_step5
+        - motion_anchor_orientation_10frame_step5
+    Saved mode 'g1' with 4 observations
+    Found mode: teleop
+      Mode ID: 1
+      Found required_observations for mode teleop
+        - encoder_mode_4
+        - motion_joint_positions_lowerbody_10frame_step5
+        - motion_joint_velocities_lowerbody_10frame_step5
+        - vr_3point_local_target
+        - vr_3point_local_orn_target
+        - motion_anchor_orientation
+    Saved mode 'teleop' with 6 observations
+    Found mode: smpl
+      Mode ID: 2
+      Found required_observations for mode smpl
+        - encoder_mode_4
+        - smpl_joints_10frame_step1
+        - smpl_anchor_orientation_10frame_step1
+        - motion_joint_positions_wrists_10frame_step1
+    Saved mode 'smpl' with 4 observations
+✓ Token state observation validated with encoder configuration
+Successfully parsed 6 observations
+Encoder config found with 14 input observations
+✓ Token state buffer initialized (size: 64)
+Initializing encoder...
+Loading encoder model...
+hash value in file 12a9bdc152b6cb90eea7f26a6e71e68b718da4a58bba5e5b02a6b47b86b951f6
+hash of onnx/gpu type 12a9bdc152b6cb90eea7f26a6e71e68b718da4a58bba5e5b02a6b47b86b951f6
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: Loaded engine size: 47 MiB
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Running engine with multi stream info
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Number of aux streams is 2
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Number of total worker streams is 3
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MS] The main stream provided by execute/enqueue calls is the first worker stream
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MemUsageChange] TensorRT-managed allocation in IExecutionContext creation: CPU +0, GPU +0, now: CPU 0, GPU 85 (MiB)
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: obs_dict [1, 1762]. 1762 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: OUTPUT Tensor: encoded_tokens [1, 64]. 64 elements of type FLOAT
+✓ Encoder initialized successfully!
+  Model: policy/release/model_encoder.onnx
+  Input dimension: 1762
+  Token dimension: 64
+  Input tensor: obs_dict
+  Output tensor: encoded_tokens
+Capturing encoder CUDA graph...
+✓ Encoder CUDA graph captured successfully!
+✓ Encoder model loaded successfully!
+Setting encode_mode for 13 loaded reference motions...
+  Motion 'neutral_kick_R_001__A543' encode_mode set to: 0
+  Motion 'tired_one_leg_jumping_R_001__A359_M' encode_mode set to: 0
+  Motion 'walking_quip_360_R_002__A428_M' encode_mode set to: 0
+  Motion 'tired_forward_lunge_R_001__A359_M' encode_mode set to: 0
+  Motion 'forward_lunge_R_001__A359_M' encode_mode set to: 0
+  Motion 'squat_001__A359' encode_mode set to: 0
+  Motion 'dance_in_da_party_001__A464' encode_mode set to: 0
+  Motion 'tired_one_leg_jumping_R_001__A359' encode_mode set to: 0
+  Motion 'macarena_001__A545' encode_mode set to: 0
+  Motion 'walking_quip_360_R_002__A428' encode_mode set to: 0
+  Motion 'dance_in_da_party_001__A464_M' encode_mode set to: 0
+  Motion 'neutral_kick_R_001__A543_M' encode_mode set to: 0
+  Motion 'macarena_001__A545_M' encode_mode set to: 0
+Planner motion encode_mode set to: 0
+LocalMotionPlannerBase constructor
+config_.version: 2
+config_.motion_look_ahead_steps: 2
+config_.default_height: 0.78874
+config_.initial_random_seed: 1234
+Available modes number: 27
+Initialize Engine...
+hash value in file 602dd9a0a972d77bada0c574f5988bb0322de7aeb35ba47649f5e538452a6563
+hash of onnx/gpu type 602dd9a0a972d77bada0c574f5988bb0322de7aeb35ba47649f5e538452a6563
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: Loaded engine size: 710 MiB
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Running engine with multi stream info
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Number of aux streams is 1
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Number of total worker streams is 2
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MS] The main stream provided by execute/enqueue calls is the first worker stream
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(35)]: [MemUsageChange] TensorRT-managed allocation in IExecutionContext creation: CPU +0, GPU +1, now: CPU 0, GPU 793 (MiB)
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: context_mujoco_qpos [1, 4, 36]. 144 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: target_vel [1]. 1 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: mode [1]. 1 elements of type INT64
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: movement_direction [1, 3]. 3 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: facing_direction [1, 3]. 3 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: random_seed [1]. 1 elements of type INT64
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: has_specific_target [1, 1]. 1 elements of type INT64
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: specific_target_positions [1, 4, 3]. 12 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: specific_target_headings [1, 4]. 4 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: allowed_pred_num_tokens [1, 11]. 11 elements of type INT64
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: height [1]. 1 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: OUTPUT Tensor: mujoco_qpos [1, 64, 36]. 2304 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/src/TRTInference/InferenceEngine.cpp(476)]: OUTPUT Tensor: num_pred_frames [1]. 1 elements of type INT32
+✓ Successfully converted ONNX to TRT: planner/target_vel/V2/planner_planner_sonic.trt
+Input tensors:
+  allowed_pred_num_tokens 1 11 int64
+  context_mujoco_qpos 1 4 36 float
+  facing_direction 1 3 float
+  has_specific_target 1 1 int64
+  height 1 float
+  mode 1 int64
+  movement_direction 1 3 float
+  random_seed 1 int64
+  specific_target_headings 1 4 float
+  specific_target_positions 1 4 3 float
+  target_vel 1 float
+Output tensors:
+  mujoco_qpos 1 64 36 float
+  num_pred_frames 1 int32
+✓ TensorRT planner model loaded successfully!
+Initializing encoder observations...
+✓ Initialized 14 encoder observations (total dim: 1762)
+
+=== Observation Configuration ===
+Active policy observations (runtime order):
+  1. token_state (64D) [offset: 0]
+  2. his_base_angular_velocity_10frame_step1 (30D) [offset: 64]
+  3. his_body_joint_positions_10frame_step1 (290D) [offset: 94]
+  4. his_body_joint_velocities_10frame_step1 (290D) [offset: 384]
+  5. his_last_actions_10frame_step1 (290D) [offset: 674]
+  6. his_gravity_dir_10frame_step1 (30D) [offset: 964]
+
+Policy Summary:
+  Total dimension: 994
+  Model dimension: 994
+  ✓ Dimension match: Configuration is valid!
+
+--- Encoder Observations ---
+  1. encoder_mode_4 (4D) [offset: 0]
+  2. motion_joint_positions_10frame_step5 (290D) [offset: 4]
+  3. motion_joint_velocities_10frame_step5 (290D) [offset: 294]
+  4. motion_root_z_position_10frame_step5 (10D) [offset: 584]
+  5. motion_root_z_position (1D) [offset: 594]
+  6. motion_anchor_orientation (6D) [offset: 595]
+  7. motion_anchor_orientation_10frame_step5 (60D) [offset: 601]
+  8. motion_joint_positions_lowerbody_10frame_step5 (120D) [offset: 661]
+  9. motion_joint_velocities_lowerbody_10frame_step5 (120D) [offset: 781]
+  10. vr_3point_local_target (9D) [offset: 901]
+  11. vr_3point_local_orn_target (12D) [offset: 910]
+  12. smpl_joints_10frame_step1 (720D) [offset: 922]
+  13. smpl_anchor_orientation_10frame_step1 (60D) [offset: 1642]
+  14. motion_joint_positions_wrists_10frame_step1 (60D) [offset: 1702]
+
+Encoder Summary:
+  Total dimension: 1762
+  Model dimension: 1762
+  ✓ Dimension match: Encoder configuration is valid!
+================================
+
+[ZMQEndpointInterface] Connected to 127.0.0.1:5556 topic='pose'
+[ZMQEndpointInterface] Press ENTER to toggle between loaded motions and ZMQ stream
+[ZMQManager] Initialized (default: PLANNER mode)
+  - Host: 127.0.0.1:5556
+  - Command topic: 'command' (start/stop/mode)
+    Format: { start: bool, stop: bool, planner: bool }
+  - Planner topic: 'planner' (movement)
+  - Pose topic: 'pose' (streamed motion)
+Initialized ZMQ manager
+  Host: 127.0.0.1:5556
+  Pose topic: pose
+  Command topic: command
+  Planner topic: planner
+  Conflate: disabled
+  Initial encoder mode: 0
+[INFO] Initial VR 3-point compliance: [0.5, 0.5, 0]
+[INFO] Initial hand max close ratio: 1 (1.0 = full closure allowed, 0.2 = limited)
+[INFO] Keyboard controls: g/h = left hand +/- 0.1, b/v = right hand +/- 0.1 (range: 0.01-0.5)
+[INFO] Keyboard controls: x/c = hand max close ratio +/- 0.1 (range: 0.2-1.0)
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Compliance control: DISABLED                                               │
+│  Policy does not observe 'vr_3point_compliance'.                            │
+│  Keyboard controls (g/h/b/v) will be ignored for this policy.               │
+│  To enable, use a compliance-aware policy that observes it natively.        │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Initializing realtime debug socket
+Binding to port: 5557 and topic: g1_debug
+[INFO] Realtime debug socket bound to port: 5557
+[ZMQ Output DEBUG] ZMQOutputHandler initialized with topics: 'g1_debug' (combined state+viz), 'robot_config' (config)
+Initialized ZMQ output interface
+[ZMQ Output] Robot config cached (10 fields, 346 bytes)
+Total output interfaces initialized: 1
+[start-gate] loaded; NO rt/lowcmd until /tmp/sonic_gate is touched AFTER this line
+[start-gate] pose-ok
+[start-gate] still waiting for /tmp/sonic_gate
+[start-gate] still waiting for /tmp/sonic_gate
+[start-gate] pose-bad: joint 22 is 1.003962 rad from default (limit 1.0)
+[start-gate] pose-ok
+[start-gate] pose-bad: joint 15 is 1.000606 rad from default (limit 1.0)
+[start-gate] pose-ok
+[start-gate] pose-bad: joint 0 is 1.000227 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 1.519283 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.051668 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.146187 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.159857 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.158433 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.183011 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 9 is 2.200601 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.036618 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 3 is 1.953528 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 1.838300 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 1.721274 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 1.413993 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 1.163826 rad from default (limit 1.0)
+[start-gate] pose-ok
+[start-gate] still waiting for /tmp/sonic_gate
+[standing-start] pose captured, largest distance from default 0.071031 rad (joint 5): INIT ramp 0.5 s from these angles
+[start-gate] open: control threads started
+[DEBUG] G1Deploy object created successfully!
+[ZMQManager] Planner enabled
+Initializing planner...
+Setting planner_motion encode mode to 0
+Replanning with mode: IDLE, target_height: -1, target_vel: -1, movement: [0, 0, 0], facing: [1, 0, 0]
+[ZMQManager] Waiting for planner to be initialized
+Planner Init timing - Model: 13436us, Extract: 12us
+Planner initialized
+Planner initialized successfully!
+Planner() no data in planner_motion_, returning. If control loop is started, this should only happen once when planner is initialized. If control loop is not started, this should keep returning until control loop is started.
+[ZMQManager] Waiting for planner to be initialized
+Planner() no data in planner_motion_, returning. If control loop is started, this should only happen once when planner is initialized. If control loop is not started, this should keep returning until control loop is started.
+[ZMQManager] Waiting for planner to be initialized
+Planner() no data in planner_motion_, returning. If control loop is started, this should only happen once when planner is initialized. If control loop is not started, this should keep returning until control loop is started.
+[ZMQManager] Waiting for planner to be initialized
+Init Done
+[Control] DEBUG: operator_state.start=true, transitioning to CONTROL state
+Reset heading state to -0.78274, 0.0179996, 0.0178567, 0.621832
+Reset delta heading to 0
+Reset init reference data root rotation to current frame: 0.703444, -0.01908, 0.013102, 0.710374
+**********************************************************
+Reference motion name: neutral_kick_R_001__A543
+**********************************************************
+[Mode Filter] Switched to mode 'g1' (ID=0) with 4 required observations
+Planner() no data in planner_motion_, returning. If control loop is started, this should only happen once when planner is initialized. If control loop is not started, this should keep returning until control loop is started.
+[ZMQManager] Waiting for planner to be initialized
+[ZMQManager] motion name is planner_motion
+Reset heading state to -0.783183, 0.0169467, 0.016418, 0.621343
+Reset delta heading to 0
+Reset init reference data root rotation to current frame: 0.999961, -0.00179731, -0.00859555, -1.54496e-05
+**********************************************************
+Reference motion name: planner_motion
+**********************************************************
+Loop timing - LowState age: 2.176ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.232ms, Obs: 1104us, Policy: 543us, Obs 2 Motor Command: 1648us, Post processing: 25us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 1.743ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.816ms, Obs: 1066us, Policy: 533us, Obs 2 Motor Command: 1600us, Post processing: 21us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 1.716ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.795ms, Obs: 1087us, Policy: 536us, Obs 2 Motor Command: 1624us, Post processing: 20us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 2.208ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.314ms, Obs: 1075us, Policy: 534us, Obs 2 Motor Command: 1609us, Post processing: 18us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 2.107ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.179ms, Obs: 1133us, Policy: 546us, Obs 2 Motor Command: 1680us, Post processing: 26us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 1.828ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.894ms, Obs: 1095us, Policy: 530us, Obs 2 Motor Command: 1625us, Post processing: 22us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 2.475ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.568ms, Obs: 1091us, Policy: 536us, Obs 2 Motor Command: 1627us, Post processing: 19us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 2.238ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.312ms, Obs: 1079us, Policy: 533us, Obs 2 Motor Command: 1612us, Post processing: 23us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 1.769ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.845ms, Obs: 1088us, Policy: 540us, Obs 2 Motor Command: 1628us, Post processing: 21us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 1.757ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.831ms, Obs: 1087us, Policy: 547us, Obs 2 Motor Command: 1634us, Post processing: 20us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 2.365ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.444ms, Obs: 1077us, Policy: 540us, Obs 2 Motor Command: 1618us, Post processing: 22us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 2.186ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.265ms, Obs: 1094us, Policy: 544us, Obs 2 Motor Command: 1639us, Post processing: 22us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+Loop timing - LowState age: 1.66ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.742ms, Obs: 1066us, Policy: 532us, Obs 2 Motor Command: 1599us, Post processing: 16us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1
+[ZMQManager] Planner timeout (1005ms) - reset to IDLE and cleared buffer
+Loop timing - LowState age: 2.436ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.518ms, Obs: 1067us, Policy: 539us, Obs 2 Motor Command: 1606us, Post processing: 21us, Planner - Gather Input: 0us, Model: 0us, Convert50Hz: 0us, Total: 0us | HandCloseRatio: 1

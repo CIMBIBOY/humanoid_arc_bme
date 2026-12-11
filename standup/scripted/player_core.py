@@ -75,6 +75,9 @@ def validate(tr, kp_max=None, kd_max=None, need_envelope=False):
     for k in ("kx", "kv", "ky", "kvy") + (("hip_k",) if "hip_k" in tr else ()):
         if not (0 <= float(tr[k]) <= 40):
             p.append(f"balancer gain {k} outside 0..40")
+    for k, hi in (("k_roll", 6.0), ("k_roll_d", 1.0)):     # leg-length roll term: a negative gain destabilises (sim: 0/20)
+        if k in tr and not (0 <= float(tr[k]) <= hi):
+            p.append(f"roll gain {k} outside 0..{hi:g}")
     st = np.asarray(tr["bal"]) > 0
     if int(tr.get("retry_max", 0)) > 0:   # rows up to the end of the retry window are allowed to have no tilt limit
         st[:int(tr["retry_row"]) + RETRY_WIN + 1] = False
@@ -98,7 +101,9 @@ class Player:
         self.tr = traj
         self.bal = Balancer(kx=float(traj["kx"]), kv=float(traj["kv"]), ky=float(traj["ky"]), kvy=float(traj["kvy"]),
                             max_shift=min(float(traj["max_shift"]), MAX_SHIFT_CAP), dt=traj["dt"],
-                            hip_k=float(traj["hip_k"]) if "hip_k" in traj else 0.0)
+                            hip_k=float(traj["hip_k"]) if "hip_k" in traj else 0.0,
+                            k_roll=float(traj["k_roll"]) if "k_roll" in traj else 0.0,          # leg-length roll term (balance.py);
+                            k_roll_d=float(traj["k_roll_d"]) if "k_roll_d" in traj else 0.0)    # files without the keys: off
         self.prev_cmd = None
         self.freeze_i = None
         self.bad_ticks = 0
