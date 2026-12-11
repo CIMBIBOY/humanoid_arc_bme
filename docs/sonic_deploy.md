@@ -6,7 +6,7 @@ sends walking commands. Four commands do everything; their settings live in one 
 ```
 sonic --deploy   start the SONIC deploy (the policy) in tmux
 sonic --ui       start lidar + DLIO + the web client in tmux, print the address
-sonic --off      leave developer mode (the robot returns to the vendor's own control)
+sonic devoff     leave developer mode (the robot returns to the vendor's own control); same as `sonic --off`
 sonic --stop     stop the web client and the lidar container
 sonic --send     copy run logs to the engineering PC
 sonic --status   what is running and which vendor mode the robot is in
@@ -33,6 +33,17 @@ Options: `--dry-run` (print what would happen), `--yes` (skip questions), `--con
 The speed slider is a **fraction of the forward cap** in the limits file (`config/g1_limits_today.yaml`: 0.5 m/s). 80 % = 0.40 m/s.
 The robot **does not step below 0.3 m/s** (slow-walk planner), so below ~60 % it just stands: the label turns red and the header's
 "sending" field says "below 0.3: idle". The turn slider is a fraction of the turn cap (0.5 rad/s). The planner also logs what it sent.
+
+## Lidar tilt correction
+Every scan is levelled with the pelvis IMU and waist joints before the guard, 3D view and map see it (`G1_LEVEL=0 sonic --ui` turns it off).
+The run log gets a `lidar_level` line each second: torso tilt, floor slope before and after, and the guard's nearest forward points.
+**Not yet checked on real scans.** Check on the robot standing: in the 3D view a box ahead stays ahead and the floor stays unflagged.
+
+## SONIC modes (page: Drive panel, Joystick tab)
+All planner modes of the deploy are listed (walking, styled gaits, postures, floor gaits, boxing). **Only slow walk has been run on this robot.**
+Any other mode: Joystick tab only, a typed `MODE <NAME>` confirmation, only while standing; arm, disarm and STOP go back to slow walk.
+**Walk** (starts at 0.8 m/s) raises the forward limit to 1.0 m/s only while it is selected; it needs the obstacle guard, which stops it about 1.6 m short.
+Run and the 0.7 m/s modes stay disabled by the 0.5 m/s limit. STOP in a posture makes the robot stand up. Lying and crawling may damage the Dex3 hands.
 
 ## What `config/sonic.yaml` switches
 | key | meaning |
@@ -67,7 +78,7 @@ without lidar, logging off).
 | symptom | cause / fix |
 |---|---|
 | W does nothing, "sending" says "below 0.3: idle" | speed slider too low (< 60 %). |
-| W does nothing, obstacle chip says blocked | something within the corridor (0.7 m wide, 0.4-3 m ahead): clear it. Do not switch the guard off to "make it work". |
+| W does nothing, obstacle chip says blocked | something within the corridor (0.5 m wide, 0.4-3 m ahead): clear it. Do not switch the guard off to "make it work". |
 | Armed, then disarmed after seconds | deadman: the page's tab was hidden/old tab with an old token open, or the loop was slow. One tab, in front. |
 | "No control loop" | runtime loop < 45 Hz: turn `ui.mapping` off. |
 | Lidar never comes up | wait ~1 min after power-on; check the cable (192.168.123.120). The runtime refuses to start without it when the guard is on. |

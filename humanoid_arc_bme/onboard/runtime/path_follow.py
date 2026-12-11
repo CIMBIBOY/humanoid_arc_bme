@@ -30,6 +30,7 @@ GOAL_LIMITS = {"v_fwd_max": 0.35, "v_back_max": 0.33, "v_min": 0.31, "wz_max": 0
 TUNE = {"align_enter": 0.8, "rotate_min_angle": 1.3, "corner_radius": 0.5,
         "min_lookahead": 0.3, "max_lookahead": 0.9, "slow_radius": 0.9,     # pure pursuit: aim point distance; turn radius below which it slows
         "walk_floor": False,                                                  # never ask for a forward speed the robot would not step at
+        "start_speed": 0.0,                                                   # a walk starts at this speed, not from zero (0 = off; G1_WALK_START=1 -> 0.3)
         "predict_s": 0.4}                                                     # steer from where the robot will be after its response delay
 GOAL_SPEED_MAX = 0.5
 
@@ -48,6 +49,22 @@ def set_goal_speed(vx_limit: float = GOAL_SPEED_MAX, wz_limit: float = GOAL_SPEE
     return v
 
 
+def set_goal_turn(wz: float, wz_limit: float = 0.5) -> float:
+    """Fastest turn toward a goal (rad/s), 0.2 .. 0.5, never above the operator limits file. Call after set_goal_speed (which resets it)."""
+    GOAL_LIMITS["wz_max"] = max(0.2, min(0.5, float(wz), float(wz_limit)))
+    return GOAL_LIMITS["wz_max"]
+
+
+def set_walk_floor(on: bool) -> bool:
+    TUNE["walk_floor"] = bool(on)
+    return TUNE["walk_floor"]
+
+
+def goal_walk_settings() -> dict:
+    return {"speed": round(GOAL_LIMITS["v_fwd_max"], 3), "turn": round(GOAL_LIMITS["wz_max"], 3), "walk_floor": bool(TUNE["walk_floor"]),
+            "speed_min": round(GOAL_LIMITS["v_min"] + 0.01, 3), "speed_max": GOAL_SPEED_MAX, "turn_min": 0.2, "turn_max": 0.5}
+
+
 def set_steer_delay(env: str | None = None) -> float:
     """How far ahead click-to-go steers (s): 0.4, or G1_STEER_DELAY (0 .. 0.6; 0 = off). Unreadable -> off."""
     raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "0.4"
@@ -61,6 +78,10 @@ def set_steer_delay(env: str | None = None) -> float:
 
 set_goal_speed()
 set_steer_delay()
+if os.environ.get("G1_WALK_START") == "1":
+    TUNE["start_speed"] = 0.3           # skip the ramp from zero (the robot does not step below 0.3 m/s)
+if os.environ.get("G1_WALK_FLOOR") == "1":
+    TUNE["walk_floor"] = True           # keep walking through turns instead of slowing below 0.3 m/s
 if os.environ.get("G1_MESSAGE_HOLD") == "1":
     TUNE["slow_radius"] = 0.45          # hold the speed through gentle turns: every speed change is a new walking message
 GOAL_START_S = 60.0                      # a goal not started within this is dropped
@@ -172,6 +193,7 @@ class NavSessionAdapter:
                                                         regulated_min_radius=TUNE["slow_radius"]), limits=NavLimits(**GOAL_LIMITS),
                             use_imu_yaw=False,
                             config=FollowerConfig(align_enter=TUNE["align_enter"], align_exit=0.15, blocked_timeout_s=60.0, v_creep=slow))
+        self.s.follower.shaper.v_start = TUNE["start_speed"]
         self.s.external_pose(*fix)
         if walking:                                       # keep walking through a replan instead of ramping up from zero again
             self.s.follower.shaper.vx, self.s.follower.shaper.wz, self.s.follower._last_t = old.shaper.vx, old.shaper.wz, old._last_t
@@ -324,6 +346,8 @@ class NavSessionAdapter:
         against dead reckoning in a different frame)."""
         if not self.has_external_pose:
             raise PermissionError("no localizer pose yet (DLIO not running): a map goal cannot be followed")
+        self.gen += 1                    # a route planned or running before this call is void; the old map goal's path must not shadow this one
+        self.goal_path = None
         now = self.clock() if now is None else now
         p = self.s.odom.pose(now)
         pts = [[p.x, p.y]] + [[float(g[0]), float(g[1])] for g in goals]

@@ -42,7 +42,8 @@ def test_snapshot_omits_points_when_unchanged_and_limits_to_nearest():
     mv.update_pose(Pose((0, 0, 0)), 1.0)
     full = mv.snapshot(max_points=10)
     assert len(full["pts"]) == 30
-    assert max(full["pts"][0::3]) * 0.1 <= 3.0                   # the 10 nearest, not an arbitrary 10
+    xs = [v * 0.1 for v in full["pts"][0::3]]
+    assert sum(x <= 3.0 for x in xs) >= 5 and max(xs) > 3.0      # half the nearest, half spread over the rest
     assert "pts" not in mv.snapshot(since_version=full["version"])
     mv.clear()
     assert mv.snapshot(since_version=full["version"])["pts"] == []

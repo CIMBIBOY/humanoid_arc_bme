@@ -28,7 +28,7 @@ obstacle:                      # the runtime's obstacle stage, shared by EVERY d
   source: lidar                 # none = no sensor: forward capped to the S1 limit, reverse blocked. lidar = Livox corridor guard
                                # (needs lidar.enabled: true; a silent lidar then STOPS the robot). Switch to lidar once the lidar
                                # mount and extrinsics are verified and the guard stops the robot at a wall on the gantry.
-  half_width: 0.35             # m, corridor around the travel direction (body width 0.45 + margin)  UNMEASURED
+  half_width: 0.25             # m, half the corridor around the travel direction: 0.50 m total (body 0.40 + 5 cm each side; operator 2026-12-11)  UNMEASURED
   z_min: 0.2                   # m above the ground: ignore the floor (a 2 deg tilt error is 0.1 m at 3 m)
   z_max: 1.1                   # m above the ground: the lidar (1.24 m) looks down, so anything above ~1.1 m is the ceiling/own body
   min_range: 0.4               # m: closer returns are the robot's own body and arms

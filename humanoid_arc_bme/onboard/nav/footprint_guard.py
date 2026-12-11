@@ -57,6 +57,10 @@ class FootprintConfig:
     memory: bool = True               # needs pose_fn
     free_frames: int = 3              # floor seen in a cell with nothing on it in this many updates: forgotten
     memory_keepout_m: float = 0.30    # cells closer than this to the body axis are not remembered (own-limb leaks)
+    lidar_origin: tuple = (0.0, 0.0, 1.24)        # where each sensor looks from (body frame, waist at zero): for "seen through" below
+    depth_origin: tuple = (0.054, 0.018, 1.254)
+    see_bin_deg: float = 1.5          # direction bin; a cell is seen through when EVERY return in its direction is farther than the cell ...
+    see_margin_m: float = 0.15        # ... by this much
     forget_m: float = 4.0             # cells this far from the robot are dropped
     pose_jump_m: float = 0.2          # a larger step between two updates: localisation jumped
     pose_jump_rad: float = 0.25       # the same for the heading
@@ -128,6 +132,34 @@ def corridor_distance(cells: np.ndarray, direction: int, cfg: FootprintConfig) -
         return math.inf, None
     i = np.nonzero(m)[0][int(np.argmin(ax[m]))]
     return float(max(0.0, ax[i] - 0.5 * cfg.cell_m)), cells[i]
+
+
+def _polar(p: np.ndarray, origin: np.ndarray, bin_deg: float):
+    d = p - origin
+    r = np.sqrt(np.einsum("ij,ij->i", d, d))
+    az = np.floor(np.degrees(np.arctan2(d[:, 1], d[:, 0])) / bin_deg).astype(np.int64)
+    el = np.floor(np.degrees(np.arcsin(np.clip(d[:, 2] / np.maximum(r, 1e-9), -1.0, 1.0))) / bin_deg).astype(np.int64)
+    return az * 100000 + el, r
+
+
+def ray_index(origin: np.ndarray, points: np.ndarray, bin_deg: float) -> tuple:
+    """(direction keys sorted, nearest return distance per direction) of one sensor's scan."""
+    key, r = _polar(points, origin, bin_deg)
+    order = np.argsort(key, kind="stable")
+    key, r = key[order], r[order]
+    first = np.flatnonzero(np.r_[True, np.diff(key) != 0])
+    return key[first], np.minimum.reduceat(r, first)
+
+
+def seen_through(cells_xyz: np.ndarray, origin: np.ndarray, index: tuple, bin_deg: float, margin: float) -> np.ndarray:
+    """For each point of `cells_xyz`: True when the sensor at `origin` has returns in that direction and all of them are farther away,
+    i.e. its rays went through the spot. No return there, or one at or before the spot (an object, or something in the way) = False."""
+    keys, near = index
+    if not len(cells_xyz) or not len(keys):
+        return np.zeros(len(cells_xyz), bool)
+    ck, cr = _polar(cells_xyz, origin, bin_deg)
+    i = np.minimum(np.searchsorted(keys, ck), len(keys) - 1)
+    return (keys[i] == ck) & (near[i] > cr + margin)
 
 
 class FootprintGuard:
@@ -209,9 +241,11 @@ class FootprintGuard:
         key = tuple(f.stamp for _n, f in frames)
         if key == self._key:
             return
+        t_work = time.perf_counter()
+        ages = {name: round(1000 * (self.clock() - f.stamp)) for name, f in frames}      # input age when the work starts (ms)
         waist = [float(joints[n]) for n in WAIST_JOINTS]
         body = self._body.update(joints, c.pelvis_height_m, self.clock())
-        clouds, owns, floors, seen_floor = [], [], {}, []
+        clouds, owns, floors, seen_floor, views = [], [], {}, [], []
         for name, f in frames:
             p = np.asarray(f.points, float).reshape(-1, 3)
             p = p[np.isfinite(p).all(axis=1)]
@@ -221,14 +255,18 @@ class FootprintGuard:
             p = p[np.hypot(p[:, 0], p[:, 1]) <= c.max_range + 0.5]
             own = body.mask(p)
             owns.append(p[own])
+            origin = waist_correct(np.array([c.lidar_origin if name == "lidar" else c.depth_origin], float), waist, c.pelvis_height_m)
+            origin = gravity_align(origin, float(att[0]), float(att[1]))[0]
+            everything = gravity_align(p, float(att[0]), float(att[1]))     # the robot's own body blocks the view too
             p = gravity_align(p[~own], float(att[0]), float(att[1]))
             if c.floor_plane:                                             # per sensor: their mounts are calibrated separately
                 fa, fb, fz = floor_plane(p, c)
-                p = p.copy()
-                p[:, 2] -= fa * p[:, 0] + fb * p[:, 1] + fz
+                level = lambda a: a - np.stack([np.zeros(len(a)), np.zeros(len(a)), fa * a[:, 0] + fb * a[:, 1] + fz], axis=1)
             else:
                 fz = floor_height(p, c)
-                p = p - np.array([0.0, 0.0, fz])
+                level = lambda a: a - np.array([0.0, 0.0, fz])
+            p = level(p)
+            views.append((level(origin[None, :])[0], level(everything)))    # what this sensor saw through (frees memory cells)
             floor = p[np.abs(p[:, 2]) < c.z_min]
             if len(floor) < c.min_points // 4 and int((p[:, 2] >= c.z_min).sum()) < c.min_points:
                 return self._fail(f"{name}: blind (neither floor nor surfaces seen)")
@@ -238,14 +276,15 @@ class FootprintGuard:
         p = np.vstack(clouds)
         cells = obstacle_cells(p, 0.0, c)
         if c.memory:
-            cells = self._remember(cells, np.vstack(seen_floor), pose)
+            cells = self._remember(cells, np.vstack(seen_floor), pose, views)
             self._pose = pose
         self._points, self._own, self._cells = p, np.vstack(owns), cells
         self._stamp, self._key = min(key), key
         self.info = {"reason": "ok", "floor_z": floors, "own_returns": int(len(self._own)), "cells": int(len(cells)),
                      "remembered": int(len(self._mem))}
+        self.info.update(input_age_ms=ages, update_ms=round(1000 * (time.perf_counter() - t_work)))
 
-    def _remember(self, now_cells: np.ndarray, floor_pts: np.ndarray, pose) -> np.ndarray:
+    def _remember(self, now_cells: np.ndarray, floor_pts: np.ndarray, pose, views=()) -> np.ndarray:
         """Merge this update into the odom memory, drop cells now seen free or far away; returns all cells in the body frame."""
         c = self.cfg
         x, y, yaw = pose
@@ -257,7 +296,17 @@ class FootprintGuard:
             fw = floor_pts[:, :2] @ R.T + (x, y)
             mk = _cell_keys(mem[:, :2], res)
             again = np.isin(mk, _cell_keys(odom_now, res))
-            seen_free = np.isin(mk, _cell_keys(fw, res)) & ~again
+            seen_free = np.isin(mk, _cell_keys(fw, res))
+            # or the rays went through it, at its top AND half way down (a table top gone, legs still there, is not "free")
+            body = (mem[:, :2] - (x, y)) @ R
+            top = np.c_[body, mem[:, 2]]
+            mid = np.c_[body, np.maximum(0.5 * mem[:, 2], c.z_min)]
+            through_top = through_mid = np.zeros(len(mem), bool)
+            for origin, pts in views:
+                index = ray_index(origin, pts, c.see_bin_deg)
+                through_top = through_top | seen_through(top, origin, index, c.see_bin_deg, c.see_margin_m)
+                through_mid = through_mid | seen_through(mid, origin, index, c.see_bin_deg, c.see_margin_m)
+            seen_free = (seen_free | (through_top & through_mid)) & ~again
             mem[:, 3] = np.where(again, 0, mem[:, 3] + seen_free)             # an unobserved cell keeps its count: sparse scans
             mem = mem[(mem[:, 3] < c.free_frames) & (np.hypot(mem[:, 0] - x, mem[:, 1] - y) <= c.forget_m)]
         keep = np.hypot(now_cells[:, 0], now_cells[:, 1]) > c.memory_keepout_m
@@ -383,8 +432,10 @@ class DepthPoints:
         self._frame = None
         self.error: str | None = None
         self._stop = threading.Event()
+        self._thread = None
         if start:
-            threading.Thread(target=self._run, daemon=True, name="footprint-depth").start()
+            self._thread = threading.Thread(target=self._run, daemon=True, name="footprint-depth")
+            self._thread.start()
 
     def capture(self) -> None:
         """Read one frame (blocks as long as the camera does)."""
@@ -411,3 +462,5 @@ class DepthPoints:
 
     def close(self) -> None:
         self._stop.set()
+        if self._thread is not None:
+            self._thread.join(6.0)          # the camera must not be closed under a thread still reading it (a frame wait is at most 5 s)

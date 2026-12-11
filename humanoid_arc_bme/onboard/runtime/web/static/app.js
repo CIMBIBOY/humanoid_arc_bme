@@ -218,7 +218,7 @@
     }
     if (document.activeElement !== sel) sel.value = s.controller;
     sel.disabled = armed; $("armbtn").disabled = armed || sup.stop_latched; $("disarmbtn").disabled = !armed;
-    $("resetbtn").disabled = !sup.stop_latched;
+    $("resetbtn").disabled = !sup.stop_latched && !(s.controller_status && s.controller_status.fault);
     const pf = $("preflight"); pf.innerHTML = "";
     for (const c of s.preflight) {
       const e = li("", c.status); const sp = document.createElement("span"); sp.className = "s"; sp.textContent = c.status.toUpperCase();
@@ -318,11 +318,10 @@
   const heightColors = Array.from({ length: 12 }, (_, i) => `hsl(${240 - i * 22}, 85%, 55%)`);
   // ---- 3D view: orbit camera (drag = orbit, wheel = zoom, click = place goal on the floor), plain canvas-2D perspective projection
   let camYaw = Math.PI + 0.0, camPitch = 0.75, camDist = 6;           // looking at the robot from behind and above
-  const FLOOR_BELOW_BASE = 0.834;                                      // DLIO base (torso) -> floor: pelvis 0.78 + 0.054
   function camState() {
     const w = mapEl.width, h = mapEl.height, pose = mapData && mapData.pose;
     if (pose && $("mapfollow").checked) mapCenter = [pose.x, pose.y];
-    const zc = pose ? pose.z - FLOOR_BELOW_BASE : 0;
+    const zc = 0;                                                      // the map is ground-referenced (mapview level_floor)
     const T = [mapCenter[0], mapCenter[1], zc + 0.4];
     const yaw = (pose && $("mapfollow").checked ? pose.yaw : 0) + camYaw;
     const cp = Math.cos(camPitch), C = [T[0] + camDist * cp * Math.cos(yaw), T[1] + camDist * cp * Math.sin(yaw), T[2] + camDist * Math.sin(camPitch)];
@@ -362,7 +361,7 @@
     for (const g of grid) line3(g, "#1d242b", 1);
     drawCost(zf);                                                       // on the floor, under the points
     // points: nearest last (painter's order), size grows as they get close
-    const n = mapPts.length / 3, order = [], px = [], py = [], pd = [], pb = [];
+    const n = $("ptson").checked ? mapPts.length / 3 : 0, order = [], px = [], py = [], pd = [], pb = [];
     for (let i = 0; i < n; i++) {
       const x = mapPts[3 * i] * mapVoxel, y = mapPts[3 * i + 1] * mapVoxel, z = mapPts[3 * i + 2] * mapVoxel;
       const p = proj(x, y, z); if (!p || p[0] < -8 || p[0] > w + 8 || p[1] < -8 || p[1] > h + 8) continue;
@@ -408,8 +407,8 @@
     scanBusy = false;
     drawMap();
   }
-  setInterval(pollScan, 500);
-  const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : "clear");
+  setInterval(pollScan, 1000);
+  const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : (scan && scan.stale ? "NO READING" : "clear"));
   function showScanInfo() {
     if (!scan || !scan.scan) { $("scaninfo").textContent = "no lidar scan yet"; return; }
     const z = scan.zone, ob = status && status.obstacle;
@@ -447,6 +446,7 @@
       for (const [x, y] of lo.slice(0, 4)) wl([[x, y, z0.z_min], [x, y, z0.z_max]]);
     }
     const dot = (arr, col, size) => { mctx.fillStyle = col; for (const h of arr || []) { const w = W(h[0] / 100, h[1] / 100, h[2] / 100), q = proj(w[0], w[1], w[2]); if (q) mctx.fillRect(q[0] - size / 2, q[1] - size / 2, size, size); } };
+    if (scan.cells) dot(scan.cells.flat(), "#ffa500", 3);                           // depth guard: every cell it treats as an obstacle (remembered ones too)
     dot(scan.ignored_near, "#e879f9", 4);                                           // returns inside min_range: ignored by the guard
     for (const g of [scan.fwd, scan.rear]) if (g) dot(g.hits, "#ff6b6b", 5);        // returns in the zone
     for (const g of [scan.fwd, scan.rear]) {
@@ -454,7 +454,7 @@
       dot(g.used, "#ffffff", 9); dot(g.used, "#ff1f1f", 6);                          // the returns the reading is made of
       const u = g.used[g.used.length - 1], w = W(u[0] / 100, u[1] / 100, u[2] / 100), a = W(0.2, 0, u[2] / 100), q = proj(w[0], w[1], w[2]);
       line3([a, w], "#ff1f1f", 2, [4, 4]);
-      if (q) { mctx.fillStyle = "#ffffff"; mctx.font = "bold 13px system-ui"; mctx.fillText(g.distance.toFixed(2) + " m", q[0] + 8, q[1] - 8); }
+      if (q && g.distance !== null && g.distance !== undefined) { mctx.fillStyle = "#ffffff"; mctx.font = "bold 13px system-ui"; mctx.fillText(g.distance.toFixed(2) + " m", q[0] + 8, q[1] - 8); }
     }
   }
 
@@ -487,7 +487,7 @@
     if (!token || mapBusy || document.visibilityState !== "visible") return;
     mapBusy = true;
     try {
-      const r = await api("/api/map?since=" + mapVersion, undefined, 1500);
+      const r = await api("/api/map?since=" + mapVersion + ($("ptson").checked ? "" : "&pts=0"), undefined, 1500);
       if (r.status === 404) { $("mapinfo").textContent = "(no map: start serve with --autonomy and DLIO / the lidar running)"; mapData = null; }
       else if (r.ok) {
         mapData = r.data; mapVoxel = r.data.voxel;
@@ -538,6 +538,7 @@
     const r = await api("/api/obstacle/clear_memory", { confirm: "CLEAR MEMORY" });
     $("mapinfo").textContent = r.ok ? "obstacle memory cleared" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
   };
+  $("ptson").onchange = () => { mapVersion = -1; drawMap(); };
   $("mapclear").onclick = async () => { await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; };
   $("goalsend").onclick = async () => {
     if (!mapGoal) return;
@@ -560,6 +561,64 @@
     $("goalmsg").textContent = r.data && r.data.ok ? "goal cancelled" : "cancel failed"; $("goalcancel").disabled = true;
     mapGoal = null; $("goaltxt").textContent = "none"; $("goalsend").disabled = true; drawMap();
   };
+
+  // ------------------------------------------------------------ walking settings (SONIC mode, click-to-go speeds)
+  let walkEditing = false, walkModes = [];
+  function showWalk(w) {
+    const sel = $("wmode");
+    walkModes = w.modes;
+    if (!sel.options.length) {
+      for (const g of [...new Set(w.modes.map((m) => m.group))]) {
+        const og = document.createElement("optgroup"); og.label = g;
+        for (const m of w.modes.filter((x) => x.group === g)) {
+          const o = document.createElement("option"); o.value = m.id; o.disabled = !m.usable;
+          o.textContent = m.name + (m.usable ? "" : ` (needs ${m.min} m/s)`); og.appendChild(o);
+        }
+        sel.appendChild(og);
+      }
+    }
+    if (w.mode !== null) sel.value = String(w.mode);
+    const cur = w.modes.find((m) => m.id === w.mode);
+    $("wwarn").textContent = cur ? cur.warn : "";
+    $("wheightrow").hidden = !(cur && cur.height);
+    if (cur && cur.height) { $("wheight").value = w.height; $("wheightval").textContent = Number(w.height).toFixed(2) + " m"; }
+    for (const [id, v, lo, hi, unit] of [["wspeed", w.speed, w.speed_min, w.speed_max, "m/s"], ["wturn", w.turn, w.turn_min, w.turn_max, "rad/s"]]) {
+      $(id).min = lo; $(id).max = hi; $(id).value = v; $(id + "val").textContent = `${Number(v).toFixed(2)} ${unit} (max ${Number(hi).toFixed(2)})`;
+    }
+    $("wfloor").checked = w.walk_floor;
+    sel.disabled = !w.armed;
+    sel.title = w.armed ? "" : "arm first: arming goes back to slow walk";
+    const s = w.sending;
+    $("wnow").textContent = s ? `Now sending: ${s.mode === 0 ? "idle" : (w.modes.find((m) => m.id === s.mode) || {}).name + (s.speed > 0 ? " " + s.speed + " m/s" : "")}.` : "";
+  }
+  async function pollWalk() {
+    if (!token || walkEditing || document.visibilityState !== "visible" || document.activeElement === $("wmode")) return;
+    try { const r = await api("/api/walk", undefined, 1500); if (r.ok && !walkEditing) showWalk(r.data); } catch (e) { /* the link indicator handles it */ }
+  }
+  setInterval(pollWalk, 1000); setTimeout(pollWalk, 300);
+  async function setWalk(body) {
+    const nav = !("mode" in body || "height" in body), out = $(nav ? "navmsg" : "wmsg");
+    try {
+      const r = await api("/api/walk", body, 3000);
+      out.textContent = r.ok ? (nav ? "saved for the next goal" : "mode set") : "refused: " + ((r.data && (r.data.error || r.data.reason)) || "?");
+      if (r.ok) showWalk(r.data);
+    } catch (e) { out.textContent = "no answer"; }
+    walkEditing = false;
+  }
+  for (const id of ["wspeed", "wturn"]) {
+    $(id).oninput = () => { walkEditing = true; $(id + "val").textContent = Number($(id).value).toFixed(2); };
+    $(id).onchange = () => setWalk({ [id === "wspeed" ? "speed" : "turn"]: Number($(id).value) });
+  }
+  $("wmode").onchange = () => {
+    const m = walkModes.find((x) => x.id === Number($("wmode").value));
+    if (!m) return;
+    if (!m.confirm) { setWalk({ mode: m.id }); return; }
+    const typed = window.prompt(`${m.name.toUpperCase()}: NEVER RUN ON THIS ROBOT.\n${m.warn}\n${m.id === 2 ? "Forward limit rises to 1.0 m/s; set the speed slider to 80% or more. The guard stops it about 1.6 m short.\n" : ""}Robot on the rope, remote in hand.\nType ${m.confirm}`);
+    if (typed === m.confirm) setWalk({ mode: m.id, confirm: typed }); else { $("wmsg").textContent = "mode not changed"; $("wmode").blur(); }
+  };
+  $("wheight").oninput = () => { walkEditing = true; $("wheightval").textContent = Number($("wheight").value).toFixed(2) + " m"; };
+  $("wheight").onchange = () => setWalk({ height: Number($("wheight").value) });
+  $("wfloor").onchange = () => setWalk({ walk_floor: $("wfloor").checked });
 
   // ------------------------------------------------------------ resources
   const bars = $("cpubars");

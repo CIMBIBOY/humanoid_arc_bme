@@ -22,10 +22,10 @@ def write(tmp_path, cfg):
     return p
 
 
-def test_shipped_config_is_valid_and_has_the_guard_on_and_the_map_off():
+def test_shipped_config_is_valid_and_has_the_guard_on_and_the_map_on():
     cfg = sc.load(REPO / "config" / "sonic.yaml")
     out = sc.exports(cfg)
-    assert "SONIC_GUARD=1" in out and "SONIC_SENSORS=config/autonomy_lidar.yaml" in out and "G1_NO_MAP=1" in out
+    assert "SONIC_GUARD=1" in out and "SONIC_SENSORS=config/autonomy_footprint.yaml" in out and "G1_NO_MAP=0" in out
     assert cfg["logging"] == "always"
 
 

@@ -37,6 +37,7 @@ from .planner_hold import PlannerHold
 from ..api.safety import Limits, clamp_joint_targets
 from ..g1_layout import LEFT_HAND_JOINTS, RIGHT_HAND_JOINTS, UPPER_BODY_JOINTS
 from .controllers import Controller
+from .sonic_modes import BY_ID
 
 HEADER_SIZE = 1280  # zmq_planner_sender.py HEADER_SIZE; the deploy's ZMQPackedMessageSubscriber::HEADER_SIZE agrees
 
@@ -301,6 +302,7 @@ class GrootPlannerController(Controller):
         self.tx, self.period, self.step_deadline = transport, 1.0 / send_hz, float(step_deadline_s)
         self.enabled, self.select_planner, self.start_control = bool(enabled), select_planner, start_control
         self.allow_control_stop, self.walk_mode = allow_control_stop, walk_mode
+        self.default_mode, self.mode_height = walk_mode, 0.8          # arm / disarm / STOP return to default_mode (never arm into a special mode)
         self.min_walk_speed, self.move_eps, self.turn_eps = float(min_walk_speed), float(move_eps), float(turn_eps)
         self.clock = clock
         self.hold = PlannerHold(clock)             # G1_MESSAGE_HOLD=1 (planner_hold.py); off = no effect
@@ -362,6 +364,9 @@ class GrootPlannerController(Controller):
             self.hold.reset()
             self.last_planner = {"mode": posture[0], "movement": [0.0, 0.0, 0.0], "speed": -1.0}
             return self._message_builder(posture[0], (0.0, 0.0, 0.0), self._facing(), -1.0, posture[1], **self._optional())
+        special = BY_ID.get(self.walk_mode) if self.walk_mode != "auto" else None
+        if special is not None and special.id not in (MODE_SLOW_WALK, MODE_WALK):   # sonic_modes (Walking card): postures, floor gaits, styles
+            return self._special_msg(special, vx, vy, v)
         if self.wh_enabled:                               # hysteresis replaces the dead band: start at start_speed, continue to continue_speed
             was = self._walking
             walking = v >= (self.wh_continue if was else self.wh_start)
@@ -377,6 +382,9 @@ class GrootPlannerController(Controller):
             idle = not walking
         else:
             idle = v <= self.move_eps or v < self.min_walk_speed
+        if self.walk_mode == MODE_WALK and v < MODE_SPEED_RANGE[MODE_WALK][0]:
+            idle = True                                   # walk mode starts at 0.8 m/s: below it stand (never raised to 0.8; robot rule 2026-12-11)
+            self._walking = False
         if idle:
             held = self.hold.release()
             if held is not None and abs(self._cmd[2]) <= self.turn_eps:   # stopping: do not turn on the spot to a heading never sent
@@ -397,7 +405,7 @@ class GrootPlannerController(Controller):
         check_walk_mode(walk_mode, self._mode_limits, self._allow_walk_mode_2)
         if walk_mode == MODE_WALK and not self._allow_walk_mode_2:        # the live switch only: a config file is a deliberate choice
             raise ValueError("walk_mode 2 (SONIC WALK) sends at least 0.8 m/s even for a smaller command: set allow_walk_mode_2 explicitly")
-        self.walk_mode = walk_mode
+        self.walk_mode = self.default_mode = walk_mode   # the operator's base mode: arm / disarm return to it
         self._auto_mode, self._auto_since = MODE_SLOW_WALK, -math.inf
 
     def _mode_for(self, v: float) -> int:
@@ -419,6 +427,32 @@ class GrootPlannerController(Controller):
         last = self._last_send
         return now if not math.isfinite(last) else max(last + self.period, now - self.period + 1e-9)
 
+    def _special_msg(self, mode, vx: float, vy: float, v: float) -> bytes:
+        """A mode other than slow walk / walk (sonic_modes): postures hold, floor gaits keep their mode when released, styles walk."""
+        moving = mode.kind != "posture" and v > self.move_eps and v >= (mode.vmin or self.min_walk_speed)
+        if mode.kind == "walk" and not moving:
+            self.last_planner = {"mode": MODE_IDLE, "movement": [0.0, 0.0, 0.0], "speed": -1.0}
+            return self._message_builder(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
+        movement, speed = (0.0, 0.0, 0.0), -1.0
+        if moving:
+            h = self.yaw + math.atan2(vy, vx)
+            movement, speed = (math.cos(h), math.sin(h), 0.0), min(v, mode.vmax or v)
+        height = self.mode_height if mode.height is not None else -1.0
+        self.last_planner = {"mode": mode.id, "movement": [round(m, 3) for m in movement], "speed": round(speed, 3), "height": height}
+        return self._message_builder(mode.id, movement, self._facing(), speed, height, **self._optional())
+
+    def set_mode(self, mode_id: int, height: float | None = None) -> None:
+        """Walking card (operator_runtime.set_walk_settings checks confirmation, joystick tab, limits). Not the base mode: STOP / disarm /
+        re-arm return to default_mode."""
+        m = BY_ID[int(mode_id)]
+        with self._lock:
+            if m.height is not None:
+                lo, hi = m.height
+                self.mode_height = max(lo, min(hi, float(hi if height is None else height)))
+            self.walk_mode = m.id
+            self._walking = False
+            self.hold.reset()
+
     def _send_idle(self) -> None:
         if not self._synced:                              # HIGH-B: never armed in this process: never send a facing
             return
@@ -435,6 +469,7 @@ class GrootPlannerController(Controller):
         self._ub = self._ub_goal = None
         self._posture = None
         self._walking = False                             # LOW-1: walk hysteresis starts from standing again
+        self.walk_mode = self.default_mode                # disarm / STOP / fault: IDLE now, the base mode next time
         if not self._synced:                              # HIGH-B: never armed in this process: nothing to hold, send NOTHING (a STOP
             self._streaming, self._stand_hold = False, False     # before the first ARM must not turn the robot to a stale facing)
             self._idle_until = -math.inf
@@ -668,6 +703,7 @@ class GrootPlannerController(Controller):
             if err:
                 raise RuntimeError(err)
             self._fault, self._sat_since = None, None
+            self.walk_mode = self.default_mode            # never arm into a special mode
             self._arm_t = self._last_turn_t = now
             self._resync_budget, self._resync_t, self._turn_credit = 0.0, None, 0.0
             self._cmd, self._last_send, self._last_step = (0.0, 0.0, 0.0), -math.inf, now
@@ -792,6 +828,15 @@ class GrootPlannerController(Controller):
 
     def fault(self):
         return self._fault
+
+    def clear_fault(self) -> str | None:
+        """Operator action (Reset STOP, disarmed): forget a latched stall / sender fault so that arming can be tried again. Never while streaming.
+        Returns the fault that was cleared."""
+        with self._lock:
+            if self._streaming:
+                return None
+            old, self._fault = self._fault, None
+            return old
 
     def status(self):
         return {"message_hold": self.hold.enabled, "name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,

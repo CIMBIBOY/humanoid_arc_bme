@@ -3,7 +3,10 @@
 #
 #   sonic --deploy    start the SONIC deploy (the walking policy) in tmux window <session>:sonic
 #   sonic --ui        start lidar + DLIO + the web client (runtime) in tmux window <session>:runtime and print the address
-#   sonic --off       leave developer mode: give the robot back to the vendor's built-in control (SONIC must be stopped first)
+#   sonic heading     30 s standing still: does the localiser's heading hold?
+#   G1_DEPTH=1 sonic --ui   this run only: depth guard (G1_DEPTH=0: lidar guard; default from sonic.yaml)
+#   sonic stoptest    watches while you drive: how far and how fast the robot stops
+#   sonic devoff      (same as --off) leave developer mode: give the robot back to the vendor's built-in control (SONIC must be stopped first)
 #   sonic --stop      stop the web client and the lidar container (the deploy is stopped with `O` in its window)
 #   sonic --send [RUN...]  copy the latest (or the named) run folder(s) + consoles to send.target with scp
 #   sonic --status    deploy / containers / tmux windows / vendor mode
@@ -12,10 +15,13 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 RUNS="$HOME/g1_runs"
 CFG="$REPO/config/sonic.yaml"; DRY=0; YES=0; ACTION=""; ARGS=()
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --deploy|--ui|--off|--stop|--send|--status) ACTION="$1" ;;
+        devoff|--devoff) ACTION="--off" ;;
+        heading|--heading) ACTION="--heading" ;;
+        stoptest|--stoptest) ACTION="--stoptest" ;;
         --config) CFG="$2"; shift ;;
         --dry-run) DRY=1 ;;
         --yes|-y) YES=1 ;;
@@ -27,13 +33,15 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$ACTION" ] || { usage >&2; exit 2; }
 eval "$("$REPO/.venv/bin/python" "$REPO/deploy/sonic_tools/sonic_config.py" "$CFG")" || exit 2
+[ "${G1_DEPTH:-0}" = 1 ] && SONIC_GUARD=1 SONIC_GUARD_KIND=footprint SONIC_SENSORS=config/autonomy_footprint.yaml   # one run with the depth guard
+[ "${G1_DEPTH:-}" = 0 ] && [ "$SONIC_GUARD_KIND" = footprint ] && SONIC_GUARD_KIND=lidar SONIC_SENSORS=config/autonomy_lidar.yaml   # one run without the depth camera
 mkdir -p "$RUNS"
 TS="$(date +%Y%m%d_%H%M%S)"
 run() { if [ "$DRY" = 1 ]; then echo "+ $*"; else "$@"; fi; }
 deploy_running() { pgrep -f g1_deploy_onnx_ref >/dev/null 2>&1; }
 has_window() { tmux has-session -t "$SONIC_TMUX" 2>/dev/null && tmux list-windows -t "$SONIC_TMUX" -F '#W' | grep -qx "$1"; }
 # environment for the tmux window: tmux windows do NOT inherit this shell's variables when the tmux server already runs
-env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
+env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S G1_WALK_START G1_WALK_FLOOR G1_LEVEL; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
 open_window() {   # name, command
     if tmux has-session -t "$SONIC_TMUX" 2>/dev/null; then run tmux new-window -t "$SONIC_TMUX" -n "$1" "$2"
     else run tmux new-session -d -s "$SONIC_TMUX" -n "$1" "$2"; fi
@@ -45,6 +53,12 @@ vendor_tool() {   # runs deploy/sonic_tools/vendor_mode.py inside the g1_slam im
 }
 
 case "$ACTION" in
+--stoptest)
+    "$REPO/.venv/bin/python" "$REPO/deploy/sonic_tools/stop_test.py" "$(ls -t "$RUNS"/go_*.log | head -1)"
+    ;;
+--heading)
+    "$REPO/.venv/bin/python" "$REPO/deploy/sonic_tools/heading_check.py" "$(ls -t "$RUNS"/go_*.log | head -1)"
+    ;;
 --deploy)
     deploy_running && { echo "the SONIC deploy is already running (tmux window $SONIC_TMUX:sonic). Stop it with O there first."; exit 1; }
     has_window sonic && run tmux kill-window -t "$SONIC_TMUX:sonic"
@@ -82,7 +96,7 @@ case "$ACTION" in
     run vendor_tool select "$SONIC_VENDOR_MODE"
     ;;
 --stop)
-    run docker stop g1_runtime g1_slam 2>/dev/null || true
+    run docker stop -t 25 g1_runtime g1_slam 2>/dev/null || true
     has_window runtime && run tmux kill-window -t "$SONIC_TMUX:runtime" || true
     echo "web client and lidar container stopped. The SONIC deploy is NOT touched (O in its window)."
     ;;

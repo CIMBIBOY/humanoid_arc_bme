@@ -113,6 +113,7 @@ class CommandShaper:
         self.limits = limits
         self.vx = 0.0
         self.wz = 0.0
+        self.v_start = 0.0  # > 0: a forward request of at least this starts AT it, not ramped from below (the robot does not step there)
 
     def reset(self, vx: float = 0.0, wz: float = 0.0):
         self.vx, self.wz = vx, wz
@@ -137,6 +138,8 @@ class CommandShaper:
             vx, wz = self.saturate(vx, wz)
         if floor and L.wz_min > 0 and abs(vx) < 1e-6 and 0 < abs(wz) < L.wz_min:
             wz = math.copysign(L.wz_min, wz)
+        if 0 <= self.vx < self.v_start <= vx:
+            self.vx = self.v_start
         # ramps: speeding up uses a_max, slowing down (toward 0 or reversing) uses d_max
         dv = vx - self.vx
         lim = L.a_max if (abs(vx) > abs(self.vx) and vx * self.vx >= 0) else L.d_max

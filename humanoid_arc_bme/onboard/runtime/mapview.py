@@ -33,13 +33,39 @@ def unique_voxels(v: np.ndarray) -> np.ndarray:
     return np.stack([(key >> 42) - off, ((key >> 21) & m) - off, (key & m) - off], axis=1).astype(np.int32)
 
 
+def level_to_floor(p: np.ndarray, cell: float = 0.5) -> np.ndarray:
+    """Body-frame points (z up from the ground) with the floor plane found in this scan subtracted from z. Unchanged when no
+    trustworthy floor is found (too few cells, more than 8 degrees, or more than 0.2 m off)."""
+    m = (np.abs(p[:, 2]) < 0.3) & (np.hypot(p[:, 0], p[:, 1]) < 4.0)
+    q = p[m]
+    if len(q) < 100:
+        return p
+    key = np.floor(q[:, :2] / cell).astype(np.int64) @ np.array([1000, 1])
+    order = np.lexsort((q[:, 2], key))
+    low = q[order[np.r_[True, np.diff(key[order]) != 0]]]                       # the lowest point of every cell
+    use = np.abs(low[:, 2] - np.median(low[:, 2])) < 0.15
+    coef = None
+    for _ in range(4):
+        if use.sum() < 20:
+            return p
+        a = np.c_[low[use, :2], np.ones(use.sum())]
+        coef = np.linalg.lstsq(a, low[use, 2], rcond=None)[0]
+        use = np.abs(low[:, 2] - (low[:, :2] @ coef[:2] + coef[2])) < 0.06
+    if math.hypot(coef[0], coef[1]) > math.tan(math.radians(8.0)) or abs(coef[2]) > 0.2:
+        return p
+    out = p.copy()
+    out[:, 2] -= p[:, :2] @ coef[:2] + coef[2]
+    return out
+
+
 class MapView:
     def __init__(self, voxel: float = 0.10, max_voxels: int = 120000, max_range: float = 15.0, trail_step: float = 0.05,
-                 trail_max: int = 4000):
+                 trail_max: int = 4000, keep_s: float | None = None, level_floor: bool = False):
         if not (voxel > 0 and max_voxels >= 100 and max_range > 0 and trail_step > 0 and trail_max >= 10):
             raise ValueError("bad MapView parameters")
         self.voxel, self.max_voxels, self.max_range = float(voxel), int(max_voxels), float(max_range)
         self.trail_step, self.trail_max = float(trail_step), int(trail_max)
+        self.keep_s, self.level_floor, self._expired_at = keep_s, bool(level_floor), -math.inf
         self._lock = threading.Lock()
         self._vox: dict[tuple[int, int, int], float] = {}   # voxel index -> stamp last seen
         self._version = 0
@@ -68,11 +94,22 @@ class MapView:
         p = p[keep]
         if len(p) == 0:
             return 0
-        world = p @ pose.rotation_matrix().T + np.asarray(pose.position)
+        if self.level_floor:
+            # the scan's own floor becomes z = 0 and only the heading and position come from the localiser: its tilt and height errors
+            # (and the lidar mount's) painted far floor as obstacle (robot, 2026-12-11)
+            p = level_to_floor(p)
+            c, s = math.cos(pose.yaw()), math.sin(pose.yaw())
+            # NOT the localiser's height: it wanders (-0.2 .. +0.13 m on the robot), which stacked floors into obstacles
+            world = p @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]).T + np.array([pose.position[0], pose.position[1], 0.0])
+        else:
+            world = p @ pose.rotation_matrix().T + np.asarray(pose.position)
         idx = unique_voxels(np.floor(world / self.voxel).astype(np.int64))
         with self._lock:
             for ix, iy, iz in idx.tolist():
                 self._vox[(ix, iy, iz)] = stamp
+            if self.keep_s is not None and stamp - self._expired_at >= 1.0:    # a rolling picture: forget what was not seen lately
+                self._expired_at = stamp
+                self._vox = {k: t for k, t in self._vox.items() if stamp - t <= self.keep_s}
             if len(self._vox) > self.max_voxels:           # drop the oldest 10 %
                 cut = sorted(self._vox.values())[len(self._vox) // 10]
                 self._vox = {k: t for k, t in self._vox.items() if t > cut}
@@ -96,13 +133,13 @@ class MapView:
     # ---------------------------------------------------------------- reader (web thread)
     def snapshot(self, since_version: int = -1, radius: float = 12.0, max_points: int = 6000, trail_points: int = 600) -> dict:
         """JSON-friendly view. `pts` is a flat [ix, iy, iz, ...] list of voxel indices (multiply by `voxel` for metres, odom
-        frame), nearest to the robot first, at most `max_points`. If nothing changed since `since_version`, `pts` is omitted."""
+        frame), at most `max_points` (half the nearest ones, half an even sample of the rest within `radius`). If nothing changed since `since_version`, `pts` is omitted."""
         with self._lock:
             pose = dict(self._pose) if self._pose else None
             trail = list(self._trail)
             version, n = self._version, len(self._vox)
             arr = None
-            if version != since_version:
+            if version != since_version and max_points > 0:     # 0 = pose and trail only: listing the voxels holds the interpreter
                 if self._cache is None or self._cache[0] != version:
                     self._cache = (version, np.array(list(self._vox.keys()), dtype=np.int32).reshape(-1, 3))
                 arr = self._cache[1]
@@ -117,12 +154,19 @@ class MapView:
                 d = np.hypot(arr[:, 0] - c[0], arr[:, 1] - c[1])
                 near = np.flatnonzero(d <= radius / self.voxel)
                 if len(near) > max_points:
-                    near = near[np.argpartition(d[near], max_points)[:max_points]]
+                    # half the budget: the nearest points (detail around the robot); half: an even sample of all the rest, so the room
+                    # stays visible (nearest-only shrank the drawing to a ring around the robot as the map filled up)
+                    near = near[np.argsort(d[near], kind="stable")]
+                    close, rest = near[: max_points // 2], near[max_points // 2:]
+                    near = np.concatenate([close, rest[np.linspace(0, len(rest) - 1, max_points - len(close)).astype(int)]])
                 arr = arr[near]
             elif len(arr) > max_points:
                 arr = arr[:max_points]
             out["pts"] = arr.reshape(-1).tolist()
         return out
+
+
+TURNING_RAD_S, TURN_SETTLE_S = 0.2, 0.4
 
 
 class MapService:
@@ -134,6 +178,8 @@ class MapService:
         self.view, self.lidar, self.localizer, self.nav, self.nav_lock = view, lidar, localizer, nav, nav_lock
         self.period, self.clock = 1.0 / hz, clock
         self._last_scan = None
+        self._prev_yaw: tuple | None = None      # (stamp, yaw) of the previous estimate
+        self._turned_at = -math.inf
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_error = ""
@@ -156,7 +202,13 @@ class MapService:
                 else:
                     self.nav.external_pose(est.stamp, p.position[0], p.position[1], p.yaw())
                 self.pose_fixes += 1
+            if self._prev_yaw is not None and est.stamp > self._prev_yaw[0]:
+                if abs(math.remainder(est.pose.yaw() - self._prev_yaw[1], 2 * math.pi)) / (est.stamp - self._prev_yaw[0]) > TURNING_RAD_S:
+                    self._turned_at = est.stamp
+            self._prev_yaw = (est.stamp, est.pose.yaw())
             frame = self.lidar.latest() if self.lidar is not None else None
+            if est.stamp - self._turned_at < TURN_SETTLE_S:
+                return                           # while turning, scan and pose do not line up: walls smeared over free floor
             if (frame is not None and est.healthy and frame.stamp != self._last_scan
                     and abs(frame.stamp - est.stamp) <= MAX_SCAN_AGE_POSE_S):
                 self._last_scan = frame.stamp

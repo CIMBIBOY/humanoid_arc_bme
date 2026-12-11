@@ -43,6 +43,17 @@ AUTH_FAIL_PER_S = 5  # failed-auth requests per second per client IP
 CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
 
 
+def _finite(o):
+    """The same structure with every non-finite float replaced by None (JSON has no Infinity or NaN)."""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite(v) for v in o]
+    return o
+
+
 def png_from_frame(fr, max_width: int = 320) -> bytes:
     """CameraFrame (rgb8 / bgr8 / mono8) -> PNG bytes, downscaled by striding to <= max_width. Standard library only."""
     ch = {"rgb8": 3, "bgr8": 3, "mono8": 1}.get(fr.encoding)
@@ -144,7 +155,11 @@ class WebApp:
             return 400, "application/json", json.dumps({"error": f"{type(e).__name__}: {e}"}).encode()
 
     def _json(self, obj, code=200):
-        return code, "application/json", json.dumps(obj, default=str).encode()
+        try:
+            body = json.dumps(obj, default=str, allow_nan=False)
+        except ValueError:                       # an infinity or NaN (obstacle stage: "nothing in range") is not JSON: a browser cannot parse it
+            body = json.dumps(_finite(obj), default=str, allow_nan=False)
+        return code, "application/json", body.encode()
 
     def _route(self, method, path, query, p, client):
         rt = self.rt
@@ -178,12 +193,15 @@ class WebApp:
                     return self._json({"error": "no map", "available": False}, 404)
                 idx, stamps, pose = mv.arrays()
                 return self._json(costmap(idx, stamps, mv.voxel, None if pose is None else (pose["x"], pose["y"]), time.monotonic()))
+            if path == "/api/walk":
+                return self._json(rt.walk_settings())
             if path == "/api/map":
                 mv = getattr(rt, "mapview", None)
                 if mv is None:
                     return self._json({"error": "no map (start serve with --autonomy and a lidar/DLIO source)", "available": False}, 404)
                 snap = mv.snapshot(since_version=int((query.get("since") or ["-1"])[0]),
-                                   radius=min(30.0, float((query.get("radius") or ["12"])[0])))
+                                   radius=min(30.0, float((query.get("radius") or ["12"])[0])),
+                                   **({"max_points": 0} if (query.get("pts") or ["1"])[0] == "0" else {}))
                 snap["goal"] = getattr(rt.nav, "path_pts", None) if rt.nav is not None else None
                 snap["pose_fixes"] = getattr(getattr(rt, "mapsvc", None), "pose_fixes", 0)
                 return self._json(snap)
@@ -198,6 +216,8 @@ class WebApp:
                     return 404, "text/plain", b"no such log"
                 return 200, "application/octet-stream", (rt.runlog.dir / name).read_bytes()
             return 404, "text/plain", b"not found"
+        if path == "/api/walk":
+            return self._json(rt.set_walk_settings(p, client=client))
         if path == "/api/heartbeat":
             return self._json(rt.heartbeat(p, client=client))
         if path == "/api/obstacle/clear_memory":
@@ -238,6 +258,8 @@ class WebApp:
                 rt.nav.stop()
             rt._log_event("goal_cancelled", {})
             return self._json({"ok": True})
+        if path in ("/api/goto", "/api/waypoints") and getattr(rt.controller, "walk_mode", 1) != 1:
+            return self._json({"ok": False, "reason": "navigation needs slow walk: change the mode on the Walking card"}, 409)
         if path == "/api/goto":
             # A goal in the ODOM frame (the frame the map shows). Only STARTS a path: the robot still moves only while armed
             # and while the HOLD input is pressed. Refused until DLIO delivers a pose.

@@ -296,7 +296,7 @@ def build_operator(args, clock=time.monotonic):
         from .footprint_wiring import build_footprint_worker
 
         try:
-            worker, rt.footprint_closers = build_footprint_worker(rt, src, rt.autonomy_cfg, clock=clock)
+            worker, rt.footprint_closers = build_footprint_worker(rt, src, rt.autonomy_cfg, clock=clock, separate_process=True)
         except (RuntimeError, ValueError) as exc:
             raise SystemExit(f"obstacle guard (footprint) not started: {exc}")
         rt.obstacle.distance = worker
@@ -308,20 +308,44 @@ def build_operator(args, clock=time.monotonic):
             raise SystemExit("autonomy.yaml: obstacle.source is 'lidar' but lidar.enabled is false")
         from humanoid_arc_bme.onboard.nav.lidar_distance import LidarDistance
 
+        if os.environ.get("G1_LEVEL", "1") != "0":
+            from ..nav.tilt_level import TorsoLeveler
+
+            src.hub.lidar.leveler = rt.leveler = TorsoLeveler(clock)
         rt.obstacle.distance = LidarDistance(src.hub.lidar, clock=clock, **{k: v for k, v in oc.items() if k != "source"})
         rt.obstacle_info = None
+
+    # Someone moving the robot (nav/disturbance_guard): the odometry pose does not match the walking command -> zero and stand (inhibit).
+    # OFF unless G1_PUSH_GUARD=1: on Isaac click-to-go routes it still stops some walks that nobody touched (docs/ROBOT_MERGE_WEDNESDAY.md section 19).
+    # The pose carries DlioSource's own stamp (time.monotonic, the clock used here); the guard ignores a pose older than 0.3 s.
+    if src is not None and src.hub.localizer is not None and os.environ.get("G1_PUSH_GUARD", "0") == "1":
+        from humanoid_arc_bme.onboard.nav.disturbance_guard import DisturbanceGuard
+
+        _loc = src.hub.localizer
+
+        def _push_pose():
+            est = _loc.estimate(clock())
+            return None if est is None or not est.healthy else (est.pose.position[0], est.pose.position[1], est.pose.yaw(), est.stamp)
+
+        rt.push_guard, rt.push_pose = DisturbanceGuard(), _push_pose
+        print("push guard: ON (G1_PUSH_GUARD=1): walking that does not match the command stops the robot", flush=True)
+    else:
+        print("push guard: off (set G1_PUSH_GUARD=1 to turn on)", flush=True)
 
     rt.resources = ResourceMonitor()
     rt.mapview = rt.mapsvc = None
     if os.environ.get("G1_NO_MAP") == "1":      # the map is advisory; this frees CPU for the 50 Hz control loop
         pass
     elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
-        rt.mapview = MapView()
+        rt.mapview = MapView(keep_s=15.0, level_floor=True)     # a rolling 15 s picture, each scan levelled to its floor
         if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
             from .planner2d import connect
             connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
             rt.nav.lock = rt.lock
-            from humanoid_arc_bme.onboard.runtime.path_follow import set_goal_speed
+            from humanoid_arc_bme.onboard.runtime.path_follow import set_goal_speed, set_walk_floor
+
+            # on unless G1_WALK_FLOOR=0: below 0.3 m/s the robot stands, so a turn must not slow under it (page: Walking card)
+            set_walk_floor(os.environ.get("G1_WALK_FLOOR", "") != "0")
             print(f"click-to-go speed: {set_goal_speed(rt.sup.lim.vx_max, rt.sup.lim.wz_max):.2f} m/s", flush=True)
             if rt.sup.lim.vx_max < 0.32:
                 print("click-to-go WILL NOT WALK: the limits file allows less than the robot's walking speed (use g1_limits_today.yaml)", flush=True)
@@ -394,16 +418,23 @@ def serve(args) -> int:
         rt.sensors.spinner.start()
     if getattr(rt, "mapsvc", None) is not None:
         rt.mapsvc.start()
+    from .stall_trace import StallTracer
+
+    tracer = StallTracer(lambda: rt.ticks, rt._safe_log).start()      # names what ran when the loop stalls (run log: loop_stall)
     t_start = time.monotonic()
     try:
         while not done.wait(0.5):
             if args.seconds and time.monotonic() - t_start > args.seconds:
                 break
     finally:
+        tracer.close()
         if getattr(rt, "mapsvc", None) is not None:
             rt.mapsvc.close()
         for close in reversed(getattr(rt, "footprint_closers", ()) or ()):
-            close()
+            try:
+                close()
+            except Exception as e:  # noqa: BLE001 - one failed close must not skip the others, the disarm or the logs
+                print(f"shutdown: {type(e).__name__}: {e}")
         if rt.autonomy is not None:
             rt.autonomy.close()
         if getattr(rt, "sensors", None) is not None:
