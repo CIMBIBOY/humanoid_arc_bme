@@ -16,7 +16,8 @@ ui:
   limits: g1_limits_today.yaml   # file in config/: caps on forward / sideways / turn speed (NOT validated on the robot)
   bind: tailscale                # tailscale = only the Tailscale address (token still required), lan, or localhost
   slam: true                     # start the Livox driver + DLIO (container g1_slam). Needed for the obstacle guard and the map.
-  obstacle_guard: lidar          # lidar = lidar corridor guard (needs slam: true); footprint = lidar + depth camera + own-body mask + 2D memory
+  obstacle_guard: footprint      # default since 2026-12-11 (operator); G1_DEPTH=0 sonic --ui = lidar guard for one run.
+                                 # lidar = lidar corridor guard (needs slam: true); footprint = lidar + depth camera + own-body mask + 2D memory
                                  # (sees low objects; NEVER RUN ON THE ROBOT YET: needs the depth camera free); off = NOTHING stops the robot at an
                                  # obstacle except you (gantry + remote only). true / false still work (= lidar / off).
   mapping: true                  # map + costmap + click-to-go in the web client. REQUIRED for any goal (false = every goal is refused). Costs CPU:
