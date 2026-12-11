@@ -225,3 +225,45 @@ def test_stop_request_message_is_the_only_stop_the_starter_can_send():
     n = len(tp.sent)
     st.pump()
     assert not any(ss.decode(m)[1].get("start") for m in tp.sent[n:] if m.startswith(b"command"))      # start is cancelled
+
+
+# ---- S4: the gate is not touched while rt/lowstate had a gap (the deploy refuses a sample older than 50 ms and is then gone)
+def _with_gap(tr, t0, gap_s):
+    keep = ~((tr["t"] >= t0) & (tr["t"] < t0 + gap_s))
+    out = {k: (v[keep] if isinstance(v, np.ndarray) and len(v) == len(tr["t"]) else v) for k, v in tr.items()}
+    out["tick"] = np.arange(len(out["t"]))
+    return out
+
+
+def _gated(lay, tmp_path, tr, cls=None):
+    log = tmp_path / "gate.log"
+    log.write_text("loading models...\n")
+    (tmp_path / "gate.status").write_text("loaded\npose-ok\n")
+    link = (cls or DeployLink)(tr, log, [(0.2, CFG + MODE + LOADED)])
+    r = g.Runner(lay, ZeroPolicy(), link, live=True, verbose=False, gate_file=str(tmp_path / "gate"), sonic_log=str(log), starter=Starter())
+    r.run()
+    return r
+
+
+def test_s4_no_gap_touches_the_gate(lay, tmp_path):
+    assert _gated(lay, tmp_path, full_trace()).gate_t is not None
+
+
+def test_s4_one_stale_sample_before_the_gate_delays_it_and_is_then_forgotten(lay, tmp_path):
+    base = _gated(lay, tmp_path, full_trace())
+    tr = _with_gap(full_trace(), base.gate_t - 0.3, 0.06)         # 60 ms gap inside the hold window: would be refused by the deploy
+    d = tmp_path / "b"
+    d.mkdir()
+    r = _gated(lay, d, tr)
+    assert r.gate_t is not None and r.gate_t - base.gate_t >= 0.3 - 1e-6        # waited until the gap left the window
+    assert r.gate_t > base.gate_t and any("gap" in m and "gate not touched yet" in m for _t, m in r.events)
+    tr2 = _with_gap(full_trace(), base.gate_t - 0.3, 0.012)       # a 12 ms gap (normal jitter): no effect
+    d2 = tmp_path / "c"
+    d2.mkdir()
+    assert abs(_gated(lay, d2, tr2).gate_t - base.gate_t) < 0.05
+
+
+def test_s4_a_link_that_cannot_tell_does_not_block(lay, tmp_path):
+    class Blind(DeployLink):
+        max_gap_since = None
+    assert _gated(lay, tmp_path, full_trace(), cls=Blind).gate_t is not None

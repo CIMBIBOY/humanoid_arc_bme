@@ -341,3 +341,42 @@ def test_isaac_run_v9_rolled_failures_stay_damped(slay, quat):
     t1 = 2.0 + 543 * 0.02
     r, _, _ = srun(concat(lying(0, t1), segment(t1, 1.0, lq, q)), slay, traj)
     assert r.fault == "plan_deviation" and r.phase == "DAMP"
+
+
+# ---- S6: soft faults on the floor are noted within a finite budget (the plan's retry window keeps its chance); hard faults still damp
+def _floor_burst(slay, ms, field="dq", joint=3, value=40.0, reposition=None):
+    tr = concat(lying(0, 6.0))
+    m = (tr["t"] >= 3.0) & (tr["t"] < 3.0 + ms / 1000.0)
+    tr[field][m, joint] = value
+    lq = lying(0, 1.0)["q"][0]
+    return srun(tr, slay, make_traj(T=400, floor_rows=300, q_floor=lq), **({} if reposition is None else {"reposition": reposition}))
+
+
+def test_s6_short_velocity_burst_on_the_floor_is_noted_not_damped(slay):
+    r, link, _ = _floor_burst(slay, 200)                       # 10 ticks of an over-limit velocity on a lying robot
+    assert r.fault is None and any(why == "joint_velocity" for _t, why in r.notes)
+    assert not damped_after(link, 3.0)
+
+
+def test_s6_persistent_velocity_fault_on_the_floor_still_damps(slay):
+    r, link, _ = _floor_burst(slay, 800)                       # 40 ticks > the 25-tick budget
+    assert r.fault == "joint_velocity" and damped_after(link, 3.0)
+    assert min(damped_after(link, 3.0)) - 3.0 <= 0.6 + 1e-6    # damped when the budget runs out, not later
+
+
+def test_s6_hard_faults_are_never_softened(slay):
+    r, link, _ = _floor_burst(slay, 100, field="temp", joint=3, value=120.0)
+    assert r.fault is not None and damped_after(link, 3.0)
+
+
+def test_s6_upright_robot_is_not_covered_by_the_floor_budget(slay):
+    tr = concat(standing(0, 6.0))
+    m = (tr["t"] >= 3.0) & (tr["t"] < 3.2)
+    tr["dq"][m, 3] = 40.0
+    r, link, _ = srun(tr, slay, make_traj())
+    assert not damped_after(link, 3.0)                         # upright: noted only (never damp an upright robot), unchanged
+    assert r.floor_soft_fault(4.0, "joint_velocity") is False
+
+
+def test_s6_rl_runner_keeps_the_strict_table():
+    assert g.Runner.floor_soft_faults is False and gs.ScriptedRunner.floor_soft_faults is True

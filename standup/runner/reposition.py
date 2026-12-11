@@ -88,9 +88,9 @@ class RepositionCfg:
     tol_hard_rad: float = 0.35     # (arms rest on the floor and sag/press there, 0.15-0.2 rad at the shoulders at any gain). Both inside that envelope.
     dq_arrive: float = 0.25        # rad/s: all joints slower than this on arrival
     gain_ramp_s: float = 0.5       # gains from the reposition gains to the plan's row-0 gains with the target held at row 0
-    roll_abort_deg: float = 8.0
+    roll_abort_deg: float = 25.0   # measured (MuJoCo, 193 completed repositions): the body tilts 4 deg median, 13 deg p95, 19 deg max as limbs move
     cone_margin_deg: float = 10.0
-    gyro_abort: float = 1.0
+    gyro_abort: float = 1.5        # rad/s; completed repositions peak at 0.12 median, 1.06 max
     gyro_ticks: int = 3
 
 

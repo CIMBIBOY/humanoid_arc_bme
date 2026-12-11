@@ -47,7 +47,7 @@ done:                                    # = handover/PROTOCOL.md section 2 (als
   arm_err_rad: 0.30
   hold_s: 0.5
 scripted:
-  # sha256 of scripted/traj/getup_v9.npz (= traj/getup.npz since 11:23; v8 + retry_fwd_z 0.0), measured 2026-12-11 11:25.
+  # sha256 of scripted/traj/getup_v9.npz (v8 + retry_fwd_z 0.0; there is no getup.npz alias, always name getup_v9.npz), measured 2026-12-11 11:25.
   # `run` refuses any other file. v8 was d37309ee7e652f95364973d8f3416780bdf9d14b4ba718eea9d2eb2b688a3296 (Isaac with this
   # runner: 8/10; to run v8 again, put that hash here).
   traj_sha256: 8000e3d24e260611eafb67f30fb10106fb75e51ea11ef750e2e7e88a7a45982c

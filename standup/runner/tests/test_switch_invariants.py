@@ -218,9 +218,24 @@ def test_trajectory_hashes_match_the_layout_pin_and_docs():
     assert sha("getup_v8.npz") == "d37309ee7e652f95364973d8f3416780bdf9d14b4ba718eea9d2eb2b688a3296"
     txt = (SCRIPTED / "README.md").read_text() + (RUNNER_DIR / "layout_scripted_g1.yaml").read_text()
     assert pin in txt
-    gu = SCRIPTED / "traj" / "getup.npz"
-    if gu.exists():                                 # on Ramszesz getup.npz is v9; in this import it is absent
-        assert sha("getup.npz") == pin
+    assert not (SCRIPTED / "traj" / "getup.npz").exists()      # S8: no alias; the one name is getup_v9.npz
+
+
+def test_no_default_or_command_points_at_the_missing_alias_S8():
+    """S8: docs, layout and plugin used `traj/getup.npz`, which does not exist. Any remaining mention must say so (history lines in
+    STATUS/CAMPAIGN/SWITCH_REVIEW are allowed); no code default and no run command may use it, and robot-day commands name getup_v9."""
+    import re
+    plugin = (SCRIPTED / "handover_plugin.py").read_text()
+    assert "traj/getup.npz" not in plugin and "getup_v9.npz" in plugin
+    assert "getup_v8.npz" not in (RUNNER_DIR / "getup_scripted.py").read_text()
+    for f in (SCRIPTED / "SCRIPTED_README_FOR_ROBOT_DAY.md",):
+        for line in f.read_text().splitlines():
+            if "python3" in line and "--traj" in line:
+                assert "getup_v9.npz" in line and "getup_runner_scripted" not in line, line
+    for f in (STANDUP / "README.md", RUNNER_DIR / "ROBOT_TEST_PLAN.md", RUNNER_DIR / "layout_scripted_g1.yaml", SCRIPTED / "README.md"):
+        for line in f.read_text().splitlines():
+            if re.search(r"(?<!_v\d)getup\.npz", line) and not re.search(r"no `?(traj/)?getup\.npz|alias", line):
+                pytest.fail(f"{f.name}: {line}")
 
 
 def test_runner_refuses_other_trajectory_hash(tmp_path):

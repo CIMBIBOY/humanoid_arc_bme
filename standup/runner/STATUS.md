@@ -107,7 +107,7 @@ Nothing on the robot is touched. Writing `getup_runner.py` next. No policy layou
 - Scripted agent: no runner change requested (scripted/STATUS.md, last entry 09:58).
 
 ## 11:30 - v9 and the retry under the runner (coordinator request)
-- Layout pins v9 (8000e3d2..., = scripted/traj/getup.npz); v8 hash kept in a comment and in the docs.
+- Layout pins v9 (8000e3d2..., = scripted/traj/getup_v9.npz; there is no getup.npz alias in the repo); v8 hash kept in a comment and in the docs.
 - Floor tilt limit: 135 deg on floor rows up to the end of the retry window while a retry is left, 110 otherwise.
   Reason: Isaac failed pushes lie curled at 113-128 deg from row ~545 and must reach the retry (rows 734-784); passes
   peak 86-91. Tests: 125 deg before the window no fault, 140 deg fault, no retry in the plan or retries used -> 110,

@@ -14,7 +14,7 @@ stage that fails its go criterion; do not skip ahead.
 
 ## Update 2026-12-11 ~10:00: the scripted get-up and the independent Opus review (`standup_overnight/OPUS_REVIEW.md`)
 
-The candidate for tomorrow is the scripted agent's keyframe get-up **v9** (`scripted/traj/getup_v9.npz` = `getup.npz`,
+The candidate for tomorrow is the scripted agent's keyframe get-up **v9** (`scripted/traj/getup_v9.npz`; there is no `getup.npz` alias,
 sha256 8000e3d2...; v8 + a retry threshold `retry_fwd_z 0.0`, same rows and gains), not the RL policy. The layout pins v9.
 v8 (d37309ee...) stays documented: Isaac with THIS runner 8/10 (scripted/README.md); to run it, put its hash in the layout.
 It now runs on THIS runner: `getup_scripted.py --traj ../scripted/traj/getup_v9.npz <mode> --layout layout_scripted_g1.yaml`

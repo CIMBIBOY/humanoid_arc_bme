@@ -3,10 +3,10 @@
 imported from there, not copied) on top of THIS folder's current getup_runner.py. Replaces scripted/getup_runner_scripted.py,
 whose base (scripted/getup_runner_base.py) is a stale 03:53 copy of the runner (Opus review 2026-12-11, section 2).
 
-    getup_scripted.py --traj ../scripted/traj/getup_v8.npz check   --layout layout_scripted_g1.yaml
-    getup_scripted.py --traj ../scripted/traj/getup_v8.npz replay  --layout layout_scripted_g1.yaml --replay ls.npz
-    getup_scripted.py --traj ../scripted/traj/getup_v8.npz dry-run --layout layout_scripted_g1.yaml --iface eth0
-    getup_scripted.py --traj ../scripted/traj/getup_v8.npz run     --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd [...]
+    getup_scripted.py --traj ../scripted/traj/getup_v9.npz check   --layout layout_scripted_g1.yaml
+    getup_scripted.py --traj ../scripted/traj/getup_v9.npz replay  --layout layout_scripted_g1.yaml --replay ls.npz
+    getup_scripted.py --traj ../scripted/traj/getup_v9.npz dry-run --layout layout_scripted_g1.yaml --iface eth0
+    getup_scripted.py --traj ../scripted/traj/getup_v9.npz run     --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd [...]
 
 Everything except the controller is getup_runner.py, unchanged: DDS link, prechecks, watchdog, clamps, the e-stop table
 (never damps an upright robot by itself), the PROTOCOL finished check, the SONIC gate, the ZMQ start sender, logging.
@@ -61,6 +61,7 @@ class ScriptedRunner(G.Runner):
     traj: dict | None = None        # set by main() (or tests) before construction
     reposition_default = "on"       # the demo path: the limbs are anywhere, so move them to the plan's row 0 first (reposition.py)
     supports_reposition = True
+    floor_soft_faults = True
 
     def __init__(self, lay, policy, link, live, **kw):
         super().__init__(lay, policy, link, live, **kw)
@@ -150,7 +151,8 @@ class ScriptedRunner(G.Runner):
         return cmd["q"], zero
 
     def on_hold(self, t):
-        self.player.freeze(t)           # a freeze (ESTOP_HOLD) also stops the plan clock: a resume continues at that row
+        if self.player_started:           # --ramp-only / --reposition-only stop before the plan clock exists: nothing to freeze (this raised AttributeError)
+            self.player.freeze(t)           # a freeze (ESTOP_HOLD) also stops the plan clock: a resume continues at that row
 
     def policy_step(self, s):  # the base calls this in GATE_OPEN and when resuming from a freeze
         cmd = self._play(self.link.now(), s)
@@ -170,6 +172,8 @@ class ScriptedRunner(G.Runner):
         if cmd["abort"]:
             if self.upright:
                 self.note(t, NOTE_ONLY_PLAN, f"({cmd['abort']}) the balancer keeps going")
+            elif cmd["abort"].startswith("leg tracking") and self.floor_soft_fault(t, "plan_tracking"):
+                pass       # S6: the legs lag on the floor (blocked, or slow under load): the plan and its retry go on, within a finite budget
             else:
                 self.say(t, f"PLAN DEVIATION: {cmd['abort']}")
                 self.estop(t, NOTE_ONLY_PLAN)

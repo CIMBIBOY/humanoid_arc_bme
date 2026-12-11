@@ -225,6 +225,8 @@ class HandoverCfg:
     """handover/PROTOCOL.md: the get-up policy balances until the finished check (DoneCfg) holds; then the runner STOPS
     publishing, touches the gate, and SONIC's first rt/lowcmd must follow before sonic_wait_s of silence, else the runner
     takes back over (policy). Never two writers on purpose."""
+    gate_gap_max_s: float = 0.02       # S4: the gate is not touched while rt/lowstate had a gap above this in the last hold_s (the deploy refuses
+                                       # at 50 ms and is then gone; waiting costs nothing, the get-up keeps balancing)
     post_log_s: float = GS.HANDOVER.post_log_s   # keep logging (and watching, read only) after release
     sonic_wait_s: float = GS.HANDOVER.sonic_wait_s  # longest silence from our LAST command to taking back over if SONIC has not
                                        # written (= 60 ms after the touch; gate_spec.py says why not 0.1 s)
@@ -612,6 +614,14 @@ NOTE_ONLY_UPRIGHT = {"overrun_period", "overrun_compute", "joint_range", "joint_
                      "getup_timeout"}
 
 
+# S6. Faults that are about PERFORMANCE, not about the runner's ability to see or command the robot. On a robot that lies on the floor
+# (tilt > 60 deg, plan phase POLICY) damping ends the attempt and pre-empts the plan's own retry, while the robot is low and safe either
+# way; so these are only noted, up to a FINITE budget (ticks per 3 s window, then the normal e-stop table damps). Everything else
+# (stale lowstate, frozen tick, bad IMU, mode_pr, joint range, temperature, motor error, operator keys, a foreign writer, exceptions) damps at once.
+FLOOR_SOFT_BUDGET = {"joint_velocity": 25, "overrun_period": 25, "overrun_compute": 25, "plan_tracking": 75}
+FLOOR_SOFT_WINDOW_S = 3.0
+
+
 def decide_estop(reason: str, posture: str, phase: str = "POLICY") -> str:
     """'release' (stop publishing), 'damp', 'policy_hold' (the policy keeps balancing, sequence stopped) or 'hold' (freeze
     the last command). `posture` is 'upright' for a robot that stands, or has stood and is not down; else lying/rising.
@@ -707,6 +717,14 @@ class ReplayLink:
                       mode_pr=int(d["mode_pr"][i]) if "mode_pr" in d else 0,
                       buttons=int(d["buttons"][i]) if "buttons" in d else 0)
 
+    def max_gap_since(self, since: float) -> float:
+        i0 = max(0, int(np.searchsorted(self.t, since, side="left")) - 1)
+        i1 = int(np.searchsorted(self.t, self.clock, side="right"))
+        if i1 - i0 < 1:
+            return float("inf")
+        seg = self.t[i0:i1]
+        return float(max(np.max(np.diff(seg)) if len(seg) > 1 else 0.0, self.clock - seg[-1]))
+
     def foreign_lowcmd(self) -> int:
         return int(np.searchsorted(self.foreign_t, self.clock, side="right"))
 
@@ -780,6 +798,7 @@ class DdsLink:
         self._latest: Sample | None = None
         self.count = 0
         self.keep_all = keep_all
+        self._rx: collections.deque = collections.deque(maxlen=4000)      # arrival times (about 8 s at 500 Hz)
         self.all: list[Sample] = []
         self._own_crc: collections.deque = collections.deque(maxlen=400)
         self._foreign = 0
@@ -819,9 +838,19 @@ class DdsLink:
             return
         with self._lock:
             self._latest = s
+            self._rx.append(s.t)
             self.count += 1
             if self.keep_all:
                 self.all.append(s)
+
+    def max_gap_since(self, since: float) -> float:
+        """Largest gap between rt/lowstate arrivals since `since` (and the age of the newest one): S4."""
+        with self._lock:
+            ts = [x for x in self._rx if x >= since]
+        now = time.monotonic()
+        if not ts:
+            return float("inf")
+        return max([b - a for a, b in zip(ts, ts[1:])] + [now - ts[-1], 0.0])
 
     def _on_cmd(self, msg):
         with self._lock:
@@ -879,6 +908,7 @@ PHASES = ("PRECHECK", "RAMP", "POLICY", "HOLD_FOR_SONIC", "GATE_OPEN", "POLICY_H
 class Runner:
     reposition_default = "off"          # ScriptedRunner: "on" (the demo path moves the limbs to the plan's row 0 first)
     supports_reposition = False
+    floor_soft_faults = False      # S6 is for the scripted plan, which has its own retry window; the RL runner keeps the strict table
 
     def __init__(self, lay: Layout, policy, link, live: bool, handover: bool = True, log_path=None, verbose: bool = True,
                  max_seconds: float | None = None, gate_file: str | None = None, ramp_only: bool = False,
@@ -924,6 +954,7 @@ class Runner:
         self.upright = False
         self.down_since: float | None = None
         self.noted: set = set()
+        self.soft_hist: dict = {}
         self.notes: list = []
         self.resume_ok = 0
         self.phase = "PRECHECK"
@@ -1145,6 +1176,8 @@ class Runner:
                     reason = "handled"
             if reason == "handled":
                 pass
+            elif reason is not None and self.floor_soft_fault(t, reason):
+                pass                                   # noted on the floor, within its finite budget: the attempt (and its retry) goes on
             elif reason is not None:
                 self.estop(t, reason)
             elif self.phase in ("POLICY", "HOLD_FOR_SONIC", "POLICY_HOLD") and self.is_down(t):
@@ -1255,7 +1288,24 @@ class Runner:
         self.notes.append((t, reason))
         if reason not in self.noted:
             self.noted.add(reason)
-            self.say(t, f"{reason} while upright: noted, {what} ('d' or L2+B = damping, which drops an upright robot)")
+            self.say(t, f"{reason} while {'upright' if self.upright else 'on the floor'}: noted, {what}"
+                        + (" ('d' or L2+B = damping, which drops an upright robot)" if self.upright else " ('d' or L2+B = damping)"))
+
+    def floor_soft_fault(self, t, reason) -> bool:
+        """True = this fault is only noted (S6). Invariant: a soft fault never ends an attempt on the floor unless it persists beyond
+        FLOOR_SOFT_BUDGET[reason] ticks in FLOOR_SOFT_WINDOW_S; hard faults are never softened; an upright or rising robot is never
+        softened (damping a robot that is up is decide_estop's business)."""
+        if not self.floor_soft_faults or reason not in FLOOR_SOFT_BUDGET or self.phase != "POLICY" or self.upright or self.posture != "lying":
+            return False
+        q = self.soft_hist.setdefault(reason, collections.deque())
+        q.append(t)
+        while q and t - q[0] > FLOOR_SOFT_WINDOW_S:
+            q.popleft()
+        if len(q) > FLOOR_SOFT_BUDGET[reason]:
+            self.say(t, f"{reason} on the floor for more than {FLOOR_SOFT_BUDGET[reason]} ticks in {FLOOR_SOFT_WINDOW_S:g} s: no longer only noted")
+            return False
+        self.note(t, reason, f"on the floor: the plan (and its retry) goes on; at most {FLOOR_SOFT_BUDGET[reason]} ticks per {FLOOR_SOFT_WINDOW_S:g} s")
+        return True
 
     def is_down(self, t) -> bool:
         return self.down_since is not None and t - self.down_since >= self.lay.safety.down_hold_s - 1e-9
@@ -1360,6 +1410,11 @@ class Runner:
             self._read_sonic_log()
         return bool(self.sonic_loaded and not self.sonic_error)
 
+    def lowstate_gap(self, t) -> float | None:
+        """Largest gap between rt/lowstate arrivals in the last hold_s (None if the link cannot tell)."""
+        f = getattr(self.link, "max_gap_since", None)
+        return f(t - self.lay.done.hold_s - 0.1) if f is not None else None
+
     def maybe_open_gate(self, t, s, height, tilt) -> bool:
         """HOLD_FOR_SONIC, live, gate file given: when the gate check holds and SONIC is loaded, STOP publishing (this tick
         sends nothing), touch the gate and go to GATE_OPEN. Returns True when the gate was opened this tick."""
@@ -1369,6 +1424,13 @@ class Runner:
                 self.say(t, "SONIC did not take over after the gate; the get-up policy keeps balancing. Check the deploy.")
             return False
         if not self.finished_ok:
+            return False
+        gap = self.lowstate_gap(t)
+        if gap is not None and gap > self.lay.handover.gate_gap_max_s:
+            if t - self.gate_note_t > 5.0:
+                self.gate_note_t = t
+                self.say(t, f"robot ready, but rt/lowstate had a {gap * 1e3:.0f} ms gap in the last {self.lay.done.hold_s:g} s (limit "
+                            f"{self.lay.handover.gate_gap_max_s * 1e3:.0f} ms; the deploy refuses a sample older than 50 ms and is then gone): gate not touched yet")
             return False
         if self.starter is not None and not self.starter.connected():
             if t - self.gate_note_t > 5.0:

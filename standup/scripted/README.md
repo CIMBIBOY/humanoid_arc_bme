@@ -21,7 +21,7 @@ adds a joint-space balancer. The route, all in MuJoCo (GR00T g1_29dof_with_hand.
 
 | file | what |
 |---|---|
-| `traj/getup_v9.npz` | THE trajectory since 2026-12-11 11:23 (= `traj/getup.npz`) = v8 + retry_fwd_z 0.0 (section "v9") |
+| `traj/getup_v9.npz` | THE trajectory since 2026-12-11 11:23 (there is no `traj/getup.npz`) = v8 + retry_fwd_z 0.0 (section "v9") |
 | `traj/getup_v8.npz` | pick 09:20-11:23; pinned by runner/layout_scripted_g1.yaml = v7 with knees 2.88 and ankles -0.6/-0.87 at the first two tuck keys (feet closer under the hips before the push). Source `runs/getup_v8_source.json`; build as v7 with WRIST_BIAS=-1.3 (`eval_fresh.sh` with WRIST_BIAS=-1.3). The only plan that stands in Isaac (section "Isaac v8"). |
 | `traj/getup_v7.npz` | previous pick (stands 0/12 in Isaac) = v6 + wrist pitch bias -1.3 rad while the hands are on the floor (4.5-11 s). Build: `WRIST_BIAS=-1.3 RETRY_MAX=2 ARM_ESC=1.333 RUN=runs/getup_v7_source.json $P make_traj.py --spec spec_v4 --out traj/getup_v7.npz --ff`, then envelope.py. `getup_v4/v5/v6.npz` are older versions |
 | `player_core.py` | the player: start blend, range/rate clamps, balancer, abort (tilt envelope, leg tracking error), `validate()` |
@@ -162,7 +162,7 @@ x_f1 from lying on the back, 2 x N=5 (ho_xf1, ho_xf1b):
 
 ## v9 = v8 + retry threshold 0.0 (2026-12-11 10:00-11:22): promoted
 
-`traj/getup_v9.npz` (= getup.npz since 11:23), sha256 8000e3d24e260611eafb67f30fb10106fb75e51ea11ef750e2e7e88a7a45982c.
+`traj/getup_v9.npz` (no `getup.npz` alias exists), sha256 8000e3d24e260611eafb67f30fb10106fb75e51ea11ef750e2e7e88a7a45982c.
 Same rows and gains as v8; new npz field `retry_fwd_z = 0.0` (player_core.py now reads it; files without it keep 0.3,
 so v8 behaves as before; runner tests 176 pass after the change). Reason: in Isaac the failed pushes lay curled with
 pelvis x-axis z 0.28-0.29, just under 0.3; passes had -0.33..-0.47 in the retry rows.
