@@ -1,6 +1,8 @@
 """grasp_style "top": the old scripted pick-and-place strategy (skills/scripted_pick_place.py) in the onboard skill, on a kinematic stand-in."""
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -109,3 +111,15 @@ def test_top_style_is_opt_in_and_validated():
     two = ObjectSpec("box", (0.36, 0.0, 0.85), size_m=(0.20, 0.26, 0.15))
     sk = PickObjectSkill(two, PickConfig(grasp_style="top"), TP.LIM)       # a two-hand box keeps the two-hand path
     assert sk.two_hand and not sk._top
+
+
+def test_plans_for_sonic_hold_the_waist_pitch():
+    """SONIC does not follow a commanded waist pitch: with waist_pitch_tracked=False every planned pose keeps it within the hold band."""
+    from humanoid_arc_bme.onboard.g1_layout import WAIST_JOINTS
+    cfg = dataclasses.replace(TOP, waist_pitch_tracked=False)
+    cup = ObjectSpec("cylinder", (0.42, -0.18, 0.81), radius_m=0.035, height_m=0.10)
+    w = TP.World(cup)
+    sk = PickObjectSkill(cup, cfg, TP.LIM)
+    assert sk._plan(w.obs()) == ""
+    i = WAIST_JOINTS.index("waist_pitch_joint")
+    assert abs(sk._seed["right"][i]) <= cfg.waist_pitch_hold_rad + 1e-6

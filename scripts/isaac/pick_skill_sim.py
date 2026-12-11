@@ -201,6 +201,7 @@ def main() -> dict:
 
     place_off = (float(left[0] * 0.10), float(left[1] * 0.10), 0.0)
     cfg = dataclasses.replace(PickConfig(), place_offset=place_off, grasp_style=args.grasp_style, plan_in_thread=True,   # as the robot (executor)
+                              waist_pitch_tracked=args.controller != "sonic",          # SONIC holds the waist pitch itself
                               top_pocket=None if args.top_pocket is None else tuple(args.top_pocket))
     if args.controller in ("standin", "wbc"):                             # the stand-in / WBC stand lower than SONIC: use the MEASURED pelvis height
         cfg = dataclasses.replace(cfg, pelvis_height_m=float(robot.truth()["pos"][2]))
