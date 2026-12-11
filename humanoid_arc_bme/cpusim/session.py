@@ -88,6 +88,10 @@ class SimSession:
     def say(self, text: str):
         return self.stack.say(text, self._frame())
 
+    def command(self, cmd):
+        """Submit a typed command (one the grammar has no sentence for)."""
+        return self.stack.command(cmd, self._frame())
+
     # ------------------------------------------------------------------ loop
     def tick(self) -> StackOutput:
         self.t += self.dt
@@ -120,15 +124,21 @@ class SimSession:
         return out
 
 
-def make_session(world: World, *, arm: bool = True, **kw) -> SimSession:
-    """A session with the default stack: ground-truth semantics standing in for YOLO, down-camera guard, analytic grasp."""
+def make_session(world: World, *, arm: bool = True, executor_cfg=None, runner_cfg=None, yaw_gain: float = 1.0, **kw) -> SimSession:
+    """A session with the default stack: ground-truth semantics standing in for YOLO, down-camera guard, analytic grasp.
+    `executor_cfg`: an ExecutorConfig; `runner_cfg`: a RunnerConfig (default: the stack's); `yaw_gain`: the fraction of a yaw command the
+    kinematic robot delivers."""
+    from humanoid_arc_bme.onboard.pipeline.manipulation.grasp_analytic import AnalyticGraspProposer
+    from humanoid_arc_bme.onboard.pipeline.runner import PipelineRunner
+    from humanoid_arc_bme.onboard.stack import default_runner_config
     from humanoid_arc_bme.onboard.task.arm_task import ArmPickPlace
 
-    robot = SimRobot(world)
+    robot = SimRobot(world, yaw_gain=yaw_gain)
     holder = {}
     sem = GroundTruthSemantics(lambda rgb, depth: holder["s"]._seg(rgb, depth))
     ap = ArmPickPlace(robot.kin, robot.hands) if arm else None
-    stack = RobotStack(semantics=sem, arm=ap)
+    runner = None if runner_cfg is None else PipelineRunner(runner_cfg, semantics=sem, proposer=AnalyticGraspProposer(seed=0))
+    stack = RobotStack(semantics=sem, arm=ap, runner=runner, executor_cfg=executor_cfg)
     s = SimSession(world, robot, stack, **kw)
     holder["s"] = s
     return s

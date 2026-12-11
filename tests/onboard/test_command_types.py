@@ -79,8 +79,8 @@ def test_intent_of_rejects_non_commands():
         intent_of("move")
 
 
-def test_intents_are_the_six_actions():
-    assert INTENTS == ("move", "turn", "pick", "place", "stop", "status")
+def test_intents_are_the_eight_actions():
+    assert INTENTS == ("move", "turn", "pick", "place", "fetch", "release", "stop", "status")
 
 
 def test_limits_default_to_three_metres_and_half_a_turn():
