@@ -262,8 +262,9 @@ def test_yolo_module_imports_are_lazy():
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
-def test_real_onnxruntime_session_end_to_end(tmp_path):
-    pytest.importorskip("onnxruntime")
+def write_stub_model(tmp_path, names_meta=None):
+    """A 3-class YOLO-seg-shaped ONNX file whose single detection is class 'b' (index 1); `names_meta` is stored as the
+    Ultralytics `names` metadata when given."""
     onnx = pytest.importorskip("onnx")
     from onnx import TensorProto, helper, numpy_helper
 
@@ -286,9 +287,16 @@ def test_real_onnxruntime_session_end_to_end(tmp_path):
         initializer=inits,
     )
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)], ir_version=8)
+    if names_meta is not None:
+        helper.set_model_props(model, {"names": names_meta})
     model_path = tmp_path / "stub_seg.onnx"
     onnx.save(model, str(model_path))
+    return model_path
 
+
+def test_real_onnxruntime_session_end_to_end(tmp_path):
+    pytest.importorskip("onnxruntime")
+    model_path = write_stub_model(tmp_path)
     det = YoloSegDetector(
         model_path=str(model_path),
         cfg=cfg(),
@@ -303,3 +311,48 @@ def test_real_onnxruntime_session_end_to_end(tmp_path):
     assert d.mask.shape == (240, 320)
     assert d.mask.sum() == 80 * 80
     assert d.box == (120, 80, 200, 160)
+
+
+class FakeMeta:
+    def __init__(self, names):
+        self.custom_metadata_map = {} if names is None else {"names": names}
+
+
+class FakeMetaSession:
+    def __init__(self, names):
+        self._meta = FakeMeta(names)
+
+    def get_modelmeta(self):
+        return self._meta
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("{0: 'cup', 1: 'can'}", ("cup", "can")),
+    ("{1: 'can', 0: 'cup'}", ("cup", "can")),
+    (None, None), ("", None), ("not a dict", None), ("{0: 'cup', 2: 'can'}", None), ("{0: 'cup', 1: ''}", None), ("['cup']", None),
+])
+def test_session_class_names(raw, expected):
+    assert yolo_seg.session_class_names(FakeMetaSession(raw)) == expected
+
+
+def test_detector_takes_the_class_names_stored_in_its_model(tmp_path):
+    pytest.importorskip("onnxruntime")
+    model_path = write_stub_model(tmp_path, "{0: 'cup', 1: 'can', 2: 'box'}")
+    det = YoloSegDetector(str(model_path), YoloSegConfig(), providers=["CPUExecutionProvider"])
+    assert det.cfg.class_names == ("cup", "can", "box")
+    dets = det.detect(np.zeros((480, 640, 3), dtype=np.uint8), depth_frame(240, 320))
+    assert det.last_error is None and [d.label for d in dets] == ["can"]
+
+
+def test_an_explicit_class_list_wins_over_the_model_metadata(tmp_path):
+    pytest.importorskip("onnxruntime")
+    model_path = write_stub_model(tmp_path, "{0: 'cup', 1: 'can', 2: 'box'}")
+    det = YoloSegDetector(str(model_path), cfg(), providers=["CPUExecutionProvider"])
+    assert det.cfg.class_names == NAMES3
+
+
+def test_classes_missing_from_the_model_names_stop_the_start_up(tmp_path):
+    pytest.importorskip("onnxruntime")
+    model_path = write_stub_model(tmp_path, "{0: 'cup', 1: 'can', 2: 'box'}")
+    with pytest.raises(ValueError, match="subset"):
+        YoloSegDetector(str(model_path), YoloSegConfig(classes=frozenset({"bowl"})), providers=["CPUExecutionProvider"])
