@@ -198,7 +198,8 @@ class WebApp:
                 if mv is None:
                     return self._json({"error": "no map (start serve with --autonomy and a lidar/DLIO source)", "available": False}, 404)
                 snap = mv.snapshot(since_version=int((query.get("since") or ["-1"])[0]),
-                                   radius=min(30.0, float((query.get("radius") or ["12"])[0])))
+                                   radius=min(30.0, float((query.get("radius") or ["12"])[0])),
+                                   **({"max_points": 0} if (query.get("pts") or ["1"])[0] == "0" else {}))
                 snap["goal"] = getattr(rt.nav, "path_pts", None) if rt.nav is not None else None
                 snap["pose_fixes"] = getattr(getattr(rt, "mapsvc", None), "pose_fixes", 0)
                 return self._json(snap)

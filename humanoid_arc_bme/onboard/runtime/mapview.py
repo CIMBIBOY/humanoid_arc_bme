@@ -138,7 +138,7 @@ class MapView:
             trail = list(self._trail)
             version, n = self._version, len(self._vox)
             arr = None
-            if version != since_version:
+            if version != since_version and max_points > 0:     # 0 = pose and trail only: listing the voxels holds the interpreter
                 if self._cache is None or self._cache[0] != version:
                     self._cache = (version, np.array(list(self._vox.keys()), dtype=np.int32).reshape(-1, 3))
                 arr = self._cache[1]

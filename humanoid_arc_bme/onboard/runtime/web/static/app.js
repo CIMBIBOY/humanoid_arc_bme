@@ -487,7 +487,7 @@
     if (!token || mapBusy || document.visibilityState !== "visible") return;
     mapBusy = true;
     try {
-      const r = await api("/api/map?since=" + mapVersion, undefined, 1500);
+      const r = await api("/api/map?since=" + mapVersion + ($("ptson").checked ? "" : "&pts=0"), undefined, 1500);
       if (r.status === 404) { $("mapinfo").textContent = "(no map: start serve with --autonomy and DLIO / the lidar running)"; mapData = null; }
       else if (r.ok) {
         mapData = r.data; mapVoxel = r.data.voxel;
@@ -538,7 +538,7 @@
     const r = await api("/api/obstacle/clear_memory", { confirm: "CLEAR MEMORY" });
     $("mapinfo").textContent = r.ok ? "obstacle memory cleared" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
   };
-  $("ptson").onchange = () => drawMap();
+  $("ptson").onchange = () => { mapVersion = -1; drawMap(); };
   $("mapclear").onclick = async () => { await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; };
   $("goalsend").onclick = async () => {
     if (!mapGoal) return;
