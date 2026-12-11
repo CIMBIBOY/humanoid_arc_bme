@@ -29,6 +29,7 @@ import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 
@@ -58,7 +59,7 @@ class OwnBodyConfig:
         import yaml
 
         try:
-            raw = (yaml.safe_load(open(path)) or {}).get("own_body") or {}
+            raw = (yaml.safe_load(Path(path).read_text()) or {}).get("own_body") or {}
         except FileNotFoundError:
             raw = {}
         unknown = set(raw) - set(cls.__dataclass_fields__)
@@ -185,7 +186,7 @@ class OwnBody:
 
     def __init__(self, cfg: OwnBodyConfig | None = None, geometry=GEOMETRY):
         self.cfg = OwnBodyConfig.load() if cfg is None else cfg
-        rows = json.load(open(geometry))["capsules"]
+        rows = json.loads(Path(geometry).read_text())["capsules"]
         links = sorted({r["link"] for r in rows})
         self._links = links
         self._link_of = np.array([links.index(r["link"]) for r in rows])
