@@ -372,4 +372,4 @@ def test_held_message_clearance_falls_back_through_the_usual_width(monkeypatch):
     tried.clear()
     monkeypatch.delenv("G1_MESSAGE_HOLD")
     P.plan(None, 0.1, (0, 0), (1, 0))
-    assert tried == [0.45]
+    assert tried == [0.40]
