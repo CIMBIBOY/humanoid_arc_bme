@@ -61,11 +61,11 @@ def fk_pelvis_height(q, quat) -> float:
     the ankle height calibrated so all joints zero gives 0.792 m (=> 0.757 m at SONIC's default angles)."""
     global _ANKLE_H
     from humanoid_arc_bme.onboard.g1_layout import MOTOR_JOINTS
-    from humanoid_arc_bme.onboard.nav.footprint_guard import link_pose
+    from humanoid_arc_bme.onboard.sensors.own_body import link_poses   # (moved there from nav/footprint_guard.link_pose on main)
 
     def low_ankle(qq, R):
-        j = dict(zip(MOTOR_JOINTS, [float(v) for v in qq]))
-        return min(float((R @ link_pose(f"{s}_ankle_roll_link", j)[1])[2]) for s in ("left", "right"))
+        poses = link_poses(dict(zip(MOTOR_JOINTS, [float(v) for v in qq])))
+        return min(float((R @ poses[f"{s}_ankle_roll_link"][1])[2]) for s in ("left", "right"))
     if _ANKLE_H is None:
         _ANKLE_H = PELVIS_Z_ZERO_JOINTS + low_ankle(np.zeros(29), np.eye(3))
     R = _rot(quat)
