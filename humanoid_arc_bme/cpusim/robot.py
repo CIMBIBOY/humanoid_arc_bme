@@ -23,11 +23,12 @@ REST_TOOL = {"left": (0.25, 0.22, -0.20), "right": (0.25, -0.22, -0.20)}   # pel
 
 class SimRobot:
     def __init__(self, world: World, pose=(0.0, 0.0, 0.0), pelvis_height: float = 0.78, base_tau: float = 0.25,
-                 joint_tau: float = 0.15, pocket_m: float = 0.07, grasp_closure: float = 0.55):
+                 joint_tau: float = 0.15, pocket_m: float = 0.07, grasp_closure: float = 0.55, yaw_gain: float = 1.0):
         self.world = world
         self.x, self.y, self.yaw = pose
         self.H, self.base_tau, self.joint_tau = pelvis_height, base_tau, joint_tau
         self.pocket, self.grasp_closure = pocket_m, grasp_closure
+        self.yaw_gain = yaw_gain           # fraction of the commanded yaw rate the robot delivers (the real G1: 0.25-0.70)
         self.kin = {s: G1ArmKinematics(s) for s in ("left", "right")}
         self.hands = {s: Dex3Hand(s) for s in ("left", "right")}
         self.vel = (0.0, 0.0, 0.0)
@@ -65,7 +66,7 @@ class SimRobot:
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         self.x += (c * vx - s * vy) * dt
         self.y += (s * vx + c * vy) * dt
-        self.yaw = math.remainder(self.yaw + wz * dt, 2 * math.pi)
+        self.yaw = math.remainder(self.yaw + self.yaw_gain * wz * dt, 2 * math.pi)
         if arm is not None:
             body, left, right = arm
             for n, v in zip(UPPER_BODY_JOINTS, body):

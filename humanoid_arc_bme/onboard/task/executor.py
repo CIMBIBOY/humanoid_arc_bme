@@ -7,6 +7,12 @@
     OpenDoor      the door skill (skills/door.py) on the operator's door task: handle from the newest depth frame, plan, walk, grasp,
                   pull or push, release, retreat; only with a DoorRunner configured. Its own aborts end in its safe fallback (hand
                   open, arm back to SONIC's default); STOP opens the hand and holds the arm where it is
+    Fetch         "bring me the red mug": remember where the operator stands (P0); search (turn in steps, closed loop on the measured
+                  yaw, one dwell per heading, k-of-n confirmation in the object memory) unless the object is already known; then the
+                  Pick path (walk to a stand-off, grasp); walk back to handover_standoff_m short of P0 facing it; hold the object out
+                  (hand closed) until the operator pulls it (contact hook) or says Release; open, wait, arm home. Every phase has a
+                  timeout and a failure code (fail_code); the object is never released on a timeout
+    Release       the operator takes the object offered at the hand-over (also after a "no one took it" ended the Fetch)
     Stop          always accepted, cancels everything, base zero; a held object stays held
     Status        describes what is visible; changes nothing
 
@@ -28,16 +34,25 @@ from typing import Callable, Sequence
 
 import numpy as np
 
-from humanoid_arc_bme.onboard.command.resolve import resolve_pick, summarize
-from humanoid_arc_bme.onboard.command.types import ROUTE_MAX_LENGTH_M, Command, Move, OpenDoor, Pick, Place, Reject, Route, Status, Stop, Turn
+from humanoid_arc_bme.onboard.command.resolve import matching, resolve_pick, summarize
+from humanoid_arc_bme.onboard.command.types import (ROUTE_MAX_LENGTH_M, Command, Fetch, Move, OpenDoor, Pick, Place, Reject, Release, Route, Status,
+                                                    Stop, Turn)
 from humanoid_arc_bme.onboard.g1_layout import LEFT_HAND_JOINTS, RIGHT_HAND_JOINTS, UPPER_BODY_JOINTS
+from humanoid_arc_bme.onboard.perception.object_memory import MemoryConfig, ObjectMemory
 from humanoid_arc_bme.onboard.pipeline.interfaces import GraspCandidate, Pose
 from humanoid_arc_bme.onboard.task.arm_task import ArmPickPlace, ArmTargets
 from humanoid_arc_bme.onboard.task.motion import ServoLimits, Slew, go_to_point, turn_to, wrap
 from humanoid_arc_bme.onboard.validation import is_num
 
 # Longest a single phase may take before the command fails with a reason (the arm phases have their own skill timeouts).
-PHASE_TIMEOUT_S = {"stop_settle": 10.0, "turn": 60.0, "go": 240.0, "path": 400.0, "approach": 240.0, "settle": 20.0, "plan": 15.0}
+# "search": one heading (wait to stand still + dwell); the whole sweep is bounded by search_timeout_s, the hand-over wait by handover_timeout_s.
+PHASE_TIMEOUT_S = {"stop_settle": 10.0, "turn": 60.0, "go": 240.0, "path": 400.0, "approach": 240.0, "settle": 20.0, "plan": 15.0,
+                   "search": 30.0, "present": 30.0, "release": 30.0, "rest": 30.0}
+WALKING_COMMANDS = ("Move", "Pick", "Route", "Fetch")      # the commands that walk the base with the pick / servo machinery
+# Fetch stage shown to the operator (TaskStatus.phase) for each internal phase; "turn" and "go" depend on the leg (search turn or the way back).
+FETCH_STAGE = {"search": "searching", "approach": "going", "settle": "picking", "plan": "picking", "grasp": "picking", "grasp_obj": "picking",
+               "return": "returning", "present": "handing over", "handover": "handing over", "release": "handing over",
+               "open_wait": "handing over", "rest": "arm home", "home": "arm home"}
 IDLE, RUNNING, SUCCEEDED, FAILED = "idle", "running", "succeeded", "failed"
 ZERO = (0.0, 0.0, 0.0)
 ZERO_CMD = ZERO
@@ -205,6 +220,18 @@ class ExecutorConfig:
     # While the obstacle stage cuts the walk to zero for an obstacle (note_stage), the no-motion deadline is no_motion_s + this, so the goal service's
     # early replan (nav avoid_replan_s) fires first. 0 = off (current behaviour). The watchdog still fires for a robot that stands still for other reasons.
     no_motion_stage_cut_extra_s: float = 0.0
+    # FETCH. Search: turn in place in steps of search_step_deg until search_total_deg are covered, dwell still at every heading.
+    search_step_deg: float = 40.0         # the head camera sees ~69 deg: 40 deg leaves ~30 deg of overlap between two headings
+    search_total_deg: float = 360.0
+    search_dwell_s: float = 1.0           # still at each heading: 5 perception frames at 5 Hz, enough for 3 of 5 (memory.k / memory.n)
+    search_timeout_s: float = 300.0       # the whole sweep: 9 headings, each turn takes ~12 s when only 25% of the yaw command is delivered
+    # Hand-over: stop handover_standoff_m short of the operator (P0) on the way back, facing P0; hold the object out at handover_tool_m.
+    handover_standoff_m: float = 0.6      # arm reach (~0.3 m) + room for the operator's hand, and the operator keeps a person-sized gap
+    handover_tool_m: tuple = (0.32, 0.18, 0.20)   # wrist, pelvis frame: ahead, sideways toward the holding arm, above the pelvis (chest height); IK-reachable
+    handover_timeout_s: float = 60.0      # then FAILED "no one took it", the object stays held
+    handover_open_s: float = 1.0          # after the hand opened: wait before the arm moves away, so the fingers are clear of the object
+    arm_still_rad: float = 0.002          # arm joint targets that change by less than this per tick count as settled (IK noise is ~1e-4)
+    memory: MemoryConfig = field(default_factory=MemoryConfig)
     pick_plan_in_thread: bool = True
     pick_object_reach: tuple = (0.275, 0.35)   # pick_object, right hand: the best standing pose of the offline reach sweep
                                                # (skills/pick_object.reach_sweep: joint margin 0.049; table-height cup, kinematic model only)
@@ -263,6 +290,13 @@ class ExecutorConfig:
         self.avoid_config()                                                   # validates the ranges
         if not (is_num(self.no_motion_stage_cut_extra_s) and 0.0 <= self.no_motion_stage_cut_extra_s <= 60.0):
             raise ValueError("no_motion_stage_cut_extra_s 0..60 (0 = off)")
+        if not (len(self.handover_tool_m) == 3 and all(is_num(v) for v in self.handover_tool_m) and self.handover_tool_m[0] > 0
+                and self.handover_tool_m[1] > 0 and self.search_step_deg <= 90.0 and self.search_step_deg <= self.search_total_deg):
+            raise ValueError("handover_tool_m: (ahead > 0, sideways > 0, up), search_step_deg <= 90 and <= search_total_deg")
+        for n in ("search_step_deg", "search_total_deg", "search_dwell_s", "search_timeout_s", "handover_standoff_m", "handover_timeout_s",
+                  "handover_open_s", "arm_still_rad"):
+            if not is_num(getattr(self, n)) or getattr(self, n) <= 0:
+                raise ValueError(f"{n}: must be a finite number > 0")
         for n in ("reach_x_m", "reach_y_m", "dock_entry_m", "max_lateral_m", "reach_tol_m", "object_radius_m", "still_s", "still_speed_mps", "grasp_wait_s",
                   "lost_target_s", "blocked_s", "no_pose_s", "match_radius_m", "place_side_step_m", "max_standoff_walk_m", "pelvis_height_m", "palm_to_pinch_m", "grasp_gate_m"):
             if not is_num(getattr(self, n)) or getattr(self, n) <= 0:
@@ -296,6 +330,7 @@ class TaskObservation:
     gap_y: float | None = None                   # lateral offset (body y) of a doorway-like gap ahead (costmap.gap_ahead), or None
     yaw_rate: float | None = None                # IMU yaw rate (gyro z, rad/s) of a fresh state; None = unknown (the settle gate uses the pose)
     cells: object | None = None                  # (N, 2) body-frame xy of the occupied cost-map cells ahead (local avoidance); None = no healthy map
+    scene_stamp: float | None = None             # stamp of the perception frame `scene` comes from (the object memory counts frames); None = unknown
 
 
 @dataclass(frozen=True)
@@ -349,9 +384,25 @@ def choose_grasp(candidates: Sequence[GraspCandidate], centre_body, palm_to_pinc
     return best_pose
 
 
+@dataclass
+class _Fetch:
+    """State of the running Fetch command."""
+
+    cmd: Fetch
+    p0: tuple                       # (x, y, yaw) in the map frame where the command was accepted: the operator stands here
+    t0: float                       # search start stamp
+    yaw0: float                     # heading at the start of the sweep (headings are yaw0 + i * step)
+    searching: bool = True
+    heading: int = 0                # index i of the heading being looked at
+    dwell_t0: float | None = None   # stamp the dwell at this heading began (standing still); None = turning or settling
+    returning: bool = False         # on the way back to the operator (the turn / go legs are then "returning", not "searching")
+    release: bool = False           # a Release command arrived at the hand-over
+    wait_t0: float | None = None    # stamp the wait for the operator began
+
+
 class TaskExecutor:
     def __init__(self, arm: ArmPickPlace | None = None, cfg: ExecutorConfig | None = None, clock: Callable[[], float] | None = None,
-                 door=None, walk_profile=None):
+                 door=None, walk_profile=None, pull_detector: Callable[[], bool] | None = None):
         self.cfg = cfg or ExecutorConfig()
         self.arm = arm
         self.door = door               # skills.door_runner.DoorRunner, or None: "open the door" is refused
@@ -365,6 +416,13 @@ class TaskExecutor:
         self._carry_stop_sent = False
         self._obj_skill = None         # the one running a pick (grasp_obj) or a place (place_obj)
         self._door_refined = False
+        self.memory = ObjectMemory(self.cfg.memory)   # what the camera has seen, in the map frame (Fetch resolves its target here)
+        self.pull_detector = pull_detector            # hand-over: a callable returning True when the operator pulls the object; None = Release command only
+        self.fail_code = ""                           # machine-readable reason of the last Fetch failure ("not_found", "no_one_took_it", "failed_<stage>")
+        self._presented = False                       # the held object is out at the hand-over pose (Release is accepted)
+        self._quiet_since: float | None = None        # since when the base and the arm have been still (base_still)
+        self._prev_arm: tuple | None = None
+        self._now = 0.0
         self.slew = Slew(self.cfg.servo)
         self._clear()
         self.status = TaskStatus()
@@ -394,15 +452,23 @@ class TaskExecutor:
         self._dock = "entry"
         self._dock_bearing = None
         self._pp = None                # smooth path state
+        self._fx: _Fetch | None = None
 
     @property
     def floor_active(self) -> bool:
         return self.cfg.min_walk_mps > 0.0 and self._cmd_text == "Move" and self.busy()
 
+    @property
+    def base_still(self) -> bool:
+        """True while the base command was zero, the base measured still and the arm targets unchanged for still_s. The compute rule: heavy
+        GPU models (the detector) are admitted only while this is true, so SONIC's loop is not starved while the robot moves; the Fetch
+        search looks only at the dwell points, which are exactly these moments."""
+        return self._quiet_since is not None and self._now - self._quiet_since >= self.cfg.still_s
+
     def apply_floor(self, base) -> tuple:
         """Tighten-only after the guard: a translation below the floor becomes 0 (SONIC would step in place)."""
         f = self.cfg.min_walk_mps
-        if f <= 0.0 or self._cmd_text not in ("Move", "Pick", "Route"):
+        if f <= 0.0 or self._cmd_text not in WALKING_COMMANDS:
             return tuple(base)
         sp = math.hypot(base[0], base[1])
         return (0.0, 0.0, base[2]) if 0.0 < sp < f - 1e-9 else tuple(base)
@@ -420,12 +486,14 @@ class TaskExecutor:
         if isinstance(cmd, Status):
             self._info = summarize(list(obs.scene))
             return self.status
+        if isinstance(cmd, Release):
+            return self._start_release(obs)
         if self.busy():
             return self._refuse(f"busy ({self.status.phase}): say stop first", type(cmd).__name__)
-        if self._door_residue and isinstance(cmd, (Move, Turn, Pick, Place, Route)):
+        if self._door_residue and isinstance(cmd, (Move, Turn, Pick, Place, Fetch, Route)):
             return self._refuse("the arm is still held where the door task stopped: disarm first (the arm returns to SONIC's default)",
                                 type(cmd).__name__)
-        if obs.pose is None and isinstance(cmd, (Move, Turn, Pick, OpenDoor, Route)):
+        if obs.pose is None and isinstance(cmd, (Move, Turn, Pick, Fetch, OpenDoor, Route)):
             return self._refuse("no pose estimate yet", type(cmd).__name__)
         self._clear()
         self.slew.reset()
@@ -439,6 +507,8 @@ class TaskExecutor:
                 return self._begin(name, "turn")
             if isinstance(cmd, Pick):
                 return self._start_pick(cmd, obs)
+            if isinstance(cmd, Fetch):
+                return self._start_fetch(cmd, obs)
             if isinstance(cmd, Place):
                 return self._start_place(cmd, obs)
             if isinstance(cmd, OpenDoor):
@@ -459,7 +529,7 @@ class TaskExecutor:
         self._cmd_text = name
         self._phase = phase
         self._nm = None
-        self.status = TaskStatus(RUNNING, phase, "", name)
+        self.status = TaskStatus(RUNNING, phase if self._fx is None else self._stage(), "", name)
         return self.status
 
     def _gait_setup(self, cmd, obs, dist: float, name: str) -> str:
@@ -707,30 +777,95 @@ class TaskExecutor:
             self._steps = [("turn", yaw2), ("go", goal, yaw2)]
         return self._begin("Move", self._steps[0][0])
 
-    def _start_pick(self, cmd: Pick, obs) -> TaskStatus:
+    def _pick_blocked(self, obs) -> str:
+        """Why a pick (or a fetch) cannot start now, or ""."""
         if self.arm is None:
-            return self._refuse("this robot has no arm configured", "Pick")
+            return "this robot has no arm configured"
         why = _missing_joints(obs)
         if why:
-            return self._refuse(why, "Pick")
+            return why
         if self.arm.holding or self._carry is not None:
-            return self._refuse("already holding an object: place it first", "Pick")
-        hit = resolve_pick(cmd, list(obs.scene))
-        if isinstance(hit, Reject):
-            return self._refuse(hit.reason, "Pick")
+            return "already holding an object: place it first"
+        return ""
+
+    def _begin_pick(self, cmd: Pick | Fetch, hit, obs) -> str:
+        """Set up the walk to a stand-off and the grasp for `hit` (an object in `obs.pose`'s body frame: seen now or remembered).
+        Returns the reason the pick cannot be done, or "" when `_steps` and the target are set."""
         zc = hit.position_body[2] - self.cfg.pelvis_height_m
         lo, hi = self.cfg.reach_z_range
         if not lo <= zc <= hi:
-            return self._refuse(f"the {hit.color} {hit.label} is {zc:+.2f} m from pelvis height: out of reach for a standing pick", "Pick")
+            return f"the {hit.color} {hit.label} is {zc:+.2f} m from pelvis height: out of reach for a standing pick"
         self._side = "right" if self.cfg.pick_skill == "pick_object" else ("left" if hit.position_body[1] >= 0.0 else "right")
         self._dock = "entry"
         self._dock_bearing = None
         self._target = (hit.label, hit.color, self._centre_map(obs.pose, hit))
         why = self._gait_setup(cmd, obs, math.hypot(hit.position_body[0], hit.position_body[1]) + self.cfg.dock_entry_m, "Pick docking")
         if why:
-            return self._refuse(why, "Pick")
+            return why
         self._steps = [("approach",)]
+        return ""
+
+    def _start_pick(self, cmd: Pick, obs) -> TaskStatus:
+        why = self._pick_blocked(obs)
+        if why:
+            return self._refuse(why, "Pick")
+        hit = resolve_pick(cmd, list(obs.scene))
+        if isinstance(hit, Reject):
+            return self._refuse(hit.reason, "Pick")
+        why = self._begin_pick(cmd, hit, obs)
+        if why:
+            return self._refuse(why, "Pick")
         return self._begin("Pick", "approach")
+
+    # ------------------------------------------------------------------ fetch
+    def _start_fetch(self, cmd: Fetch, obs) -> TaskStatus:
+        """Remember where the operator stands, then pick the object from the memory when it is known, else look for it first."""
+        why = self._pick_blocked(obs)
+        if why:
+            return self._refuse(why, "Fetch")
+        self.fail_code = ""
+        self._observe(obs)                                  # the newest frame counts
+        fx = _Fetch(cmd, tuple(obs.pose), obs.stamp, obs.pose[2])
+        known = self.memory.as_scene(obs.stamp, obs.pose)
+        if not matching(cmd, known):
+            self._fx = fx
+            self._steps = [("search",)]
+            return self._begin("Fetch", "search")
+        hit = resolve_pick(cmd, known)
+        if isinstance(hit, Reject):
+            return self._refuse(hit.reason, "Fetch")
+        why = self._begin_pick(cmd, hit, obs)
+        if why:
+            return self._refuse(why, "Fetch")
+        fx.searching = False
+        self._fx = fx
+        return self._begin("Fetch", "approach")
+
+    def _fetch_tail(self) -> list:
+        """The steps after the grasp (appended by the docking when the pick belongs to a Fetch)."""
+        return [("return",), ("present",), ("handover",), *self._release_steps()]
+
+    def _release_steps(self) -> list:
+        """Open the hand, wait, go home: through the arm's recorded rest pose (arm_task) or SONIC's default posture (pick_object)."""
+        return [("release",), ("open_wait",), ("rest",) if self.cfg.pick_skill == "arm_task" else ("home",)]
+
+    def _start_release(self, obs) -> TaskStatus:
+        """Release at the hand-over: during the wait it tells the Fetch the operator has the object; on its own (after a Fetch that ended
+        "no one took it", or a STOP at the hand-over) it opens the hand that still holds the offered object. Nothing else is released."""
+        if self.busy():
+            if self._fx is not None and self._phase == "handover":
+                self._fx.release = True
+                return self.status
+            return self._refuse(f"busy ({self.status.phase}): the object is released only at the hand-over", "Release")
+        if not (self._presented and self.arm is not None and self.arm.holding):
+            return self._refuse("nothing is being offered: release opens the hand only at the hand-over", "Release")
+        why = _missing_joints(obs)
+        if why:
+            return self._refuse(why, "Release")
+        self._clear()
+        self.slew.reset()
+        self._steps = self._release_steps()
+        return self._begin("Release", "release")
 
     def _start_place(self, cmd: Place, obs) -> TaskStatus:
         if self._carry is not None:
@@ -999,7 +1134,8 @@ class TaskExecutor:
         """The running door task's skill permit (api/skill_permit.py) for the runtime, or None."""
         if self.busy() and self._phase == "door" and self._door_skill is not None and not self.door.dry_run:
             return self._door_permit
-        if self.busy() and (self._cmd_text in ("Move", "Route") or (self._cmd_text == "Pick" and self._phase == "approach")):
+        walking = self._phase == "approach" or (self._fx is not None and self._fx.returning and self._phase in ("turn", "go"))
+        if self.busy() and (self._cmd_text in ("Move", "Route") or (self._cmd_text in ("Pick", "Fetch") and walking)):
             return getattr(self, "_nav_permit", None)
         return None
 
@@ -1054,7 +1190,11 @@ class TaskExecutor:
         if was_running:
             self.status = TaskStatus(FAILED, "", why, cmd)
 
-    def _finish(self, state: str, msg: str) -> TaskStatus:
+    def _finish(self, state: str, msg: str, code: str = "") -> TaskStatus:
+        if state == FAILED and self._fx is not None:         # a Fetch failure names the stage it happened in and carries a machine-readable code
+            stage = self._stage()
+            self.fail_code = code or f"failed_{stage.replace(' ', '_')}"
+            msg = f"fetch failed while {stage}: {msg}"
         if self._door_skill is not None:              # ended from outside the skill: hand open, arm held
             if not self.door.dry_run:
                 self._arm_targets = self._door_skill.stop_targets()
@@ -1099,7 +1239,13 @@ class TaskExecutor:
     def tick(self, obs: TaskObservation, dt: float) -> TaskOutput:
         """Advance one control step. Never raises: an internal error ends the command as FAILED with base zero."""
         try:
+            self._observe(obs)
             out = self._tick(obs, dt)
+            self._track_still(obs, out)
+            if self._fx is not None and self.busy():
+                detail = self.status.message or self.status.phase
+                self.status = dataclasses.replace(self.status, phase=self._stage(), message=detail)
+                out = dataclasses.replace(out, status=self.status)
             if abs(out.base[0]) > 1e-3 or abs(out.base[1]) > 1e-3:
                 self._walk_t = obs.stamp                  # last time a translation was commanded (path_gate_skip_s)
                 self._walk_run_s += max(0.0, min(0.5, dt))
@@ -1112,10 +1258,40 @@ class TaskExecutor:
             out = TaskOutput(ZERO, self._arm_hold(obs), self.status)
         return out
 
+    def _stage(self) -> str:
+        """The Fetch stage the operator sees: searching, going, picking, returning, handing over, arm home."""
+        if self._phase in ("turn", "go"):
+            return "returning" if self._fx.returning else "searching"
+        return FETCH_STAGE.get(self._phase, self._phase)
+
+    def _observe(self, obs: TaskObservation) -> None:
+        """Fold the newest perception frame into the object memory. Not while an object is held (it is in the hand, not on a table), and
+        during a search only the frames taken at a dwell point (still, after the dwell began): a moving camera gives blurred, misplaced points."""
+        self._now = obs.stamp
+        if obs.pose is None or obs.scene_stamp is None or (self.arm is not None and self.arm.holding) or self._carry is not None:
+            return
+        fx = self._fx
+        if fx is not None and fx.searching and (fx.dwell_t0 is None or obs.scene_stamp < fx.dwell_t0):
+            return
+        self.memory.observe(obs.scene_stamp, obs.pose, obs.scene)
+
+    def _track_still(self, obs: TaskObservation, out: TaskOutput) -> None:
+        """Keep the clock behind `base_still`: restarts whenever the base is commanded or measured to move, or the arm targets change."""
+        arm = None if out.arm is None else np.asarray(out.arm.body + out.arm.left + out.arm.right)
+        prev, self._prev_arm = self._prev_arm, arm
+        arm_moved = (arm is None) != (prev is None) or (arm is not None and float(np.max(np.abs(arm - prev))) > self.cfg.arm_still_rad)
+        if any(abs(v) > 1e-6 for v in out.base) or obs.base_speed > self.cfg.still_speed_mps or arm_moved:
+            self._quiet_since = None
+        elif self._quiet_since is None:
+            self._quiet_since = obs.stamp
+
     def _close_range(self) -> bool:
         """Close-range guard mode: while a pick or place runs, and afterwards until the robot has walked 0.5 m or turned
         ~70 deg away from the table it worked at (so it can leave it)."""
-        picking = self.busy() and self._cmd_text in ("Pick", "Place") and (self._phase != "approach" or self._dock == "dock")
+        if self._cmd_text == "Fetch":          # only the pick phases are at the table; the search, the way back and the hand-over are not
+            picking = self.busy() and (self._phase in ("settle", "plan", "grasp", "grasp_obj") or (self._phase == "approach" and self._dock == "dock"))
+        else:
+            picking = self.busy() and self._cmd_text in ("Pick", "Place") and (self._phase != "approach" or self._dock == "dock")
         return picking or self._site is not None
 
     def _arm_hold(self, obs) -> ArmTargets | None:
@@ -1168,7 +1344,7 @@ class TaskExecutor:
         if nm:
             self._finish(FAILED, nm)
             return TaskOutput(ZERO, self._arm_hold(obs), self.status, None, info=info)
-        if self._phase in ("door", "door_look") or self._cmd_text == "OpenDoor" or (self.cfg.min_walk_mps > 0 and self._cmd_text in ("Move", "Pick", "Route")):
+        if self._phase in ("door", "door_look") or self._cmd_text == "OpenDoor" or (self.cfg.min_walk_mps > 0 and self._cmd_text in WALKING_COMMANDS):
             base = tuple(want) if self.busy() else ZERO   # no Slew: the skill's 0 / >= min-walk rule and its stops must arrive as sent
             self.slew.reset()                               # (the runtime's acceleration ramp still applies)
         else:
@@ -1203,11 +1379,13 @@ class TaskExecutor:
         c = self._cmd_text
         if c == "Pick" and self._target:
             return f"picked the {self._target[1]} {self._target[0]}"
+        if c == "Fetch":
+            return f"handed over the {self._fx.cmd.color + ' ' if self._fx.cmd.color else ''}{self._fx.cmd.label}"
         return {"Move": "arrived" + getattr(self, "_done_note", ""), "Route": "route done" + getattr(self, "_done_note", ""),
-                "Turn": "turned", "Place": "placed", "OpenDoor": "door opened"}.get(c, "done")
+                "Turn": "turned", "Place": "placed", "OpenDoor": "door opened", "Release": "released"}.get(c, "done")
 
     def _lim(self):
-        return self._servo_lim if self._cmd_text in ("Move", "Pick", "Route") and getattr(self, "_servo_lim", None) is not None else self.cfg.servo
+        return self._servo_lim if self._cmd_text in WALKING_COMMANDS and getattr(self, "_servo_lim", None) is not None else self.cfg.servo
 
     def _p_stop_settle(self, obs, dt):
         """Zero command; the task ends when the smoothed pose speed (over 0.5 s) stayed below settle_speed_mps for settle_s, or after
@@ -1232,7 +1410,7 @@ class TaskExecutor:
         return ZERO, None
 
     def _p_turn(self, obs, dt):
-        floored = self.cfg.min_walk_mps > 0.0 and self._cmd_text in ("Move", "Route", "Pick")
+        floored = self.cfg.min_walk_mps > 0.0 and self._cmd_text in WALKING_COMMANDS
         if not floored:
             want, done = turn_to(obs.pose, self._steps[0][1], self._lim())
             if done:
@@ -1636,6 +1814,14 @@ class TaskExecutor:
                     best, bd = o, d
         return best
 
+    def _remembered(self, obs) -> bool:
+        """Fetch: the memory still holds the target (the object memory drops an object that is missing from n frames in view)."""
+        if self._fx is None:
+            return False
+        label, color, pos = self._target
+        reach = self.cfg.match_radius_m + self.cfg.object_radius_m      # the target is the centre, the memory holds the camera-side surface
+        return any(e.label == label and e.color == color and math.dist(e.xyz[:2], pos[:2]) <= reach for e in self.memory.confirmed(obs.stamp))
+
     def _p_approach(self, obs, dt):
         cfg = self.cfg
         seen = self._find_target(obs)
@@ -1643,6 +1829,8 @@ class TaskExecutor:
             self._lost_since = None
             label, color, _ = self._target
             self._target = (label, color, self._centre_map(obs.pose, seen))   # refresh from the camera
+        elif self._remembered(obs):
+            self._lost_since = None            # out of view (the robot is turning toward it): the memory still holds it
         else:
             self._lost_since = self._lost_since if self._lost_since is not None else obs.stamp
             if obs.stamp - self._lost_since > cfg.lost_target_s:
@@ -1691,7 +1879,8 @@ class TaskExecutor:
             if abs(lateral) > cfg.max_lateral_m:
                 self._finish(FAILED, f"could not line up with the object ({lateral:+.2f} m sideways)")
                 return ZERO_CMD, None
-            self._steps = [("settle",), ("plan",), ("grasp",)] if self.cfg.pick_skill == "arm_task" else [("settle",), ("grasp_obj",)]
+            self._steps = ([("settle",), ("plan",), ("grasp",)] if self.cfg.pick_skill == "arm_task" else [("settle",), ("grasp_obj",)]) \
+                + (self._fetch_tail() if self._fx is not None else [])
             self._phase, self._t_phase, self._still_since = "settle", obs.stamp, None
             self.status = TaskStatus(RUNNING, "settle", "", self._cmd_text)
             return ZERO_CMD, None
@@ -1797,3 +1986,151 @@ class TaskExecutor:
             self._arm_started = False
             self._finish(FAILED, f"return to rest failed: {res.reason}")
         return ZERO, res.targets
+
+    # ------------------------------------------------------------------ fetch phases
+    def _headings(self) -> int:
+        """How many headings the sweep looks at: search_total_deg in steps of search_step_deg."""
+        return math.ceil(self.cfg.search_total_deg / self.cfg.search_step_deg - 1e-9)
+
+    def _heading_yaw(self, i: int) -> float:
+        """Map yaw of heading i: the sweep's own start plus i steps (goals do not accumulate the turns' errors; turning is closed loop on them)."""
+        return wrap(self._fx.yaw0 + math.radians(min(i * self.cfg.search_step_deg, self.cfg.search_total_deg)))
+
+    def _p_search(self, obs, dt):
+        """Look for the object at this heading, then turn on to the next. The turn is the ordinary closed-loop `turn` phase (goal yaw, error
+        from the MEASURED yaw: the robot delivers only 25-70% of a yaw command, so nothing here counts time or commanded angle). At each
+        heading the base stands still for search_dwell_s and only those frames reach the memory (see `_observe`); the object is accepted
+        when the memory has it confirmed (k of n frames, right colour, valid 3D position). After search_total_deg: FAILED "not found"."""
+        cfg, fx = self.cfg, self._fx
+        known = self.memory.as_scene(obs.stamp, obs.pose)
+        if matching(fx.cmd, known):
+            hit = resolve_pick(fx.cmd, known)
+            why = hit.reason if isinstance(hit, Reject) else self._begin_pick(fx.cmd, hit, obs)
+            if why:
+                self._finish(FAILED, why, "ambiguous" if isinstance(hit, Reject) else "")
+            else:
+                fx.searching, self._phase, self._t_phase = False, "approach", obs.stamp
+            return ZERO, None
+        if fx.heading >= self._headings():
+            cmd = fx.cmd
+            self._finish(FAILED, f"not found: no {cmd.color + ' ' if cmd.color else ''}{cmd.label} in {cfg.search_total_deg:.0f} deg (saw: {summarize(known)})", "not_found")
+            return ZERO, None
+        if obs.stamp - fx.t0 > cfg.search_timeout_s:
+            self._finish(FAILED, f"timed out after {cfg.search_timeout_s:.0f} s at heading {fx.heading + 1} of {self._headings()}", "search_timeout")
+            return ZERO, None
+        self.status = dataclasses.replace(self.status, message=f"looking, heading {fx.heading + 1} of {self._headings()}")
+        if not self.base_still:                          # still turning or settling: no dwell yet
+            fx.dwell_t0 = None
+            return ZERO, None
+        fx.dwell_t0 = obs.stamp if fx.dwell_t0 is None else fx.dwell_t0
+        if obs.stamp - fx.dwell_t0 >= cfg.search_dwell_s:
+            fx.heading, fx.dwell_t0 = fx.heading + 1, None
+            self._steps.insert(0, ("turn", self._heading_yaw(fx.heading)))
+            self._phase, self._t_phase = "turn", obs.stamp
+        return ZERO, None
+
+    def _p_return(self, obs, dt):
+        """The object is in the hand. Walk back to the operator (P0): turn to face P0 FIRST (the base never reverses), then walk straight
+        until handover_standoff_m short of P0. The straight line to P0 means the robot ends facing P0, where the operator stands facing
+        it. Already closer than the stand-off (the object was next to the operator): only turn to face P0, never back away."""
+        fx, cfg = self._fx, self.cfg
+        x, y, _ = obs.pose
+        label, color, pos = self._target
+        self.memory.forget(label, color, pos, cfg.match_radius_m + cfg.object_radius_m)    # it is in the hand now, not on the table
+        dist = math.dist((x, y), fx.p0[:2])
+        bearing = math.atan2(fx.p0[1] - y, fx.p0[0] - x) if dist > self._lim().pos_tol else obs.pose[2]
+        walk = dist - cfg.handover_standoff_m
+        why = self._gait_setup(fx.cmd, obs, max(walk, 0.0), "Fetch return") if walk > 0.0 else ""
+        if not why and dist > ROUTE_MAX_LENGTH_M:
+            why = f"the operator is {dist:.0f} m away: too far"
+        if why:
+            self._finish(FAILED, why, "return_refused")
+            return ZERO, None
+        legs = [("turn", bearing)] + ([("go", (x + walk * math.cos(bearing), y + walk * math.sin(bearing)), bearing)] if walk > self._lim().pos_tol else [])
+        self._steps[1:1] = legs
+        fx.returning = True
+        self._next(obs)
+        return ZERO, None
+
+    def _p_present(self, obs, dt):
+        """Hold the object out at the hand-over pose, hand closed, once the base stands still. The arm skill that picked it (or carries it,
+        pick_object) hands the arm over to ArmPickPlace's present mode; the carry's grip checks end here, a pull must not count as a drop."""
+        if not self._arm_started:
+            if not self.base_still:
+                return ZERO, None
+            if obs.joints is None:
+                self._finish(FAILED, "joint state unavailable")
+                return ZERO, None
+            if getattr(self._carry, "two_hand", False):
+                self._finish(FAILED, "a two-hand object is not handed over", "no_handover_pose")
+                return ZERO, None
+            self._carry = None
+            side = self.arm.side or self._side
+            gx, gy, gz = self.cfg.handover_tool_m
+            self.arm.start_present(obs.stamp, obs.joints, (gx, gy if side == "left" else -gy, gz), closed=True, side=side)
+            self._arm_started = True
+        res = self._arm_step(obs, True)
+        if res is None:
+            return ZERO, None
+        if res.status == "succeeded":
+            self._arm_started, self._presented = False, True
+            self._fx.wait_t0 = obs.stamp
+            self._next(obs)
+        elif res.status == "failed":
+            self._arm_started = False
+            self._finish(FAILED, f"hand-over pose failed: {res.reason} (arm held, hand closed)")
+        return ZERO, res.targets
+
+    def _pulled(self) -> bool:
+        """The contact estimate says the operator pulls the object. A failing estimate is no pull: it must never open the hand."""
+        if self.pull_detector is None:
+            return False
+        try:
+            return bool(self.pull_detector())
+        except Exception:  # noqa: BLE001
+            self.last_error = traceback.format_exc()
+            return False
+
+    def _p_handover(self, obs, dt):
+        """Hold the object out until the operator takes it: a Release command or a pull. On a timeout the object STAYS held (opening would
+        drop it): FAILED "no one took it", arm held, hand closed; a later Release still opens it."""
+        fx = self._fx
+        if fx.release or self._pulled():
+            self._next(obs)
+            return ZERO, None
+        waited = obs.stamp - fx.wait_t0
+        self.status = dataclasses.replace(self.status, message=f"waiting for the operator to take it ({waited:.0f} of {self.cfg.handover_timeout_s:.0f} s): say release")
+        if waited >= self.cfg.handover_timeout_s:
+            self._finish(FAILED, "no one took it: still holding the object (say release when someone takes it)", "no_one_took_it")
+        return ZERO, None
+
+    def _p_release(self, obs, dt):
+        """Open the hand where it is."""
+        if not self._arm_started:
+            if obs.joints is None:
+                self._finish(FAILED, "joint state unavailable")
+                return ZERO, None
+            self.arm.start_present(obs.stamp, obs.joints, None, closed=False)
+            self._arm_started = True
+        res = self._arm_step(obs, True)
+        if res is None:
+            return ZERO, None
+        if res.status == "succeeded":
+            self._arm_started, self._presented = False, False
+            self._next(obs)
+        elif res.status == "failed":
+            self._arm_started = False
+            self._finish(FAILED, f"release failed: {res.reason}")
+        return ZERO, res.targets
+
+    def _p_open_wait(self, obs, dt):
+        """The hand is open: wait before the arm moves away, so the fingers are clear of the object."""
+        if obs.stamp - self._t_phase >= self.cfg.handover_open_s:
+            self._next(obs)
+        return ZERO, None
+
+    def _p_home(self, obs, dt):
+        """pick_object: the arm goes back to SONIC's default posture (hand the upper body back to the planner)."""
+        self._arm_targets = None
+        self._next(obs)
+        return ZERO, None

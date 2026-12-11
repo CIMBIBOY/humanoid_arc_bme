@@ -75,7 +75,7 @@ class ArmTargets:
 @dataclass(frozen=True)
 class ArmStep:
     targets: ArmTargets | None   # None: nothing to command (idle, never started)
-    state: str                   # machine state name, "REST", or "IDLE"
+    state: str                   # machine state name, "REST", "PRESENT" or "IDLE"
     status: str                  # "idle" | "running" | "succeeded" | "failed"
     reason: str = ""
 
@@ -107,7 +107,8 @@ class ArmPickPlace:
     def _reset_motion(self) -> None:
         self._runner: SkillRunner | None = None
         self._skill = None
-        self._mode = "idle"            # idle | pick | place | rest
+        self._mode = "idle"            # idle | pick | place | rest | present
+        self._goal_closure = 0.0       # rest / present: the hand closure the mode ends with
         self._wp: dict[str, Pose] = {}
         self._sp: tuple[np.ndarray, np.ndarray] | None = None   # Cartesian setpoint (position, quat)
         self._q_goal: np.ndarray | None = None
@@ -210,6 +211,22 @@ class ArmPickPlace:
         self._begin(q, keep_rest=True)
         self._mode = "rest"
 
+    def start_present(self, now: float, q: Mapping[str, float], goal: tuple[float, float, float] | None, closed: bool,
+                      side: str | None = None) -> None:
+        """Move the wrist to `goal` (pelvis frame; None = stay where it is) with the hand `closed` or open, then hold: the hand-over
+        pose (closed: the object stays held) and the release (open at the same place). `side` names the arm when no pick of this
+        object came first (an object picked by another skill); the rest pose recorded by a pick is kept for `start_rest`."""
+        if side is None and self.side is None:
+            raise RuntimeError("no arm side known")
+        self._reset_motion()                          # (keeps the rest pose and the side)
+        self._now = now
+        self.side = side or self.side
+        tool = self.kin[self.side].fk(self._arm_q(self.side, q))
+        self._wp = {"present": tool if goal is None else Pose(tuple(goal), tool.quat)}
+        self._begin(q, keep_rest=True)
+        self._goal_closure = 1.0 if closed else 0.0
+        self._mode = "present"
+
     def _begin(self, q: Mapping[str, float], keep_rest: bool = False) -> None:
         s = self.side
         self._held = {n: float(q[n]) for n in UPPER_BODY_JOINTS + LEFT_HAND_JOINTS + RIGHT_HAND_JOINTS}
@@ -232,7 +249,7 @@ class ArmPickPlace:
         the outcome is in the returned status."""
         if self._mode == "idle":
             return self._result
-        if self._result.status in ("succeeded", "failed") and self._mode != "rest":
+        if self._result.status in ("succeeded", "failed") and self._mode not in ("rest", "present"):
             return self._hold(q, self._result)
         dt = now - self._last_t if self._last_t is not None else 0.0
         if not (math.isfinite(now) and dt >= 0.0):
@@ -251,8 +268,8 @@ class ArmPickPlace:
         settled = self._hand_settled(now, closure)
 
         wp_name, closure_cmd = None, self._closure_cmd
-        if self._mode == "rest":
-            wp_name, closure_cmd = "rest", 0.0
+        if self._mode in ("rest", "present"):
+            wp_name, closure_cmd = self._mode, self._goal_closure
         else:
             facts = self._facts(now, tp, closure, hstate, settled, flags)
             if not self._started:
@@ -286,18 +303,15 @@ class ArmPickPlace:
             if self._ik_fails > self.cfg.ik_fail_limit:
                 return self._fail(f"ik_failed:{wp_name}:{res_ik.pos_err_m:.3f}m")
         self._last_t = now
-        if self._mode == "rest" and self._reached(tp, target) and settled and self._closure_cmd == 0.0:
-            self._result = ArmStep(self._targets(q, self._q_goal, qh_cmd=self._hand_cmd(hand)), "REST", "succeeded")
-            self._mode_done_rest()
+        if self._mode in ("rest", "present") and self._reached(tp, target) and settled:
+            self._result = ArmStep(self._targets(q, self._q_goal, qh_cmd=self._hand_cmd(hand)), self._mode.upper(), "succeeded")
+            self.holding = self._goal_closure >= 0.9      # an open hand holds nothing; a closed one keeps the object
             return self._result
-        state = "REST" if self._mode == "rest" else self._skill.machine.state.value
+        state = self._mode.upper() if self._mode in ("rest", "present") else self._skill.machine.state.value
         self._result = ArmStep(self._targets(q, self._q_goal, qh_cmd=self._hand_cmd(hand)), state, "running")
         return self._result
 
     # ------------------------------------------------------------------ helpers
-    def _mode_done_rest(self) -> None:
-        self.holding = False
-
     def _hand_cmd(self, hand) -> np.ndarray:
         return hand.closure_to_joints(self._closure_cmd)
 

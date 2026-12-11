@@ -145,7 +145,7 @@ class RobotStack:
         return TaskObservation(f.stamp, self._xyyaw(f), self._fresh_scene(f.stamp), f.joints, f.base_speed,
                                self._safety == "stop" and not turning_ok, f.safe, tuple(self._cands),
                                f.head_depth if f.head_depth is not None else f.down_depth, f.roll, f.pitch, f.held, f.pose,
-                               self._gap(), f.yaw_rate, self._cells())
+                               self._gap(), f.yaw_rate, self._cells(), self._scene_t if self._fresh_scene(f.stamp) else None)
 
     def _cells(self):
         """Occupied cost-map cells ahead for the executor's local avoidance (only when it is enabled; None = none / no healthy map)."""
