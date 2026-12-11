@@ -88,11 +88,11 @@
       <label><input type="checkbox" id="mapfollow" checked> follow robot</label>
       <button id="mapview3d" title="3D view from behind the robot">3D</button><button id="mapviewtop" title="Top-down view">Top</button>
       <button id="mapzoomin">+</button><button id="mapzoomout">-</button>
-      <label title="Draw the accumulated map points. Off = the map is still built and used for goals, only not drawn."><input type="checkbox" id="ptson" checked> map points</label>
+      <label title="Draw the accumulated map points. Off = the map is still built and used for goals, only not drawn."><input type="checkbox" id="ptson"> map points</label>
       <button id="mapclear" title="Forget the accumulated lidar voxels and the trail">Clear map</button>
       <button id="clrmem" title="Forget the obstacles the guard remembers (low objects under the sensors). Only while standing, after you have SEEN the way is clear.">Clear obstacle memory</button>
       <label title="Live lidar scan (2 Hz) and what the obstacle guard sees: its zone, the returns behind its reading"><input type="checkbox" id="scanon" checked> live scan + guard</label>
-      <label title="2D costmap of the accumulated map (1 Hz, view only): red = occupied, dark red = not seen lately, amber = robot-width margin"><input type="checkbox" id="coston"> costmap</label>
+      <label title="2D costmap of the accumulated map (1 Hz, view only): red = occupied, dark red = not seen lately, amber = robot-width margin"><input type="checkbox" id="coston" checked> costmap</label>
       <span class="hint">Click the map to place a goal, then <b>Send goal</b>. The robot moves only while it is armed AND you hold
         <b>HOLD TO RUN</b> or the <b>G</b> key (waypoints mode). Release = stop. Orbit with the mouse; colour = height above the floor's base.</span>
     </div>
