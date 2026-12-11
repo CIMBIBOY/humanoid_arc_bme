@@ -231,7 +231,7 @@ def build_operator(args, clock=time.monotonic):
         from .footprint_wiring import build_footprint_worker
 
         try:
-            worker, rt.footprint_closers = build_footprint_worker(rt, src, rt.autonomy_cfg, clock=clock)
+            worker, rt.footprint_closers = build_footprint_worker(rt, src, rt.autonomy_cfg, clock=clock, separate_process=True)
         except (RuntimeError, ValueError) as exc:
             raise SystemExit(f"obstacle guard (footprint) not started: {exc}")
         rt.obstacle.distance = worker

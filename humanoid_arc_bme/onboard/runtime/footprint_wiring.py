@@ -26,7 +26,7 @@ def footprint_config(fc: dict) -> FootprintConfig:
     return FootprintConfig(**{k: v for k, v in fc.items() if k in names})
 
 
-def build_footprint_worker(rt, src, cfg: dict, camera=None, clock=time.monotonic):
+def build_footprint_worker(rt, src, cfg: dict, camera=None, clock=time.monotonic, separate_process=False, camera_factory=None):
     """Returns (worker, closers). `src.hub.lidar` / `.localizer` as in runtime/autonomy_main.build_sensors. `camera`: an injected depth source
     for tests; otherwise a RealSenseSource from cfg['camera']."""
     fc = dict((cfg.get("obstacle", {}) or {}).get("footprint", {}) or {})
@@ -37,7 +37,7 @@ def build_footprint_worker(rt, src, cfg: dict, camera=None, clock=time.monotonic
     fcfg = footprint_config(fc)
     closers = []
     depth = None
-    if fcfg.require_depth:
+    if fcfg.require_depth and not separate_process:          # with a separate process the child opens the camera
         if camera is None:
             from ..sensors.realsense import RealSenseSource
             from ..pipeline.perception.sensing import camera_pose_from_mount
@@ -78,6 +78,18 @@ def build_footprint_worker(rt, src, cfg: dict, camera=None, clock=time.monotonic
             return None
         return (est.pose.position[0], est.pose.position[1], est.pose.yaw())
 
+    if separate_process:
+        from ..nav.footprint_process import ProcessGuardWorker, realsense_camera
+
+        try:
+            worker = ProcessGuardWorker(lidar, joints_fn, attitude_fn, pose_fn, fcfg, stride, cfg,
+                                        camera_factory=camera_factory or realsense_camera, clock=clock)
+        except RuntimeError as exc:
+            raise RuntimeError(f"depth camera or guard process unavailable ({exc}). Another program probably holds the camera; this runtime does not "
+                               "stop other programs. Free it, or set obstacle.footprint.require_depth: false (lidar only: low objects closer "
+                               "than about 1 m are then NOT seen).") from exc
+        closers.append(worker.close)
+        return worker, closers
     guard = FootprintGuard(lidar, depth=depth, joints_fn=joints_fn, attitude_fn=attitude_fn, pose_fn=pose_fn if fcfg.memory else None,
                            cfg=fcfg, clock=clock)
     worker = GuardWorker(guard).start()
