@@ -36,6 +36,8 @@ def test_policy_clearance_reads_meta(tmp_path):
 def test_current_policy_is_refused_for_s3(lay):
     """The ONNX in policy/onnx at the time of writing is agent 1's provisional r2 export (0/9 in agent 2's full chain)."""
     meta = lay.policy_path.with_name("standup_meta.json")
+    if not lay.policy_path.exists():
+        pytest.skip("the policy ONNX is not in this checkout (policy/onnx/standup.onnx was not imported)")
     if not meta.exists():
         pytest.skip("no policy meta file present")
     if "provisional" not in meta.read_text().lower():
