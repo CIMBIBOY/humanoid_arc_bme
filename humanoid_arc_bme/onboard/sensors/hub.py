@@ -7,12 +7,15 @@ feed leaves `joints` None, which makes the task layer refuse arm tasks with a re
 
 from __future__ import annotations
 
+import collections
 import math
 import time
 from typing import Protocol
 
 from humanoid_arc_bme.onboard.g1_layout import LEFT_HAND_JOINTS, RIGHT_HAND_JOINTS
 from humanoid_arc_bme.onboard.stack import SensorFrame
+
+SPEED_WINDOW_S = 1.0   # base speed: displacement over this window (see SensorHub._measure_speed)
 
 
 class HandFeed(Protocol):
@@ -36,7 +39,7 @@ class SensorHub:
         """camera.latest() -> (rgb | None, DepthFrame | None); lidar.latest() -> LidarFrame | None;
         localizer.estimate(stamp) -> LocalizerEstimate | None; hands: HandFeed."""
         self.camera, self.lidar, self.localizer, self.hands, self.clock = camera, lidar, localizer, hands, clock
-        self._prev: tuple[float, float, float] | None = None   # (stamp, x, y) of the last pose
+        self._poses: collections.deque = collections.deque()   # (stamp, x, y) of the localizer poses of the last SPEED_WINDOW_S
         self._speed = 0.0
 
     def _joints(self, state) -> dict | None:
@@ -52,16 +55,22 @@ class SensorHub:
         return q
 
     def _measure_speed(self, est) -> float:
-        """Planar speed from successive localizer poses (the G1 reports no base velocity), lightly low-passed."""
+        """Planar speed from the localizer poses (the G1 reports no base velocity): displacement over the last SPEED_WINDOW_S. Differencing
+        successive poses (>= 0.05 s apart) read a standing robot at 0.04-0.30 m/s in Isaac (pose noise / 0.05 s), above every "still"
+        threshold (0.03 m/s), so the Fetch search never started its dwell; over 1 s the noise term is 20x smaller while a walk at the
+        0.3 m/s minimum still reads 0.3 m/s. A started walk shows within the window; every "still" user also requires a zero base command."""
         if est is None or not est.healthy:
             return self._speed
-        x, y = est.pose.position[0], est.pose.position[1]
-        if self._prev is not None and est.stamp - self._prev[0] >= 0.05:
-            v = math.hypot(x - self._prev[1], y - self._prev[2]) / (est.stamp - self._prev[0])
-            self._speed = 0.5 * self._speed + 0.5 * v
-            self._prev = (est.stamp, x, y)
-        elif self._prev is None:
-            self._prev = (est.stamp, x, y)
+        t, x, y = est.stamp, est.pose.position[0], est.pose.position[1]
+        q = self._poses
+        if q and t <= q[-1][0]:
+            return self._speed
+        q.append((t, x, y))
+        while len(q) > 2 and t - q[1][0] >= SPEED_WINDOW_S:   # keep the oldest pose that is still at least the window old
+            q.popleft()
+        dt = t - q[0][0]
+        if dt >= 0.5 * SPEED_WINDOW_S:
+            self._speed = math.hypot(x - q[0][1], y - q[0][2]) / dt
         return self._speed
 
     @staticmethod
