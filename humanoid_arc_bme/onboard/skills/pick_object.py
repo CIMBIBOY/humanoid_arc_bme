@@ -203,11 +203,34 @@ def _rz(a):
 
 
 
-@functools.lru_cache(maxsize=64)
+@functools.lru_cache(maxsize=256)
 def pocket_for(hull_path: str, fp: "HH.Footprint"):
-    """Cached pocket per (hull file, footprint): the solve takes seconds on the robot computer, an object type is solved once (warm it at
-    start-up for the vocabulary's objects with this same call)."""
+    """Cached pocket per (hull file, footprint). A solve takes seconds (2.5 s on the desktop), longer than the plan phase's budget, so the
+    objects the robot knows are solved at start-up (warm_pockets); a plan then only looks its pocket up."""
     return HH.solve_pocket(HH.cached_hull(hull_path), fp, x_range=(0.08, 0.20), y_range=(0.0, 0.12), z_range=(-0.06, 0.04))
+
+
+def footprint_of(obj: "ObjectSpec", heading: float) -> "HH.Footprint":
+    """The object's cross-section in the top grasp's wrist frame (= the heading frame): boxes in canonical form (Footprint.box)."""
+    if obj.kind == "cylinder":
+        return HH.Footprint(float(obj.height_m), radius_m=float(obj.radius_m))
+    return HH.Footprint.box(float(obj.size_m[2]), (float(obj.size_m[0]), float(obj.size_m[1])), float(obj.yaw_rad) - heading)
+
+
+def warm_pockets(objs, hull_path: str = str(HAND_HULL_PATH), box_yaws: int = 18):
+    """Solve the top-grasp pockets of `objs` (ObjectSpec) in a daemon thread and return the thread: call at start-up for every object the
+    robot knows. A box is solved at every canonical yaw (box_yaws steps over the quarter turn), a cylinder once."""
+    import threading
+
+    fps = []
+    for o in objs:
+        if o.kind == "cylinder":
+            fps.append(footprint_of(o, 0.0))
+        else:
+            fps += list(dict.fromkeys(footprint_of(o, -k * (math.pi / 2) / box_yaws) for k in range(box_yaws)))
+    th = threading.Thread(target=lambda: [pocket_for(hull_path, fp) for fp in fps], name="pocket-warm", daemon=True)
+    th.start()
+    return th
 
 
 class PickObjectSkill:
@@ -630,11 +653,7 @@ class PickObjectSkill:
         if cfg.top_pocket is not None:
             self._pocket_info = {"pocket": "fixed"}
             return np.asarray(cfg.top_pocket, float), ""
-        if o.kind == "cylinder":
-            fp = HH.Footprint(o.height_m, radius_m=o.radius_m)
-        else:
-            fp = HH.Footprint(float(o.size_m[2]), half_xy=(float(o.size_m[0]) / 2, float(o.size_m[1]) / 2), yaw_rad=float(o.yaw_rad) - heading)
-        pk = pocket_for(cfg.hand_hull_path, fp)
+        pk = pocket_for(cfg.hand_hull_path, footprint_of(o, heading))
         if pk is None:
             return None, "no grasp pocket for this object in the Dex3 hand (clearance / support / contact / opposition all fail)"
         self._align_tol = min(cfg.close_align_tol_m, pk.tolerance_m)
