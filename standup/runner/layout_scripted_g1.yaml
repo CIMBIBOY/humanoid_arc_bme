@@ -1,0 +1,57 @@
+# SCRIPTED get-up layout for runner/getup_scripted.py (copied from scripted/layout_scripted_g1.yaml 2026-12-11 09:40).
+# kp/kd here are only placeholders: the runner replaces them by the trajectory's first-row gains (RAMP target) and then
+# sends the trajectory's per-row gains. Original header follows.
+# Layout for agent 1's get-up policy. Copied from their training code (policy/standup: robot_params.py, env_cfg.py, mdp.py,
+# read 01:00) and checked against their interface doc policy/README.md (read 01:45): every value agrees.
+name: scripted_getup_g1_29dof
+control_hz: 50                           # robot_params.CONTROL_DT 0.02
+joint_order: [left_hip_pitch_joint, left_hip_roll_joint, left_hip_yaw_joint, left_knee_joint, left_ankle_pitch_joint,
+  left_ankle_roll_joint, right_hip_pitch_joint, right_hip_roll_joint, right_hip_yaw_joint, right_knee_joint,
+  right_ankle_pitch_joint, right_ankle_roll_joint, waist_yaw_joint, waist_roll_joint, waist_pitch_joint,
+  left_shoulder_pitch_joint, left_shoulder_roll_joint, left_shoulder_yaw_joint, left_elbow_joint, left_wrist_roll_joint,
+  left_wrist_pitch_joint, left_wrist_yaw_joint, right_shoulder_pitch_joint, right_shoulder_roll_joint,
+  right_shoulder_yaw_joint, right_elbow_joint, right_wrist_roll_joint, right_wrist_pitch_joint, right_wrist_yaw_joint]
+default_pose: [-0.312, 0.0, 0.0, 0.669, -0.363, 0.0, -0.312, 0.0, 0.0, 0.669, -0.363, 0.0, 0.0, 0.0, 0.0,
+  0.2, 0.2, 0.0, 0.6, 0.0, 0.0, 0.0, 0.2, -0.2, 0.0, 0.6, 0.0, 0.0, 0.0]
+# SONIC deploy gains (robot_params.KP / KD = policy_parameters.hpp)
+kp: [99.10, 99.10, 40.18, 99.10, 28.50, 28.50, 99.10, 99.10, 40.18, 99.10, 28.50, 28.50, 40.18, 28.50, 28.50,
+  14.25, 14.25, 14.25, 14.25, 14.25, 16.78, 16.78, 14.25, 14.25, 14.25, 14.25, 14.25, 16.78, 16.78]
+kd: [6.309, 6.309, 2.558, 6.309, 1.814, 1.814, 6.309, 6.309, 2.558, 6.309, 1.814, 1.814, 2.558, 1.814, 1.814,
+  0.907, 0.907, 0.907, 0.907, 0.907, 1.068, 1.068, 0.907, 0.907, 0.907, 0.907, 0.907, 1.068, 1.068]
+action_scale: 0.5                        # ACTION_SCALE
+action_clip: 5.0                         # ACTION_CLIP
+action_ema: 0.6                          # ACTION_EMA: q_t = q_prev + 0.6 (default + 0.5 a - q_prev), started from the measured pose
+obs:
+  history_length: 5                      # term-major, oldest -> newest, first frame fills all slots (policy/README.md)
+  history_order: term_major
+  terms:
+    - {name: base_ang_vel, scale: 0.25}  # pelvis IMU gyro (rt/lowstate imu_state)
+    - {name: projected_gravity}
+    - {name: joint_pos_rel}
+    - {name: joint_vel, scale: 0.05}
+    - {name: last_action}                # raw clipped action (mdp.obs_last_action = raw_actions)
+start:
+  orientation: supine                    # trained mostly on the back (reset_lying prone_prob 0.0)
+ramp_s: 2.0
+safety:
+  max_target_rate: 10.0
+  getup_timeout_s: 75.0                  # trajectory ~22 s; up to 2 retries (player_core retry) -> ~66 s, plus the done hold
+done:                                    # = handover/PROTOCOL.md section 2 (also the defaults); held 0.5 s
+  tilt_deg: 3.0
+  gyro_rad_s: 0.25
+  dq_legs_rad_s: 0.3
+  dq_arms_rad_s: 0.6
+  height_m: 0.70
+  leg_err_rad: 0.15
+  hold_s: 0.5
+scripted:
+  # sha256 of scripted/traj/getup_v9.npz (= traj/getup.npz since 11:23; v8 + retry_fwd_z 0.0), measured 2026-12-11 11:25.
+  # `run` refuses any other file. v8 was d37309ee7e652f95364973d8f3416780bdf9d14b4ba718eea9d2eb2b688a3296 (Isaac with this
+  # runner: 8/10; to run v8 again, put that hash here).
+  traj_sha256: 8000e3d24e260611eafb67f30fb10106fb75e51ea11ef750e2e7e88a7a45982c
+  floor_tilt_max_retry_deg: 135.0         # floor rows up to the end of the retry window (row 784) while a retry is left:
+                                         # failed pushes lie curled at 113-128 deg (Isaac, 30 trials) and must reach the retry
+  floor_tilt_max_deg: 110.0              # fall check on the floor rows (envelope 180 there). The plan itself leans back to
+                                         # 90.5 deg at 12.5 s (MuJoCo closed loop, rc_v8b trial 0): 100 left only 9 deg margin
+handover:                                # the policy keeps balancing until SONIC's first rt/lowcmd; see handover/PROTOCOL.md
+  post_log_s: 10.0

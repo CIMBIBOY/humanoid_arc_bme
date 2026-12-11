@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Get-up runner, SCRIPTED TRAJECTORY mode: the scripted agent's keyframe player (scripted/player_core.py + balance.py,
+imported from there, not copied) on top of THIS folder's current getup_runner.py. Replaces scripted/getup_runner_scripted.py,
+whose base (scripted/getup_runner_base.py) is a stale 03:53 copy of the runner (Opus review 2026-12-11, section 2).
+
+    getup_scripted.py --traj ../scripted/traj/getup_v8.npz check   --layout layout_scripted_g1.yaml
+    getup_scripted.py --traj ../scripted/traj/getup_v8.npz replay  --layout layout_scripted_g1.yaml --replay ls.npz
+    getup_scripted.py --traj ../scripted/traj/getup_v8.npz dry-run --layout layout_scripted_g1.yaml --iface eth0
+    getup_scripted.py --traj ../scripted/traj/getup_v8.npz run     --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd [...]
+
+Everything except the controller is getup_runner.py, unchanged: DDS link, prechecks, watchdog, clamps, the e-stop table
+(never damps an upright robot by itself), the PROTOCOL finished check, the SONIC gate, the ZMQ start sender, logging.
+What this mode changes:
+  * the controller is player_core.Player: target = trajectory row (+ balancer offsets), gains = the row's kp/kd;
+  * RAMP ramps to the trajectory's first-row gains;
+  * the trajectory file must match `scripted.traj_sha256` in the layout (`run` refuses otherwise, also --ramp-only;
+    the other modes warn) and pass player_core.validate with a real tilt envelope (no bypass flag);
+  * fall check over the WHOLE plan: the player's per-row envelope on the stance rows, and on the floor rows (where the
+    envelope is 180 = off) a finite limit `scripted.floor_tilt_max_deg` (default 100 deg, the layout sets 110: lying is 90, so this catches a
+    roll past flat / pelvis turning over; a fall back onto the seat is the player's retry, and the operator's);
+  * a plan deviation (tilt beyond the envelope, leg tracking error 0.6 rad for 0.5 s) on a robot that is not upright ->
+    e-stop "plan_deviation" (damping, it is low); on an upright robot it is only noted and the balancer keeps going
+    (same rule as every other fault the controller survives); bad gains or a non-finite target -> "nonfinite" (upright:
+    freeze; otherwise damping);
+  * an operator stop while upright (POLICY_HOLD) freezes the plan at the current row, the balancer keeps going;
+  * done = the plan has ended AND the PROTOCOL finished check holds (0.5 s).
+NOTHING HERE HAS RUN ON A ROBOT.
+"""
+from __future__ import annotations
+
+import hashlib
+import sys
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import getup_runner as G  # noqa: E402
+
+PLAYER_DIR = HERE.parent / "scripted"
+KP_MAX = 4.0 * G.SONIC_KP   # per-joint gain bounds, as the scripted agent's runner: checked at load and on every tick
+KD_MAX = 2.0 * G.SONIC_KD
+NOTE_ONLY_PLAN = "plan_deviation"
+
+
+def _player_modules(player_dir=PLAYER_DIR):
+    if str(player_dir) not in sys.path:
+        sys.path.insert(0, str(player_dir))
+    import player_core
+    return player_core
+
+
+def sha256_file(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class ScriptedRunner(G.Runner):
+    traj: dict | None = None        # set by main() (or tests) before construction
+
+    def __init__(self, lay, policy, link, live, **kw):
+        super().__init__(lay, policy, link, live, **kw)
+        if self.traj is None:
+            raise RuntimeError("ScriptedRunner.traj is not set")
+        pc = _player_modules()
+        self.player = pc.Player(self.traj)
+        self.player_started = False
+        lay.kp = np.asarray(self.traj["kp"][0], float).copy()   # RAMP goes to the trajectory's first gains
+        lay.kd = np.asarray(self.traj["kd"][0], float).copy()
+        sc = lay.scripted or {}
+        self.floor_tilt_max = float(sc.get("floor_tilt_max_deg", 100.0))
+        # until the end of the player's retry window, while a retry is still left: a failed push lies curled on its back at
+        # 113-128 deg (Isaac, scripted agent, 30 randomised v8 trials; passes peak at 86-91), and must reach the retry rows
+        self.floor_tilt_max_retry = float(sc.get("floor_tilt_max_retry_deg", self.floor_tilt_max))
+        self.retry_end_row = (int(self.traj["retry_row"]) + pc.RETRY_WIN) if int(self.traj.get("retry_max", 0)) > 0 else -1
+        self.retry_fwd_z = float(getattr(self.player, "retry_fwd_z", pc.RETRY_FWD_Z))
+        self.retries_seen = 0
+        self.retry_latch = False      # a retry just fired: keep the retry limit until the robot first comes below 110 deg
+        self.last_play = None
+
+    def _play(self, t, s):
+        if not self.player_started:
+            self.player.start(s.q, t)
+            self.player_started = True
+        cmd = self.player.step(t, s.q, s.dq, s.quat, s.gyro)
+        gains_ok = (np.isfinite(cmd["kp"]).all() and np.isfinite(cmd["kd"]).all() and (cmd["kp"] >= 0).all()
+                    and (cmd["kd"] >= 0).all() and (cmd["kp"] <= KP_MAX + 1e-6).all() and (cmd["kd"] <= KD_MAX + 1e-6).all())
+        if not gains_ok or not np.isfinite(cmd["q"]).all():
+            raise FloatingPointError("scripted player: bad gains or non-finite target")
+        lim = float(self.traj["tilt_lim"][cmd["row"]])
+        if cmd["retries"] > self.retries_seen:          # the player restarted the plan this tick (also the LAST retry)
+            self.retries_seen, self.retry_latch = cmd["retries"], True
+        if cmd["tilt"] < self.floor_tilt_max:
+            self.retry_latch = False
+        retry_left = (cmd["row"] <= self.retry_end_row and self.player.retries < self.player.retry_max
+                      and self.player.freeze_i is None)  # a frozen plan cannot retry
+        # only a robot lying curled on its BACK (pelvis x axis up, as the player's retry needs) gets the retry limit; one
+        # rolling over onto its front is damped at the normal limit (no retry would ever pick it up)
+        on_back = float(G.quat_to_rot(s.quat)[2, 0]) > self.retry_fwd_z - 0.2
+        floor_lim = self.floor_tilt_max_retry if ((retry_left or self.retry_latch) and on_back) else self.floor_tilt_max
+        if cmd["abort"] is None and lim >= 179.0 and cmd["tilt"] > floor_lim:
+            cmd["abort"] = f"tilt {cmd['tilt']:.0f} > {floor_lim:.0f} deg on the floor (row {cmd['row']})"
+        self.last_play = cmd
+        return cmd
+
+    def on_hold(self, t):
+        self.player.freeze(t)           # a freeze (ESTOP_HOLD) also stops the plan clock: a resume continues at that row
+
+    def policy_step(self, s):  # the base calls this in GATE_OPEN and when resuming from a freeze
+        cmd = self._play(self.link.now(), s)
+        return cmd["q"], np.zeros(self.lay.n_act)
+
+    def control(self, t, s, height, feet, tilt):
+        lay = self.lay
+        if self.phase == "RAMP":
+            return super().control(t, s, height, feet, tilt)
+        prev = self.last_cmd.q if self.last_cmd is not None else None
+        if self.phase == "POLICY_HOLD":   # operator stop while upright: stop advancing along the plan, keep balancing
+            self.player.freeze(t)
+        cmd = self._play(t, s)
+        zero = np.zeros(lay.n_act)
+        if cmd["abort"]:
+            if self.upright:
+                self.note(t, NOTE_ONLY_PLAN, f"({cmd['abort']}) the balancer keeps going")
+            else:
+                self.say(t, f"PLAN DEVIATION: {cmd['abort']}")
+                self.estop(t, NOTE_ONLY_PLAN)
+                return cmd["q"], zero
+        if self.phase == "HOLD_FOR_SONIC" and self.maybe_open_gate(t, s, height, tilt):
+            return cmd["q"], zero
+        q = G.limit_command(lay, cmd["q"], cmd["kp"], cmd["kd"], s, prev, self.counts)
+        self.send(G.Cmd(q, cmd["kp"].copy(), cmd["kd"].copy()))
+        if self.phase == "POLICY" and cmd["done"] and self.finished_ok:
+            self.done_t = t
+            v = self.done_det.last
+            self.say(t, f"DONE (plan ended, PROTOCOL check held {lay.done.hold_s} s): height {v['height']:.3f} m, tilt "
+                        f"{v['tilt']:.1f} deg, retries {cmd['retries']}")
+            if self.handover:
+                self.set_phase(t, "HOLD_FOR_SONIC", "(the balancer keeps the robot up until the gate)")
+            else:
+                self.estop(t, "done_no_handover")
+        return cmd["q"], zero
+
+
+def load_checked(path, lay=None) -> tuple[dict | None, list[str], str]:
+    """(trajectory, problems, sha256). Problems = player_core.validate (gain bounds, a real envelope) + the runner's ranges."""
+    import io
+    pc = _player_modules()
+    raw = Path(path).read_bytes()         # one read: the hash is of exactly the bytes that are played
+    sha = hashlib.sha256(raw).hexdigest()
+    tr = pc.load_traj(io.BytesIO(raw))
+    probs = pc.validate(tr, KP_MAX, KD_MAX, need_envelope=True)
+    lo, hi = G.JOINT_RANGE[:, 0], G.JOINT_RANGE[:, 1]
+    if not probs and (np.any(tr["q_ref"] < lo - 1e-6) or np.any(tr["q_ref"] > hi + 1e-6)):
+        probs.append("q_ref outside the runner's joint table")
+    return tr, probs, sha
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--traj" not in argv:
+        print("usage: getup_scripted.py --traj FILE.npz <getup_runner mode and options>")
+        return 1
+    k = argv.index("--traj")
+    path = argv[k + 1]
+    del argv[k:k + 2]
+    if "--no-envelope-ok" in argv:
+        print("REFUSED: --no-envelope-ok does not exist in this runner (the tilt envelope is required).")
+        return 1
+    mode = next((x for x in argv if x in ("check", "dry-run", "record", "replay", "run", "summary")), None)
+    if mode in ("record", "summary"):
+        return G.main(argv)
+    tr, probs, sha = load_checked(path)
+    print(f"trajectory {path}: sha256 {sha}, {tr['T']} rows, {tr['t_end']:.1f} s, phases {tr['phase_names']}, "
+          f"max kp {np.max(tr['kp']):.0f}")
+    if probs:
+        print("REFUSED: " + "; ".join(probs))
+        return 1
+    lay_path = argv[argv.index("--layout") + 1] if "--layout" in argv else None
+    pin = None
+    if lay_path:
+        lay = G.load_layout(lay_path)
+        pin = (lay.scripted or {}).get("traj_sha256")
+        pin = str(pin).lower() if pin else None
+    if pin != sha:
+        why = ("the layout pins no trajectory (scripted.traj_sha256)" if not pin
+               else f"the trajectory's sha256 is not the layout's scripted.traj_sha256 ({pin})")
+        if mode == "run":
+            print("REFUSED:", why)
+            return 1
+        print("WARNING:", why, "(run would refuse)")
+    ScriptedRunner.traj = tr
+    pc = _player_modules()
+    print(f"player code: {pc.__file__} sha256 {sha256_file(pc.__file__)[:16]}")
+    return G.main(argv, runner_cls=ScriptedRunner, policy_loader=lambda lay: None, refusal=lambda lay: None,
+                  banner="scripted get-up runner")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
