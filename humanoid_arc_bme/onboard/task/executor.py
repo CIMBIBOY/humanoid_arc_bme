@@ -437,7 +437,7 @@ class TaskExecutor:
         if self.cfg.pick_skill == "pick_object" and self.cfg.pick_grasp_style == "top":
             from humanoid_arc_bme.onboard.skills.pick_object import warm_pockets
 
-            # the grasp pockets of every vocabulary object, solved once in the background now: a solve takes seconds, the plan phase has 2 s
+            # the grasp pockets of every vocabulary object, solved once in the background now: a solve takes seconds, a plan only looks them up
             self._pocket_warm = warm_pockets([grasp_spec(k, (0.0, 0.0, 0.0)) for k in _vocabulary().objects])
         self.arm = arm
         self.door = door               # skills.door_runner.DoorRunner, or None: "open the door" is refused
