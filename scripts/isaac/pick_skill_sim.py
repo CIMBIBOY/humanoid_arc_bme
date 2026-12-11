@@ -79,7 +79,7 @@ def main() -> dict:
     from humanoid_arc_bme.onboard.g1_layout import LEFT_HAND_JOINTS, MOTOR_JOINTS, RIGHT_HAND_JOINTS
     from humanoid_arc_bme.onboard.paths import DEFAULT_LIMITS
     from humanoid_arc_bme.onboard.skills.door import DoorObservation
-    from humanoid_arc_bme.onboard.skills.pick_object import ObjectSpec, PickConfig, PickObjectSkill, warm_pockets
+    from humanoid_arc_bme.onboard.skills.pick_object import STANCE_M, ObjectSpec, PickConfig, PickObjectSkill, warm_pockets
 
     rng = np.random.default_rng(args.seed)
     yaw = math.pi / 2 + math.radians(float(rng.uniform(-3, 3)))
@@ -87,10 +87,10 @@ def main() -> dict:
     left = np.array([-face[1], face[0]])
     pelvis_xy = np.array(HOME) + rng.uniform(-0.02, 0.02, 2)
     on_table = args.case.endswith("_table")
-    if args.grasp_style == "top":           # the old demo's stance: object 0.42 m ahead, 0.18 m to the right (the top grasp's reach)
-        dist0, lat0 = 0.42, -0.18
-    else:                                   # the side grasp: the robot-side reach_sweep dock pose
-        dist0, lat0 = (0.275, -0.35) if CASES[args.case][0] == "cylinder" or args.case == "glasses_table" else (0.30, 0.0)
+    if args.grasp_style == "top" or CASES[args.case][0] == "cylinder" or args.case == "glasses_table":
+        dist0, lat0 = STANCE_M[args.grasp_style][0], -STANCE_M[args.grasp_style][1]    # the right hand: its side is -y (left = +y)
+    else:                                   # side style, two-hand box: centred ahead
+        dist0, lat0 = 0.30, 0.0
     dist = args.dist if args.dist is not None else dist0
     lat = args.lateral if args.lateral is not None else lat0
     obj_xy = pelvis_xy + face * dist + left * lat
@@ -201,6 +201,7 @@ def main() -> dict:
 
     place_off = (float(left[0] * 0.10), float(left[1] * 0.10), 0.0)
     cfg = dataclasses.replace(PickConfig(), place_offset=place_off, grasp_style=args.grasp_style, plan_in_thread=True,   # as the robot (executor)
+                              waist_pitch_tracked=args.controller != "sonic",          # SONIC holds the waist pitch itself
                               top_pocket=None if args.top_pocket is None else tuple(args.top_pocket))
     if args.controller in ("standin", "wbc"):                             # the stand-in / WBC stand lower than SONIC: use the MEASURED pelvis height
         cfg = dataclasses.replace(cfg, pelvis_height_m=float(robot.truth()["pos"][2]))

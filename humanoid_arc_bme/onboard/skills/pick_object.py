@@ -46,6 +46,10 @@ RUNNING, SUCCEEDED, FAILED = "running", "succeeded", "failed"
 ZERO = (0.0, 0.0, 0.0)
 LEFT_DEFAULT = (0.2, 0.2, 0.0, 0.6, 0.0, 0.0, 0.0)
 HAND_HULL_PATH = CONFIG_DIR / "dex3_right_hand_hull.json"   # measured Dex3 hand (scripts/isaac/hand_hull_dump.py)
+# Where the object's centre stands before the arm moves, per grasp style: (ahead of the pelvis, toward the grasping arm's side), metres.
+# One table for the robot executor and the Isaac harness. top: the old demo's stance, solvable with the waist pitch held (SONIC) and
+# validated under SONIC in Isaac (cup / mug, 2026-12-11); side: the offline reach sweep's dock pose (joint margin 0.049).
+STANCE_M = {"top": (0.42, 0.18), "side": (0.275, 0.35)}
 TIMEOUTS = {"plan": 2.0, "ready": 12.0, "pregrasp": 12.0, "approach": 10.0, "close": 4.0, "grip": 4.0, "lift": 8.0, "place": 15.0, "release": 4.0, "retreat": 8.0,
             "home": 8.0}
 HELD = ("lift", "rise", "carry", "place")
@@ -116,6 +120,12 @@ class PickConfig:
     top_grip_q: tuple = (0.0, -0.6, -0.9, 0.9, 0.9, 0.9, 0.9)
     top_held_short_rad: float = 0.10            # held = some index/middle joint stopped this far short of top_grip_q (blocked by the object)
     top_grasp_dz_m: tuple = (0.0, 0.02, -0.02)
+    waist_pitch_tracked: bool = True            # does the whole-body controller follow a commanded waist pitch? SONIC does NOT: commanded -0.132,
+                                                # measured 0.004-0.025 through a whole pick (Isaac i1_mug_s2, 2026-12-11; yaw and roll follow), so a plan
+                                                # that leans with it puts the hand short and the servo makes it up with roll and yaw at their bounds.
+                                                # False (set by the SONIC callers: the robot executor, pick_skill_sim --controller sonic): plans hold the
+                                                # pitch within +-waist_pitch_hold_rad. True: a controller that tracks it (stand-in, WBC, the test worlds)
+    waist_pitch_hold_rad: float = 0.02
     box_palm_tilts_deg: tuple = (0.0, -20.0, 20.0, -35.0, 35.0)   # two hands: finger tilts about the palm normal tried; best joint margin wins
     box_min_margin: float = 0.0                 # two-hand plan: > 0 refuses plans whose smallest arm-joint margin (fraction of the range, over
                                                 # grasp, pre-grasp, lift) is below it. 0 = off (R24 item 1 withdrawn: invalid runs)
@@ -248,6 +258,9 @@ class PickObjectSkill:
         self.hands = {"left": Dex3Hand("left", limits), "right": Dex3Hand("right", limits)}
         self.bias = np.array(cfg.fk_bias, float)
         self.two_hand = obj.kind == "box" and min(obj.size_m[0], obj.size_m[1]) > cfg.one_hand_max_width_m
+        if not cfg.waist_pitch_tracked:                  # the controller holds the waist pitch itself: plan with it where it stays
+            i = WAIST_JOINTS.index("waist_pitch_joint")
+            self.kin_r.lower[i], self.kin_r.upper[i] = -cfg.waist_pitch_hold_rad, cfg.waist_pitch_hold_rad
         self._squat_h = None                     # pelvis height while squatting (floor objects), None = standing
         self._lowered = False
         self.posture = None                      # (planner mode, height) requested from the controller, None = standing
