@@ -13,7 +13,8 @@ What it sends, and when:
     0.5 s standing-start ramp and enters CONTROL at Init Done; SONIC's WAIT_FOR_CONTROL hold cannot keep a free robot up
     for more than about 1 s, PROTOCOL section 0);
   * cancel_start(): stops repeating the start (the runner took back over because SONIC did not write);
-  * it NEVER sends stop=1 (= the deploy's 'O' damping: a plank fall on a standing robot).
+  * it never sends stop=1 (= the deploy's 'O' damping: a plank fall on a standing robot) on the gate path; the one exception is
+    request_stop(), called by the runner only for a robot that is DOWN after the hand-over.
 connected() is True once a peer (the deploy's SUB socket) has connected to our port (ZMQ socket monitor: ACCEPTED, and
 not since DISCONNECTED). PUB/SUB has no acknowledgement: a connected peer is the strongest confirmation available.
 NOTHING HERE HAS RUN AGAINST THE DEPLOY ON THE ROBOT.
@@ -65,9 +66,10 @@ def decode(msg: bytes) -> tuple[str, dict]:
 
 
 class ZmqTransport:
-    """PUB socket bound to tcp://<bind>:<port>, with a monitor for peer connections."""
+    """PUB socket bound to tcp://<bind>:<port>, with a monitor for peer connections. Loopback by default: the deploy must run on THIS
+    host (PROTOCOL.md section 6, topology), so a deploy on another machine cannot even connect (it would also never see the touched gate)."""
 
-    def __init__(self, port: int = 5556, bind: str = "*"):
+    def __init__(self, port: int = 5556, bind: str = "127.0.0.1"):
         import zmq
         self.zmq = zmq
         self.ctx = zmq.Context.instance()
@@ -114,6 +116,7 @@ class SonicStarter:
         self.sent = {"command": 0, "planner": 0}
         self.first_start_t: float | None = None
         self.errors = 0
+        self.stop_sent = False
         self._next_idle = self._next_start = 0.0
         self._stop = threading.Event()
         self._th: threading.Thread | None = None
@@ -125,6 +128,15 @@ class SonicStarter:
                 self.gate_t = self.clock()
                 self._next_start = 0.0
                 self.pump()              # the first start goes out now, not on the next thread tick
+
+    def request_stop(self):
+        """The ONE place a stop (the deploy's own 'O' = damping) can be sent: the runner calls it only for a robot that is DOWN after the
+        hand-over (PROTOCOL section 4). Three messages 50 ms apart; never before, never from the gate path."""
+        with self.lock:
+            self.cancelled = True
+            for _ in range(3):
+                self._send(command_message(False, True, False), "command")
+            self.stop_sent = True
 
     def cancel_start(self):
         with self.lock:
@@ -180,19 +192,107 @@ class SonicStarter:
                 "errors": self.errors}
 
 
-def deploy_pids(proc="/proc") -> list[int]:
+def _ancestors(pid: int, proc="/proc") -> set[int]:
+    out = set()
+    while pid > 1 and pid not in out:
+        out.add(pid)
+        try:
+            stat = open(f"{proc}/{pid}/stat").read()
+            pid = int(stat.rsplit(")", 1)[1].split()[1])      # field 4 (ppid), after the "(comm)" which may contain blanks
+        except (OSError, ValueError, IndexError):
+            break
+    return out
+
+
+def _is_deploy_argv(argv: list[str]) -> bool:
+    """The deploy BINARY: argv[0], or argv[1] behind an interpreter, is named g1_deploy*. Matching the file name (not any word of the
+    command line) is what stops a runner whose --sonic-log path contains 'g1_deploy' from finding itself (SWITCH_REVIEW S7)."""
     import os
-    import re
+    return any(os.path.basename(a).startswith("g1_deploy") for a in argv[:2])
+
+
+def deploy_pids(proc="/proc") -> list[int]:
+    """Processes that run the deploy binary, excluding this process and its ancestors (a wrapper shell or sudo carries our arguments)."""
+    import os
+    skip = _ancestors(os.getpid(), proc)
     out = []
     for d in os.listdir(proc):
-        if d.isdigit():
+        if d.isdigit() and int(d) not in skip:
             try:
-                cmd = open(f"{proc}/{d}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+                argv = open(f"{proc}/{d}/cmdline", "rb").read().decode(errors="replace").split("\0")
             except OSError:
                 continue
-            if re.search(r"g1_deploy_onnx_ref", cmd) and "getup_runner" not in cmd:
+            if _is_deploy_argv([a for a in argv if a]):
                 out.append(int(d))
     return out
+
+
+LOOPBACK = ("localhost", "::1", "[::1]")
+
+
+def _is_loopback(host: str) -> bool:
+    return host in LOOPBACK or host.startswith("127.")
+
+
+def deploy_topology_check(port: int, pids: list[int] | None = None, proc="/proc") -> tuple[bool, str]:
+    """B1: the runner and the deploy must run on the SAME host. The runner's evidence is local (the gate touch, the deploy's log and
+    /proc/<pid>/environ, rt/lowcmd of one DDS participant set), so a deploy that is configured to talk to another machine is refused:
+    its ZMQ host (`--zmq-host`, the binary's default is localhost) must be loopback and its port ours."""
+    pids = deploy_pids(proc) if pids is None else pids
+    for pid in pids:
+        try:
+            argv = [a for a in open(f"{proc}/{pid}/cmdline", "rb").read().decode(errors="replace").split("\0") if a]
+        except OSError:
+            continue
+        host, zport, itype = "localhost", 5556, None
+        for i, a in enumerate(argv[:-1]):
+            if a == "--zmq-host":
+                host = argv[i + 1]
+            elif a == "--zmq-port":
+                try:
+                    zport = int(argv[i + 1])
+                except ValueError:
+                    zport = -1
+            elif a == "--input-type":
+                itype = argv[i + 1]
+        if not _is_loopback(host):
+            return False, (f"deploy pid {pid} is configured for --zmq-host {host}: the runner and the deploy must run on the SAME host (the "
+                           "Jetson); start the deploy with --zmq-host 127.0.0.1 on the machine that runs this runner")
+        if zport != port:
+            return False, f"deploy pid {pid} uses --zmq-port {zport}, this runner's start sender is on {port}"
+        if itype is not None and itype != "zmq_manager":
+            return False, f"deploy pid {pid} has --input-type {itype}: the ZMQ start needs zmq_manager"
+    return True, "deploy command line: ZMQ host is loopback, port matches"
+
+
+NETWORK_FS = {"nfs", "nfs4", "cifs", "smb3", "smbfs", "sshfs", "fuse.sshfs", "9p", "ceph", "afs", "davfs", "fuse.davfs2", "glusterfs",
+              "lustre"}
+
+
+def path_on_network_fs(path: str, mounts="/proc/mounts") -> str | None:
+    """The filesystem type if `path` lives on a network mount (a gate file there could be 'touched' on one host and seen late, or not at
+    all, on the other), else None."""
+    import os
+    path = os.path.realpath(path)
+    best, fst = "", None
+    try:
+        for ln in open(mounts):
+            f = ln.split()
+            if len(f) >= 3:
+                mp = f[1].replace("\\040", " ")
+                if (path == mp or path.startswith(mp.rstrip("/") + "/")) and len(mp) > len(best):
+                    best, fst = mp, f[2]
+    except OSError:
+        return None
+    return fst if fst in NETWORK_FS else None
+
+
+def host_is_jetson() -> bool:
+    import os
+    try:
+        return "jetson" in open("/proc/device-tree/model", "rb").read().decode(errors="replace").lower() or os.path.exists("/etc/nv_tegra_release")
+    except OSError:
+        return os.path.exists("/etc/nv_tegra_release")
 
 
 def deploy_env_check(gate_file: str, pids: list[int] | None = None, proc="/proc") -> tuple[bool, str]:

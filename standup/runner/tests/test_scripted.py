@@ -162,6 +162,9 @@ class FakeStarter:
     def cancel_start(self):
         self.cancelled = True
 
+    def request_stop(self):
+        self.stops = getattr(self, "stops", 0) + 1
+
     def summary(self):
         return {"opened": len(self.opened), "cancelled": self.cancelled}
 

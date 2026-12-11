@@ -29,6 +29,7 @@ NOTHING HERE HAS RUN ON A ROBOT.
 from __future__ import annotations
 
 import hashlib
+import math
 import sys
 from pathlib import Path
 
@@ -37,6 +38,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import getup_runner as G  # noqa: E402
+import reposition as RP  # noqa: E402
 
 PLAYER_DIR = HERE.parent / "scripted"
 KP_MAX = 4.0 * G.SONIC_KP   # per-joint gain bounds, as the scripted agent's runner: checked at load and on every tick
@@ -57,6 +59,8 @@ def sha256_file(path) -> str:
 
 class ScriptedRunner(G.Runner):
     traj: dict | None = None        # set by main() (or tests) before construction
+    reposition_default = "on"       # the demo path: the limbs are anywhere, so move them to the plan's row 0 first (reposition.py)
+    supports_reposition = True
 
     def __init__(self, lay, policy, link, live, **kw):
         super().__init__(lay, policy, link, live, **kw)
@@ -65,9 +69,17 @@ class ScriptedRunner(G.Runner):
         pc = _player_modules()
         self.player = pc.Player(self.traj)
         self.player_started = False
-        lay.kp = np.asarray(self.traj["kp"][0], float).copy()   # RAMP goes to the trajectory's first gains
-        lay.kd = np.asarray(self.traj["kd"][0], float).copy()
         sc = lay.scripted or {}
+        if self.ramp_only:
+            self.reposition_mode = "off"                          # S2 = the plain gains ramp, nothing moves
+        self.repo_cfg = RP.RepositionCfg(**{k: float(v) if k != "gyro_ticks" else int(v)
+                                            for k, v in (sc.get("reposition") or {}).items()})
+        self.repo: RP.Repositioner | None = None
+        kp0, kd0 = np.asarray(self.traj["kp"][0], float), np.asarray(self.traj["kd"][0], float)
+        if self.reposition_mode == "off":
+            lay.kp, lay.kd = kp0.copy(), kd0.copy()               # RAMP goes to the trajectory's first gains
+        else:                                                     # RAMP goes to the LOW reposition gains; the Repositioner ramps them up
+            lay.kp, lay.kd = self.repo_cfg.gain_scale * kp0, math.sqrt(self.repo_cfg.gain_scale) * kd0
         self.floor_tilt_max = float(sc.get("floor_tilt_max_deg", 100.0))
         # until the end of the player's retry window, while a retry is still left: a failed push lies curled on its back at
         # 113-128 deg (Isaac, scripted agent, 30 randomised v8 trials; passes peak at 86-91), and must reach the retry rows
@@ -103,6 +115,40 @@ class ScriptedRunner(G.Runner):
         self.last_play = cmd
         return cmd
 
+    def after_ramp(self, t):
+        if self.reposition_mode == "off":
+            return super().after_ramp(t)
+        s = self.link.latest()
+        q0 = self.last_cmd.q if self.last_cmd is not None else s.q
+        self.repo = RP.Repositioner(q0, self.traj["q_ref"][0], self.traj["kp"][0], self.traj["kd"][0], s.quat, self.repo_cfg, t0=t)
+        c = self.repo_cfg
+        if self.repo.too_far:
+            self.say(t, f"REPOSITION REFUSED: the limbs are too far from the plan's start pose ({self.repo.T:.0f} s needed, limit {c.max_profile_s:g} s)")
+            self.estop(t, "reposition_abort")
+            return
+        self.set_phase(t, "REPOSITION", f"(every joint to the plan's row 0 in {self.repo.T:.1f} s, peak {c.max_rate:g} rad/s, gains x{c.gain_scale:g}; "
+                                        f"largest distance {self.repo.max_err:.2f} rad; the plan starts when all joints are within {c.tol_rad:g} rad)")
+
+    def reposition_control(self, t, s):
+        lay = self.lay
+        cmd = self.repo.step(t, s.q, s.dq, s.quat, s.gyro)
+        zero = np.zeros(lay.n_act)
+        if cmd["state"] == "abort":
+            self.say(t, f"REPOSITION ABORTED: {cmd['why']}. The robot is damped (it is lying). Reposition the limbs by hand and start again.")
+            self.estop(t, "reposition_abort")
+            return cmd["q"], zero
+        prev = self.last_cmd.q if self.last_cmd is not None else None
+        q = G.limit_command(lay, cmd["q"], cmd["kp"], cmd["kd"], s, prev, self.counts)
+        self.send(G.Cmd(q, cmd["kp"].copy(), cmd["kd"].copy()))
+        if cmd["state"] == "arrived":
+            self.say(t, f"REPOSITION done in {t - self.phase_t0:.1f} s: largest joint error to row 0 {self.repo.err(s.q)[0]:.3f} rad, body rolled at most "
+                        f"{self.repo.max_roll_deg:.1f} deg")
+            if self.reposition_mode == "only":
+                self.estop(t, "reposition_only")
+            else:
+                self.set_phase(t, "POLICY", "(limbs at the plan's row 0; the plan starts)")
+        return cmd["q"], zero
+
     def on_hold(self, t):
         self.player.freeze(t)           # a freeze (ESTOP_HOLD) also stops the plan clock: a resume continues at that row
 
@@ -114,6 +160,8 @@ class ScriptedRunner(G.Runner):
         lay = self.lay
         if self.phase == "RAMP":
             return super().control(t, s, height, feet, tilt)
+        if self.phase == "REPOSITION":
+            return self.reposition_control(t, s)
         prev = self.last_cmd.q if self.last_cmd is not None else None
         if self.phase == "POLICY_HOLD":   # operator stop while upright: stop advancing along the plan, keep balancing
             self.player.freeze(t)

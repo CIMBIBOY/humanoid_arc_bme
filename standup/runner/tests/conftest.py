@@ -39,11 +39,15 @@ def segment(t0, dur, q, quat, hz=500.0, dq=None, gyro=None, temp=None, err=None,
             "mode_pr": np.zeros(n, int)}
 
 
-def concat(*segs, foreign=None):
+def concat(*segs, foreign=None, foreign_until=None):
+    """foreign = times at which ANOTHER writer starts to publish rt/lowcmd. A real one (SONIC) keeps publishing at 500 Hz, which the
+    post-release watch relies on (a writer that stops is an alarm), so each time becomes a 500 Hz stream until `foreign_until`
+    (default: the end of the trace)."""
     out = {k: np.concatenate([s[k] for s in segs]) for k in segs[0]}
     out["tick"] = np.arange(len(out["t"]))
     if foreign is not None:
-        out["foreign_lowcmd_t"] = np.asarray(foreign, float)
+        end = out["t"][-1] if foreign_until is None else foreign_until
+        out["foreign_lowcmd_t"] = np.unique(np.concatenate([np.arange(f, end, 0.002) if f < end else np.array([f]) for f in foreign]))
     return out
 
 
@@ -106,3 +110,14 @@ def make_tiny_onnx(path, obs_dim, n_act, seed=0):
     model.ir_version = 8
     onnx.save(model, str(path))
     return W
+
+
+@pytest.fixture(autouse=True)
+def _scripted_runner_without_reposition(monkeypatch):
+    """The older scripted-runner tests start the plan straight after the ramp (the plan clock they assume). The REPOSITION phase has
+    its own tests (test_reposition.py), which pass reposition="on" explicitly."""
+    try:
+        import getup_scripted as gs
+    except Exception:  # noqa: BLE001
+        return
+    monkeypatch.setattr(gs.ScriptedRunner, "reposition_default", "off")

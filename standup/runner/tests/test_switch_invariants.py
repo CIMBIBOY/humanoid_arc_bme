@@ -54,13 +54,19 @@ def test_sonic_running_sees_the_deploy_binary_and_fails_closed(monkeypatch):
     assert g.sonic_running() is None             # pgrep failed: main() treats "not False" as "a deploy may run": refuse
 
 
-def test_sonic_running_false_positive_on_the_scripted_runner_path(monkeypatch):
-    """getup_scripted.py's own command line does not contain 'getup_runner', so a --sonic-log / --log path that contains
-    'gear_sonic' or 'g1_deploy' makes the runner see itself as a running deploy and refuse (safe, but confusing)."""
+def test_sonic_running_does_not_see_itself_or_its_ancestors(monkeypatch):
+    """S7 (fixed): the scripted runner's own command line (and its parent shell's) has gear_sonic / g1_deploy in a --sonic-log path; it
+    must not count as a running deploy. By pid, not by name: a real deploy with the same words still counts."""
     import subprocess as sp
-    own = "99 python3 getup_scripted.py --traj t.npz run --sonic-log /home/u/gear_sonic_deploy/sonic.log"
-    monkeypatch.setattr(sp, "run", lambda *a, **k: _Run(own + "\n"))
-    assert g.sonic_running() is True             # documents the false positive (fails closed)
+    me = os.getpid()
+    parent = os.getppid()
+    own = f"{me} python3 getup_scripted.py --traj t.npz run --sonic-log /home/u/gear_sonic_deploy/sonic.log"
+    shell = f"{parent} bash -c python3 getup_scripted.py run --sonic-log /home/u/gear_sonic_deploy/sonic.log"
+    monkeypatch.setattr(sp, "run", lambda *a, **k: _Run(own + "\n" + shell + "\n"))
+    assert g.sonic_running() is False
+    other = "4242 /home/u/gear_sonic_deploy/target/release/g1_deploy_onnx_ref --input-type zmq_manager real"
+    monkeypatch.setattr(sp, "run", lambda *a, **k: _Run(own + "\n" + other + "\n"))
+    assert g.sonic_running() is True
 
 
 def test_late_sonic_after_takeback_means_at_most_a_short_overlap_then_release(slay, tmp_path):
@@ -79,8 +85,8 @@ def test_late_sonic_after_takeback_means_at_most_a_short_overlap_then_release(sl
 
 
 def test_after_release_the_runner_is_silent_whatever_happens(slay, tmp_path):
-    """RELEASED is terminal: if SONIC stops or the robot falls after its first command, nobody commands the robot (no watchdog,
-    no take-back, no damping). Defined behaviour, but it relies on SONIC and the frame (SWITCH_REVIEW should-fix S5)."""
+    """RELEASED is terminal for COMMANDS: if the robot falls after SONIC's first command the runner sends nothing (not even damping).
+    Since S2 it is no longer blind: the fall is an alarm (exit 5), see test_post_release.py."""
     fell = quat_pitch(80.0)
     a = standing(0, 6.0)
     b = standing(6.0, 6.0)
@@ -90,7 +96,7 @@ def test_after_release_the_runner_is_silent_whatever_happens(slay, tmp_path):
     r, link, code = srun(tr, slay, make_traj(), handover=True, gate_file=str(tmp_path / "gate"), starter=FakeStarter())
     rel = [t for t, m in r.events if "RELEASED" in m][0]
     assert rel < 6.0 and not [t for t, _c in link.published if t > rel + 1e-9]
-    assert r.fault is None and code == 0         # a fall after release is not even a fault in the runner
+    assert r.fault == "post_release_fall" and code == 5 and r.sent_after_release == 0
 
 
 # ----------------------------------------------------------------------------------------------- (b) the gate is the same everywhere
