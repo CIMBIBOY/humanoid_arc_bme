@@ -123,3 +123,13 @@ def test_plans_for_sonic_hold_the_waist_pitch():
     assert sk._plan(w.obs()) == ""
     i = WAIST_JOINTS.index("waist_pitch_joint")
     assert abs(sk._seed["right"][i]) <= cfg.waist_pitch_hold_rad + 1e-6
+
+
+def test_a_cylinder_out_of_reach_with_the_heading_wrist_is_reached_with_a_turned_wrist():
+    """With the waist pitch held the top grasp's reach is a thin band; a cylinder grasps the same from any wrist yaw, so the plan turns it."""
+    cup = ObjectSpec("cylinder", (0.44, -0.22, 0.81), radius_m=0.035, height_m=0.10)
+    heading_only = dataclasses.replace(TOP, waist_pitch_tracked=False, top_wrist_yaw_rad=(0.0,))
+    assert PickObjectSkill(cup, heading_only, TP.LIM)._plan(TP.World(cup).obs()) != ""
+    sk = PickObjectSkill(cup, dataclasses.replace(TOP, waist_pitch_tracked=False), TP.LIM)
+    assert sk._plan(TP.World(cup).obs()) == ""
+    assert sk.plan_info["wrist_yaw_deg"] != 0.0

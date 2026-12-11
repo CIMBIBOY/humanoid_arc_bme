@@ -353,3 +353,44 @@ def test_carry_margin_config_is_validated():
         PipelineRunner(dataclasses.replace(default_runner_config(), carry_extra_half_width_m=0.9))
     with pytest.raises(ValueError):
         PipelineRunner(dataclasses.replace(default_runner_config(), carry_extra_half_width_m=float("nan")))
+
+
+def _to_place_down(obj=CUP):
+    w = World(obj)
+    sk = PickObjectSkill(obj, PickConfig(carry=False), LIM)
+    st = sk.start(w.t, w.obs())
+    while not (sk.phase == "place" and getattr(sk, "_place_sub", "") == "down") and st.status == "running" and w.t < 120:
+        st = sk.step(w.t, w.obs())
+        w.step(0.05, st.arm)
+    assert sk.phase == "place" and sk._place_sub == "down", (sk.phase, st.reason)
+    return w, sk, st
+
+
+def test_a_grip_jump_while_lowering_onto_the_support_is_the_touchdown_not_a_slip():
+    """Isaac j1_cup_s10: the table pushed the fingers as the cup met it; the slip monitor aborted with the hand closed over the placed cup."""
+    w, sk, st = _to_place_down()
+    base = HR.joints_to_closure([w.j[n] for n in RIGHT_HAND_JOINTS])
+    w.engaged = False
+    _set_closure(w, base + 0.08)                                         # past slip drop
+    for _ in range(80):
+        st = sk.step(w.t, w.obs())
+        if st.status != "running" or sk.phase != "place":
+            break
+        w.step(0.05, st.arm)
+    assert any("slip_as_touchdown" in e for e in sk.log)
+    assert st.status == "running" and sk.phase == "release", (sk.phase, st.reason)
+
+
+def test_a_grip_jump_while_still_above_the_place_is_a_slip():
+    w = World(CUP)
+    sk = PickObjectSkill(CUP, PickConfig(carry=False), LIM)
+    st = sk.start(w.t, w.obs())
+    while sk.phase != "place" and st.status == "running" and w.t < 120:
+        st = sk.step(w.t, w.obs())
+        w.step(0.05, st.arm)
+    assert sk.phase == "place" and getattr(sk, "_place_sub", "over") == "over"
+    base = HR.joints_to_closure([w.j[n] for n in RIGHT_HAND_JOINTS])
+    w.engaged = False
+    _set_closure(w, base + 0.08)
+    st = sk.step(w.t, w.obs())
+    assert st.status == "failed" and "slip" in st.reason
