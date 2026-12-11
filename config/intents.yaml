@@ -1,0 +1,187 @@
+# Intent classifier behind the grammar (humanoid_arc_bme/onboard/command/embed_intent.py).
+# The intent of a sentence is the intent of the most similar example below (all-MiniLM-L6-v2 sentence embedding, cosine).
+# It is accepted only when the best intent scores >= tau and leads the second best by >= margin, else the sentence is "none".
+# tau and margin are written by tools/calibrate_intents.py from tests/data/intents_heldout.yaml: do not edit them by hand.
+# The classifier gives only the intent. Object names, colours and numbers always come from the grammar (config/vocabulary.yaml).
+# To teach it a phrasing, add the sentence under its intent and run the calibration again.
+model_dir: ~/g1_models/minilm     # model.onnx + vocab.txt, made by tools/export_minilm_onnx.py; absent = grammar only
+tau: 0.569
+margin: 0.125
+
+examples:
+  fetch:       # bring the object to the operator
+    - could you bring me the red mug
+    - I would like you to fetch my cup from the table
+    - go and get me a bottle
+    - please bring that bowl over to me
+    - can you hand me the can
+    - I need the blue box brought to me
+    - fetch the green cup and give it to me
+    - bring me something to drink
+    - get me the mug please
+    - I want you to deliver the bottle to me
+    - go and get the object for me
+    - bring that to me
+    - fetch it for me
+    - go and bring me the bowl from the shelf
+    - I need the mug, can you bring it over
+    - carry it over to me
+    - bring it here to me
+  pick:        # take the object where it is, no delivery
+    - pick up the cup
+    - grab the bottle in front of you
+    - take hold of the red box
+    - lift the can off the table
+    - could you grasp that mug
+    - pick the bowl up
+    - reach out and take the blue cup
+    - grab it with your hand
+    - lift that bottle up
+    - pick up the object on the table
+    - pick up that object
+    - grab hold of it
+    - grip the cup
+    - pick it up
+    - get hold of the can
+    - lift it up
+    - take the object in your hand
+  place:       # put the held object down
+    - put it down
+    - set the object down in front of you
+    - place it on the left
+    - lay it on the table
+    - put that down on your right
+    - please set it down gently
+    - put the thing down over there
+    - place the object down now
+    - lower it and put it down
+    - set it on the right side
+    - put the object down on the floor
+    - set it down in front
+    - place it down on your left side
+    - lay it down gently
+    - put that on the table
+    - put it down over here
+    - set the object on your right
+    - put it back down
+  move:        # walk in a direction
+    - go forward two meters
+    - walk ahead a bit
+    - step to the left half a meter
+    - move back one meter
+    - please walk forward three steps
+    - take a step to the right
+    - go straight for a meter
+    - back up a little
+    - advance one meter ahead
+    - walk backwards slowly
+    - go forward a little
+    - walk two steps back
+    - move to the right by one meter
+    - step forward please
+    - go back a few steps
+    - walk ahead for two meters
+    - move a bit to the left
+    - walk forward half a meter
+  turn:        # rotate in place
+    - turn left ninety degrees
+    - rotate to the right
+    - spin around
+    - face the other way
+    - turn around please
+    - look to your left
+    - make a quarter turn to the right
+    - rotate a full half circle
+    - turn yourself to face the window
+    - swivel to the left a little
+    - turn right
+    - rotate left by 45 degrees
+    - turn to face backwards
+    - spin around to the right
+    - turn left a little
+    - rotate in place
+    - make a full turn to the left
+    - turn about
+  stop:        # halt
+    - stop right now
+    - halt immediately
+    - freeze and do not move
+    - that is enough, stop everything
+    - cease all motion
+    - hold it right there, no more moving
+    - emergency stop
+    - abort the task and stand still
+    - wait, do not go any further
+    - stand still now
+    - stay where you are
+    - stop what you are doing
+    - stand by and do not move
+    - no more motion
+    - do not go on
+  status:      # report what is seen / where it is
+    - what do you see
+    - tell me what is in front of you
+    - which objects are around you
+    - where are you right now
+    - report your status
+    - what can you see on the table
+    - list everything you can detect
+    - what is your current state
+    - give me a status report
+    - do you see any cups
+    - what objects do you see
+    - where are you located
+    - describe what is in front of you
+    - can you see anything
+    - what do you detect around you
+    - tell me what you see on the table
+    - which things are visible
+    - give me your status
+  release:     # open the hand
+    - let go of it
+    - open your hand
+    - release the object
+    - you can drop it now
+    - open your fingers
+    - release your grip
+    - let it go
+    - open the hand and let me take it
+    - loosen your grip
+    - let go, I have it
+    - release the grip on it
+    - open your fingers and let it go
+    - you can let go of the mug now
+    - drop the object into my hand
+    - open your palm
+    - release it into my hand
+    - unclench your hand
+  none:        # not a command to the robot
+    - hello there
+    - what a nice day today
+    - the box on the shelf is empty
+    - my favourite colour is green
+    - thank you very much
+    - how does this robot work
+    - my coffee is getting cold
+    - the table in the kitchen is made of wood
+    - good morning everybody
+    - tell me a joke
+    - who built you
+    - the weather is nice today
+    - the bottle is half full
+    - yesterday I walked to the station
+    - I turned the page and kept reading
+    - how was your weekend
+    - this box came from the supplier
+    - I love this song
+    - my phone is out of battery
+    - the meeting starts at ten
+    - what time is it
+    - the bowl was a gift from my mother
+    - we will bring snacks to the party
+    - I will pick the kids up from school tomorrow
+    - can you believe this weather
+    - she dropped the keys on the floor
+    - he has a red car
+    - a cup of tea would be nice later
+    - it is turn three on the board
