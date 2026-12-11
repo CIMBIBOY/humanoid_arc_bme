@@ -194,10 +194,10 @@ class DdsLink:
         t = self._m["D"].unitree_hg_msg_dds__IMUState_()
         t.quaternion, t.gyroscope, t.accelerometer = [float(v) for v in qt], [float(v) for v in gt], [float(v) for v in at]
         self._w["rt/secondary_imu"].write(t)
-        for side, q in zip(("left", "right"), state.hands_q):
+        for side, q, tau in zip(("left", "right"), state.hands_q, state.hands_tau):
             h = self._m["D"].unitree_hg_msg_dds__HandState_()
             for i in range(N_HAND):
-                h.motor_state[i].q = float(q[i])
+                h.motor_state[i].q, h.motor_state[i].tau_est = float(q[i]), float(tau[i])      # as the robot's hand reports them
             self._w[f"rt/dex3/{side}/state"].write(h)
         if sim is not None:                                                # sim-only topic, never present on a robot
             self._w["rt/sim_state"].write(self._m["String_"](json.dumps({"lin_vel_b": [float(v) for v in sim.lin_vel_b],
@@ -208,16 +208,17 @@ class DdsLink:
         if msg is None:
             return None, None
         ms = msg.motor_state
-        hands = []
+        hands, hands_tau = [], []
         for side in ("left", "right"):
             h, _ = self._newest(f"rt/dex3/{side}/state")
             hands.append(np.zeros(N_HAND) if h is None else np.array([h.motor_state[i].q for i in range(N_HAND)]))
+            hands_tau.append(np.zeros(N_HAND) if h is None else np.array([h.motor_state[i].tau_est for i in range(N_HAND)]))
         s, _ = self._newest("rt/sim_state")
         d = json.loads(s.data) if s is not None else None
         st = LowState(np.array([ms[i].q for i in range(N_MOTORS)]), np.array([ms[i].dq for i in range(N_MOTORS)]),
                       np.array([ms[i].tau_est for i in range(N_MOTORS)]), np.array(msg.imu_state.quaternion, float),
                       np.array(msg.imu_state.gyroscope, float), np.array(msg.imu_state.accelerometer, float), tuple(hands), int(msg.tick),
-                      d["state_stamp"] if d else 0.0)
+                      d["state_stamp"] if d else 0.0, tuple(hands_tau))
         return st, (SimState(np.array(d["lin_vel_b"]), np.array(d["pos_w"]), d["stamp"]) if d else None)
 
     def close(self) -> None:

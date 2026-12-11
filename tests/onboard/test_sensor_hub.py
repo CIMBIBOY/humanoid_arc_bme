@@ -57,6 +57,16 @@ def test_joints_merge_body_and_hands_or_are_none_without_a_hand_feed():
     assert SensorHub(Cam(), localizer=Loc()).frame(1.0, state()).joints is None
 
 
+def test_hand_torque_reaches_the_frame_only_from_a_feed_that_reports_it():
+    class TauHands(Hands):
+        def latest_tau(self):
+            return ((0.1,) * 7, (-0.2,) * 7)
+
+    assert SensorHub(Cam(), localizer=Loc(), hands=TauHands()).frame(1.0, state()).hand_tau == ((0.1,) * 7, (-0.2,) * 7)
+    assert SensorHub(Cam(), localizer=Loc(), hands=Hands()).frame(1.0, state()).hand_tau is None
+    assert SensorHub(Cam(), localizer=Loc()).frame(1.0, state()).hand_tau is None
+
+
 def test_speed_is_measured_from_successive_poses():
     loc = Loc()
     hub = SensorHub(Cam(), localizer=loc)
