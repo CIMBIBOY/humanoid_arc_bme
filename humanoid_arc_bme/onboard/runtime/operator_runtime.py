@@ -339,24 +339,47 @@ class OperatorRuntime:
             return (0.0, 0.0, 0.0) if c is None else tuple(c)
         return (0.0, 0.0, 0.0)
 
-    def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
-        """Operator action (Sim P4 d4): release the obstacle stage's short-term memory after the operator has SEEN the way is clear.
-        Typed confirmation 'CLEAR MEMORY'; logged with what was held; never automatic (not on STOP, reset or re-arm)."""
+    # ---- walking settings (page card): SONIC walking mode and the click-to-go speeds. Operator limits are never changed here.
+    WALK_MODES = ((1, "slow walk", 0.1, 0.8), (2, "walk", 0.8, 2.5))
+
+    def walk_settings(self) -> dict:
+        from . import path_follow
+
+        out = path_follow.goal_walk_settings()
+        out["speed_max"] = max(out["speed_min"], min(out["speed_max"], self.lim.vx_max))
+        out["turn_max"] = max(out["turn_min"], min(out["turn_max"], self.lim.wz_max))
+        c = self.controller
+        out["mode"] = getattr(c, "walk_mode", None)
+        out["modes"] = [{"id": i, "name": n, "min": lo, "max": hi, "usable": self.lim.vx_max >= lo} for i, n, lo, hi in self.WALK_MODES]
+        out["limits"] = {"vx": self.lim.vx_max, "wz": self.lim.wz_max}
+        out["sending"] = getattr(c, "last_planner", None)
+        return out
+
+    def set_walk_settings(self, p: dict, client: str = "local") -> dict:
+        """Applies to the next goal / replan. Refused while the robot is asked to move. Not saved across restarts."""
+        from . import path_follow
+
         with self._locked():
-            if confirm != "CLEAR MEMORY":
-                raise ValueError("type exactly: CLEAR MEMORY")
-            if self.sup.armed:
-                # Review P6 MEDIUM-1: never while the robot is (asked to be) moving: the release would be an instant start toward the object
-                moving = (any(abs(v) > 1e-9 for v in self.sup.target) or any(abs(v) > 1e-9 for v in self.sup.ramp.value)
-                          or any(abs(v) > 1e-9 for v in self.last_cmd))
-                if moving or self.sup.held:
-                    raise PermissionError("clear the obstacle memory only while standing: release every key / the HOLD button and wait "
-                                          "until the robot stands (target zero), or disarm first")
-            held = self.obstacle.clear_memory() if hasattr(self.obstacle, "clear_memory") else {}
-            if self.sup.armed:
-                self.sup._need_neutral = True              # like after STOP: a released heartbeat before any new motion
-            self._safe_log("obstacle_memory_cleared", {"client": client, "held": {str(k): v for k, v in held.items()}})
-            return {"cleared": True, "held": {str(k): v for k, v in held.items()}}
+            if self.sup.armed and (self.sup.held or any(abs(v) > 1e-9 for v in self.sup.target)):
+                raise PermissionError("change walking settings only while standing: release every key / HOLD first")
+            num = lambda k: float(p[k]) if p.get(k) is not None else None
+            speed, turn, mode = num("speed"), num("turn"), num("mode")
+            if any(v is not None and not math.isfinite(v) for v in (speed, turn, mode)):
+                raise ValueError("speed, turn and mode must be finite numbers")
+            if mode is not None:
+                usable = {m["id"] for m in self.walk_settings()["modes"] if m["usable"]}
+                if int(mode) not in usable or not hasattr(self.controller, "walk_mode"):
+                    raise ValueError("this walking mode cannot move within the speed limit (walk starts at 0.8 m/s)")
+                self.controller.walk_mode = int(mode)
+            keep_turn = path_follow.GOAL_LIMITS["wz_max"]
+            if speed is not None:
+                path_follow.set_goal_speed(self.lim.vx_max, self.lim.wz_max, env=str(speed))
+            path_follow.set_goal_turn(keep_turn if turn is None else turn, self.lim.wz_max)
+            if p.get("walk_floor") is not None:
+                path_follow.set_walk_floor(p["walk_floor"] is True)
+            out = self.walk_settings()
+            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "speed", "turn", "walk_floor")}})
+            return out
 
     def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
         """Operator action: release the obstacle source's short-term memory (nav/footprint_guard) after the operator has SEEN the way is clear.

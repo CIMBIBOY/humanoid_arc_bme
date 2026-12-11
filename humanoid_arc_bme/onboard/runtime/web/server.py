@@ -193,6 +193,8 @@ class WebApp:
                     return self._json({"error": "no map", "available": False}, 404)
                 idx, stamps, pose = mv.arrays()
                 return self._json(costmap(idx, stamps, mv.voxel, None if pose is None else (pose["x"], pose["y"]), time.monotonic()))
+            if path == "/api/walk":
+                return self._json(rt.walk_settings())
             if path == "/api/map":
                 mv = getattr(rt, "mapview", None)
                 if mv is None:
@@ -214,6 +216,8 @@ class WebApp:
                     return 404, "text/plain", b"no such log"
                 return 200, "application/octet-stream", (rt.runlog.dir / name).read_bytes()
             return 404, "text/plain", b"not found"
+        if path == "/api/walk":
+            return self._json(rt.set_walk_settings(p, client=client))
         if path == "/api/obstacle/clear_memory":
             return self._json(rt.clear_obstacle_memory(str(p.get("confirm", "")), client=client))
         if path == "/api/heartbeat":

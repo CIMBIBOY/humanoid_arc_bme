@@ -561,6 +561,39 @@
     mapGoal = null; $("goaltxt").textContent = "none"; $("goalsend").disabled = true; drawMap();
   };
 
+  // ------------------------------------------------------------ walking settings (SONIC mode, click-to-go speeds)
+  let walkEditing = false;
+  function showWalk(w) {
+    const sel = $("wmode");
+    sel.innerHTML = w.modes.map((m) => `<option value="${m.id}" ${m.usable ? "" : "disabled"}>${m.name} (${m.min}-${m.max} m/s)${m.usable ? "" : " - above the speed limit"}</option>`).join("");
+    if (w.mode !== null) sel.value = String(w.mode);
+    for (const [id, v, lo, hi, unit] of [["wspeed", w.speed, w.speed_min, w.speed_max, "m/s"], ["wturn", w.turn, w.turn_min, w.turn_max, "rad/s"]]) {
+      $(id).min = lo; $(id).max = hi; $(id).value = v; $(id + "val").textContent = `${Number(v).toFixed(2)} ${unit} (max ${Number(hi).toFixed(2)})`;
+    }
+    $("wfloor").checked = w.walk_floor;
+    const s = w.sending;
+    $("wnow").textContent = s ? `Now sending: ${s.mode === 0 ? "idle" : s.mode === 1 ? "slow walk " + s.speed + " m/s" : "walk " + s.speed + " m/s"}.` : "";
+  }
+  async function pollWalk() {
+    if (!token || walkEditing || document.visibilityState !== "visible" || document.activeElement === $("wmode")) return;
+    try { const r = await api("/api/walk", undefined, 1500); if (r.ok && !walkEditing) showWalk(r.data); } catch (e) { /* the link indicator handles it */ }
+  }
+  setInterval(pollWalk, 1000); setTimeout(pollWalk, 300);
+  async function setWalk(body) {
+    try {
+      const r = await api("/api/walk", body, 3000);
+      $("wmsg").textContent = r.ok ? "saved for the next goal" : "refused: " + ((r.data && (r.data.error || r.data.reason)) || "?");
+      if (r.ok) showWalk(r.data);
+    } catch (e) { $("wmsg").textContent = "no answer"; }
+    walkEditing = false;
+  }
+  for (const id of ["wspeed", "wturn"]) {
+    $(id).oninput = () => { walkEditing = true; $(id + "val").textContent = Number($(id).value).toFixed(2); };
+    $(id).onchange = () => setWalk({ [id === "wspeed" ? "speed" : "turn"]: Number($(id).value) });
+  }
+  $("wmode").onchange = () => setWalk({ mode: Number($("wmode").value) });
+  $("wfloor").onchange = () => setWalk({ walk_floor: $("wfloor").checked });
+
   // ------------------------------------------------------------ resources
   const bars = $("cpubars");
   async function pollRes() {

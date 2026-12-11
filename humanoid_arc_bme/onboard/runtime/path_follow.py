@@ -49,6 +49,22 @@ def set_goal_speed(vx_limit: float = GOAL_SPEED_MAX, wz_limit: float = GOAL_SPEE
     return v
 
 
+def set_goal_turn(wz: float, wz_limit: float = 0.5) -> float:
+    """Fastest turn toward a goal (rad/s), 0.2 .. 0.5, never above the operator limits file. Call after set_goal_speed (which resets it)."""
+    GOAL_LIMITS["wz_max"] = max(0.2, min(0.5, float(wz), float(wz_limit)))
+    return GOAL_LIMITS["wz_max"]
+
+
+def set_walk_floor(on: bool) -> bool:
+    TUNE["walk_floor"] = bool(on)
+    return TUNE["walk_floor"]
+
+
+def goal_walk_settings() -> dict:
+    return {"speed": round(GOAL_LIMITS["v_fwd_max"], 3), "turn": round(GOAL_LIMITS["wz_max"], 3), "walk_floor": bool(TUNE["walk_floor"]),
+            "speed_min": round(GOAL_LIMITS["v_min"] + 0.01, 3), "speed_max": GOAL_SPEED_MAX, "turn_min": 0.2, "turn_max": 0.5}
+
+
 def set_steer_delay(env: str | None = None) -> float:
     """How far ahead click-to-go steers (s): 0.4, or G1_STEER_DELAY (0 .. 0.6; 0 = off). Unreadable -> off."""
     raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "0.4"

@@ -45,6 +45,16 @@
     <ul id="preflight" class="checks"></ul></details>
   </section>
 
+  <section class="card" id="walkcard">
+    <h2>Walking</h2>
+    <label>SONIC walking mode <select id="wmode"></select></label>
+    <label>navigation speed <input id="wspeed" type="range" step="0.01"> <span id="wspeedval">-</span></label>
+    <label>navigation turn rate <input id="wturn" type="range" step="0.05"> <span id="wturnval">-</span></label>
+    <label title="Never ask for less than 0.3 m/s in a turn: the robot does not step below that and would stand. Tested in simulation only."><input type="checkbox" id="wfloor"> keep walking through turns</label>
+    <p class="hint">Applies to the next goal. The joystick uses its own sliders. <span id="wnow">-</span></p>
+    <p id="wmsg" class="msg"></p>
+  </section>
+
   <section class="card" id="drivecard">
     <h2>Drive</h2>
     <div class="tabs" id="modetabs">
