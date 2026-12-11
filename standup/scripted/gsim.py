@@ -19,7 +19,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "policy"))
 from standup import robot_params as P  # noqa: E402  (pure-python constants: joint order, kp/kd, effort, velocity)
 
-XML = "/var/lib/sim-cache/work/GR00T-WholeBodyControl/motionbricks/assets/skeletons/g1/g1_29dof_with_hand.xml"
+# the G1 model of NVIDIA's GR00T-WholeBodyControl checkout (commit 1e1ec4f); GR00T_WBC_DIR points at it (default: Ramszesz)
+XML = os.path.join(os.environ.get("GR00T_WBC_DIR", "/var/lib/sim-cache/work/GR00T-WholeBodyControl"),
+                   "motionbricks/assets/skeletons/g1/g1_29dof_with_hand.xml")
 JOINTS = P.JOINTS
 DEFAULT = np.array(P.DEFAULT_ANGLES)
 KP0 = np.array(P.KP)
