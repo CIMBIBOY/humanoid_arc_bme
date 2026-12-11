@@ -5,8 +5,8 @@
 # The classifier gives only the intent. Object names, colours and numbers always come from the grammar (config/vocabulary.yaml).
 # To teach it a phrasing, add the sentence under its intent and run the calibration again.
 model_dir: ~/g1_models/minilm     # model.onnx + vocab.txt, made by tools/export_minilm_onnx.py; absent = grammar only
-tau: 0.569
-margin: 0.125
+tau: 0.589
+margin: 0.071
 
 examples:
   fetch:       # bring the object to the operator
@@ -27,6 +27,9 @@ examples:
     - I need the mug, can you bring it over
     - carry it over to me
     - bring it here to me
+    - go to the table and bring me the mug
+    - bring me the cup from the kitchen
+    - walk over to the shelf and fetch the bottle for me
   pick:        # take the object where it is, no delivery
     - pick up the cup
     - grab the bottle in front of you

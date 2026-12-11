@@ -28,9 +28,10 @@ HELDOUT = Path(__file__).resolve().parents[1] / "tests" / "data" / "intents_held
 
 
 def candidates(values: np.ndarray) -> np.ndarray:
-    """Thresholds between the observed values (and just outside them), so no sentence sits exactly on a threshold."""
-    v = np.unique(np.round(values, 6))
-    return np.concatenate([[v[0] - 1e-3], (v[:-1] + v[1:]) / 2, [v[-1] + 1e-3]])
+    """Thresholds between the observed values (and just outside them), rounded to the 3 decimals that are written to the config, so the
+    pair that is evaluated is exactly the pair that is used."""
+    v = np.unique(values)
+    return np.unique(np.round(np.concatenate([[v[0] - 1e-3], (v[:-1] + v[1:]) / 2, [v[-1] + 1e-3]]), 3))
 
 
 def evaluate(scored: list[tuple[str, dict[str, float]]], tau: float, margin: float) -> tuple[int, int]:
