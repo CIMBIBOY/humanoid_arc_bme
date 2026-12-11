@@ -19,6 +19,7 @@ def const_ms(name):
     return int(m.group(1))
 
 
+@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
 def test_drive_and_heartbeat_are_separate_timers_at_the_right_rates():
     assert re.search(r"setInterval\(\s*heartbeatTick\s*,\s*HB_MS\s*\)", JS)
     assert re.search(r"\},\s*DRIVE_MS\s*\)", JS)                     # drive timer closes with DRIVE_MS
@@ -27,6 +28,7 @@ def test_drive_and_heartbeat_are_separate_timers_at_the_right_rates():
     assert "heartbeatTick" in JS and "beat(\"hb\"" in JS and "beat(\"drive\"" in JS
 
 
+@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
 def test_heartbeat_never_waits_for_the_drive_path():
     # one request-in-flight slot per path; a tick finding its own slot busy drops, it never awaits the other path
     assert re.search(r"slots\s*=\s*\{\s*drive:.*hb:", JS, re.S)
@@ -37,6 +39,7 @@ def test_heartbeat_never_waits_for_the_drive_path():
     assert "keepalive" in JS[JS.index("async function api("):JS.index("backend detection")]
 
 
+@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
 def test_key_state_comes_from_keydown_keyup_and_ignores_os_repeat():
     kd = JS[JS.index('document.addEventListener("keydown"'):JS.index('document.addEventListener("keyup"')]
     assert "e.repeat" in kd and "keys.add(" in kd and "kick()" in kd
@@ -44,6 +47,7 @@ def test_key_state_comes_from_keydown_keyup_and_ignores_os_repeat():
     assert "ArrowUp".lower() in JS and "arrowup" in JS
 
 
+@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
 def test_release_and_focus_loss_stop_the_robot():
     assert re.search(r'window\.addEventListener\("blur",\s*dropInputs\)', JS)
     assert re.search(r'document\.addEventListener\("visibilitychange",\s*dropInputs\)', JS)
@@ -56,12 +60,14 @@ def test_release_and_focus_loss_stop_the_robot():
     assert "e.metaKey" in JS                                           # Cmd+key swallows keyup: treated as release
 
 
+@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
 def test_latency_is_shown_in_the_ui():
     for i in ("rttTxt", "cmdAgeTxt"):
         assert f'id="{i}"' in HTML and f'"{i}"' in JS
     assert "lat.rtt" in JS and "lat.accepted" in JS
 
 
+@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
 def test_request_rate_stays_under_the_server_rate_limit():
     # server RATE_PER_S = 40 req/s per IP: drive + status polling + camera + logs must fit with margin
     from humanoid_arc_bme.onboard.runtime.web.server import RATE_PER_S

@@ -49,6 +49,10 @@ groot:                        # serve --groot: the GR00T / SONIC planner control
                               # budget faults to stand hold if the corrections keep going (wrong frame). Needs the IMU + facing_state_path.
   stand_on_disarm: stream     # STAND HOLD: after STOP / disarm / fault the IDLE planner message is streamed at 20 Hz until re-arm (the robot keeps
                               # standing under SONIC). burst = the old 1 s of IDLE, then silence (the deploy itself returns to IDLE after 1 s)
+  start_control: true         # true = ARM also sends the deploy's "start control" command, so the policy takes over the motors at the
+                              # typed-code ARM. With false, ARM only selects planner mode and the control loop must already be started.
+                              # Robot on the gantry, someone on the remote and O in the deploy terminal, before turning this on.
+                              # With --input-type zmq_manager the deploy ignores `]` on its terminal: ONLY this command starts the policy (2026-11-13).
 nav_module: humanoid_arc_bme.onboard.nav.runtime_hook   # waypoint panel (humanoid_arc_bme/onboard/runtime/path_follow.py); null disables it
 obstacle_stage:               # command shaping from the 2026-11-28 SONIC command audit (the guard MODE stays ramp unless you add mode: stopdist;
                               # config/obstacle_stopdist_example.yaml). SOFT cuts of a walk are held, HARD ones act at once: see docs/onboard.md

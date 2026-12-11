@@ -75,6 +75,37 @@ def lan_addresses() -> list[str]:
         return []
 
 
+def resolve_bind(args) -> str:
+    """Address the UI binds to. Default 127.0.0.1 (SSH tunnel). `--bind tailscale` or `--bind 100.x.y.z` binds a Tailscale
+    address (100.64.0.0/10): WireGuard-encrypted and reachable only by your tailnet, so it does not need --lan. Anything else
+    must go through --lan / --lan-plain-http-ack."""
+    import ipaddress
+
+    want = getattr(args, "bind", None)
+    if args.lan or not want:
+        return "0.0.0.0" if args.lan else "127.0.0.1"
+    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    if want == "tailscale":
+        cands = []
+        try:
+            import psutil
+
+            cands = [a.address for addrs in psutil.net_if_addrs().values() for a in addrs if a.family.name == "AF_INET"]
+        except ImportError:
+            cands = lan_addresses()
+        found = [a for a in cands if ipaddress.ip_address(a) in cgnat]
+        if not found:
+            raise LanRefused("--bind tailscale: no Tailscale address (100.64.0.0/10) on this host")
+        return found[0]
+    try:
+        ok = ipaddress.ip_address(want) in cgnat
+    except ValueError:
+        ok = False
+    if not ok:
+        raise LanRefused(f"--bind {want!r} is not a Tailscale address (100.64.0.0/10); use --lan with --lan-plain-http-ack for others")
+    return want
+
+
 def redact_argv(argv) -> list[str]:
     """UI-08: never log the token."""
     out, skip = [], False
@@ -175,6 +206,7 @@ def build_operator(args, clock=time.monotonic):
         try:                                    # MEDIUM-5: a wrong limits / walk-mode combination stops serve here, not at every tick
             groot = GrootPlannerController(FakeTransport() if args.io == "fake" else ZmqPubTransport(endpoint),
                                            enabled=True, limits=limits, upper_body_order=ub_order, stand_on_disarm=stand, walk_mode=wm,
+                                           start_control=bool(gc.get("start_control", False)),   # ARM also starts the deploy's policy (robot_runtime.yaml)
                                            min_walk_speed=float(gc.get("min_walk_speed", 0.0)), walk_hysteresis=gc.get("walk_hysteresis"),
                                            facing_state_path=fpath, allow_walk_mode_2=bool(gc.get("allow_walk_mode_2", False)),
                                            deploy_identity=(find_deploy if args.io != "fake" and di == "proc" else None),
@@ -204,8 +236,11 @@ def build_operator(args, clock=time.monotonic):
     run_dir = new_run_dir(args.log_root or rcfg.get("log_root", "~/g1_runs"))
     runlog = RunLog(run_dir, state_log_hz=float(rcfg.get("state_log_hz", 10.0)))
     sink = FoxgloveSink(port=args.foxglove) if args.foxglove is not None else None
+    # With --groot the deploy owns the motors (debug mode): the vendor controller's motion-service RPCs would only fail, and arming
+    # it by mistake is wrong, so groot is the default controller.
+    default_ctl = "groot" if getattr(args, "groot", False) else "vendor"
     rt = OperatorRuntime(io, controllers, op, safety, runlog, sink=sink, cameras=cams, cfg=RuntimeConfig.from_dict(rcfg), shadow=shadow,
-                         nav=nav, default_controller="groot" if getattr(args, "groot", False) else "vendor", clock=clock)
+                         nav=nav, default_controller=default_ctl, clock=clock)
     rt._log_event("startup", {"argv": redact_argv(sys.argv), "io": args.io, "lan": args.lan, "allow_lowcmd": args.allow_lowcmd,
                               "nav": nav_why, "config_dir": str(cfg_dir), "limits_file": str(limits_path),
                               "limits_sha256": hashlib.sha256(limits_path.read_bytes()).hexdigest(),
@@ -244,8 +279,57 @@ def build_operator(args, clock=time.monotonic):
         rt.autonomy_cfg = acfg
         if nav is not None and hasattr(nav, "require_external_pose"):
             nav.require_external_pose = True            # the localizer feeds the follower (autonomy loop); without it: stop, not dead-reckon
+    rt.sensors = None
+    if getattr(args, "sensors", None):                 # map-and-drive: lidar + DLIO only, no camera / arm / task stack
+        from .autonomy_main import build_sensors, load_config
+
+        acfg = load_config(args.sensors)
+        refuse_sim_only(acfg, args.sensors)
+        rt.sensors, rt.autonomy_cfg = build_sensors(acfg), acfg
+    from .mapview import MapService, MapView
+    from .resources import ResourceMonitor
+
+    oc = (getattr(rt, "autonomy_cfg", None) or {}).get("obstacle", {}) or {}
+    src = rt.autonomy if rt.autonomy is not None else rt.sensors
+    if src is not None and oc.get("source", "none") == "footprint":
+        # Lidar + depth camera + own-body mask + 2D memory (nav/footprint_guard): sees low objects the lidar alone misses. Same fail-closed contract.
+        from .footprint_wiring import build_footprint_worker
+
+        try:
+            worker, rt.footprint_closers = build_footprint_worker(rt, src, rt.autonomy_cfg, clock=clock)
+        except (RuntimeError, ValueError) as exc:
+            raise SystemExit(f"obstacle guard (footprint) not started: {exc}")
+        rt.obstacle.distance = worker
+        rt.obstacle_info = None
+    elif src is not None and oc.get("source", "none") == "lidar":
+        # Every drive mode goes through rt.obstacle (WASD, curvature, waypoints / map goals). With the lidar as its distance
+        # source a wall ahead slows and stops the robot, and a silent lidar stops it (fail closed).
+        if src.hub.lidar is None:
+            raise SystemExit("autonomy.yaml: obstacle.source is 'lidar' but lidar.enabled is false")
+        from humanoid_arc_bme.onboard.nav.lidar_distance import LidarDistance
+
+        rt.obstacle.distance = LidarDistance(src.hub.lidar, clock=clock, **{k: v for k, v in oc.items() if k != "source"})
+        rt.obstacle_info = None
+
+    rt.resources = ResourceMonitor()
+    rt.mapview = rt.mapsvc = None
+    if os.environ.get("G1_NO_MAP") == "1":      # the map is advisory; this frees CPU for the 50 Hz control loop
+        pass
+    elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
+        rt.mapview = MapView()
+        if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
+            from .planner2d import connect
+            connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
+            rt.nav.lock = rt.lock
+            from humanoid_arc_bme.onboard.runtime.path_follow import set_goal_speed
+            print(f"click-to-go speed: {set_goal_speed(rt.sup.lim.vx_max, rt.sup.lim.wz_max):.2f} m/s", flush=True)
+            if rt.sup.lim.vx_max < 0.32:
+                print("click-to-go WILL NOT WALK: the limits file allows less than the robot's walking speed (use g1_limits_today.yaml)", flush=True)
+            rt.nav.held_fn = lambda: bool(rt.sup.motion_authorised(rt.clock()))      # HOLD accepted, not just pressed
+            rt.nav.start_replanner()
+        rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock)
     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
-    host = "0.0.0.0" if args.lan else "127.0.0.1"
+    host = resolve_bind(args)
     app = WebApp(rt, token, host=host, port=args.port if args.port is not None else int(rcfg.get("web_port", 8080)))
     return rt, app, token
 
@@ -281,14 +365,16 @@ def serve(args) -> int:
         return 2
     rt, app, token = build_operator(args)
     app.make_server()
-    hosts = lan_addresses() if args.lan else ["127.0.0.1"]
+    hosts = lan_addresses() if args.lan else [app.host]
     print("humanoid_arc_bme.onboard.runtime operator UI (DISARMED; nothing moves until you arm in the UI)", flush=True)
     for h in hosts:
         print(f"  open: http://{h}:{app.port}/#token={token}", flush=True)
-    if not args.lan:
+    if args.lan:
+        print("  WARNING: --lan, plain HTTP on 0.0.0.0: the token can be sniffed; wired robot network only", flush=True)
+    elif app.host == "127.0.0.1":
         print(f"  bound to 127.0.0.1 only: from the laptop use  ssh -L {app.port}:127.0.0.1:{app.port} <user>@<robot-ip>", flush=True)
     else:
-        print("  WARNING: --lan, plain HTTP on 0.0.0.0: the token can be sniffed; wired robot network only", flush=True)
+        print(f"  bound to {app.host} only (Tailscale, WireGuard-encrypted); the token is still required", flush=True)
     print(f"  limits: {rt.limits_path} (validated_on_robot={rt.safety.limits.validated_on_robot})", flush=True)
     print(f"  run log: {rt.runlog.dir}", flush=True)
     done = threading.Event()
@@ -301,15 +387,27 @@ def serve(args) -> int:
     rt.start()
     app.start()
     if rt.autonomy is not None:
+        if getattr(rt.autonomy, "spinner", None) is not None:
+            rt.autonomy.spinner.start()          # the rclpy nodes of the Livox / DLIO sources must be spun
         _start_gateway(rt, args)
+    elif getattr(rt, "sensors", None) is not None:
+        rt.sensors.spinner.start()
+    if getattr(rt, "mapsvc", None) is not None:
+        rt.mapsvc.start()
     t_start = time.monotonic()
     try:
         while not done.wait(0.5):
             if args.seconds and time.monotonic() - t_start > args.seconds:
                 break
     finally:
+        if getattr(rt, "mapsvc", None) is not None:
+            rt.mapsvc.close()
+        for close in reversed(getattr(rt, "footprint_closers", ()) or ()):
+            close()
         if rt.autonomy is not None:
             rt.autonomy.close()
+        if getattr(rt, "sensors", None) is not None:
+            rt.sensors.close()
         rt.close()  # disarms ("shutdown") -> controller safe state, closes logs
         app.close()
     print(f"stopped; logs in {rt.runlog.dir}", flush=True)
@@ -332,6 +430,8 @@ def main(argv=None) -> int:
     ap.add_argument("--lan", action="store_true", help="serve: bind 0.0.0.0 (default 127.0.0.1; needs --lan-plain-http-ack)")
     ap.add_argument("--lan-plain-http-ack", action="store_true",
                     help="serve: acknowledge that --lan is plain HTTP (token sniffable, anyone on the path can drive)")
+    ap.add_argument("--bind", default=None, metavar="tailscale|IP",
+                    help="serve: bind the UI to a Tailscale address (100.64.0.0/10) instead of 127.0.0.1; token still required")
     ap.add_argument("--limits", default=None, help="serve: S1 + operator limits file (default <config>/g1_limits.yaml; "
                                                    "first walk: g1_limits_firstwalk.yaml)")
     ap.add_argument("--port", type=int, default=None)
@@ -339,6 +439,7 @@ def main(argv=None) -> int:
     ap.add_argument("--groot", action="store_true", help="serve: register the GR00T planner controller (the deploy runs with --input-type zmq_manager)")
     ap.add_argument("--deploy-restarted", action="store_true", help="serve --groot: the SONIC deploy was (re)started for this session: the next "
                     "ARM starts the policy and fixes a new facing reference (required when ~/g1_runs/facing_state.json is missing)")
+    ap.add_argument("--sensors", default=None, metavar="YAML", help="serve: map-and-drive mode: only the lidar + DLIO from this config (no camera, arm or task stack); obstacle.source: lidar then guards every drive mode")
     ap.add_argument("--autonomy", default=None, metavar="YAML", help="serve: run the autonomy stack from this config (config/autonomy.yaml); needs --groot for arm tasks")
     ap.add_argument("--allow-lowcmd", action="store_true", help="serve: create the gated rt/lowcmd path for the policy controller (Hold)")
     ap.add_argument("--config-dir", default=None)

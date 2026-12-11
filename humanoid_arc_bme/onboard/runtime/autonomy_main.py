@@ -47,6 +47,22 @@ def lidar_section_pose(lc: dict, pelvis_height_m: float) -> Pose:
     return lidar_pose(lc["mount_xyz"], float(lc.get("pitch_down_deg", 0.0)), float(lc.get("roll_deg", 0.0)), float(lc.get("yaw_deg", 0.0)))
 
 
+def build_lidar(cfg: dict):
+    """The Livox source of autonomy.yaml's `lidar:` section: extrinsic from lidar_section_pose, and the standing-scan floor check
+    (lidar.mount_check: no lidar until the extrinsic agrees with the floor; null = off)."""
+    from humanoid_arc_bme.onboard.sensors.livox import LivoxSource
+
+    lc = cfg.get("lidar", {})
+    pose = lidar_section_pose(lc, float(cfg.get("pelvis_height_m", 0.78)))
+    gate = None
+    mc = lc.get("mount_check", {"tol_deg": 3.0, "tol_height_m": 0.08})
+    if mc:
+        from humanoid_arc_bme.onboard.sensors.lidar_mount_check import MountGate
+
+        gate = MountGate(pose, float(mc.get("tol_deg", 3.0)), float(mc.get("tol_height_m", 0.08)))
+    return LivoxSource(pose, topic=lc.get("topic", "/livox/lidar"), mount_gate=gate)
+
+
 def load_config(path) -> dict:
     import yaml
 
@@ -137,6 +153,10 @@ def build_stack(cfg: dict, semantics=None, arm=None, door=None) -> RobotStack:
                               **({"path_diagonal": bool(ex["path_diagonal"])} if "path_diagonal" in ex else {}),
                               **({"avoid_enabled": bool(ex["avoid_enabled"])} if "avoid_enabled" in ex else {}),
                               pick_skill=str(ex.get("pick_skill", "arm_task")))
+    if semantics is None and not cfg.get("detector", {}).get("enabled", True):
+        from humanoid_arc_bme.onboard.pipeline.stubs import NullSemantics
+
+        semantics = NullSemantics()      # detector.enabled: false -> no weights needed (mapping / locomotion without perception)
     if semantics is None:
         d = cfg.get("detector", {})
         semantics = YoloSegDetector(str(Path(d["model"]).expanduser()),
@@ -165,16 +185,7 @@ def build_autonomy(runtime, cfg: dict, controller=None, camera=None, lidar=None,
         camera = RealSenseSource(mount, width=int(c.get("width", 640)), height=int(c.get("height", 480)), fps=int(c.get("fps", 15)))
     lc = cfg.get("lidar", {})
     if lidar is None and lc.get("enabled"):
-        from humanoid_arc_bme.onboard.sensors.livox import LivoxSource
-
-        pose = lidar_section_pose(lc, float(cfg.get("pelvis_height_m", 0.78)))
-        gate = None
-        mc = lc.get("mount_check", {"tol_deg": 3.0, "tol_height_m": 0.08})
-        if mc:                                         # the standing-scan floor check: no lidar until the extrinsic agrees with the floor
-            from humanoid_arc_bme.onboard.sensors.lidar_mount_check import MountGate
-
-            gate = MountGate(pose, float(mc.get("tol_deg", 3.0)), float(mc.get("tol_height_m", 0.08)))
-        lidar = LivoxSource(pose, topic=lc.get("topic", "/livox/lidar"), mount_gate=gate)
+        lidar = build_lidar(cfg)
     if lidar is None and not bool(cfg.get("runner", {}).get("camera_obstacles", RunnerConfig.camera_obstacles)):
         # audit 2026-11-29: camera_obstacles false removes the camera from the stop distance and the drop/step check; with no lidar either nothing would stop the walk
         raise ValueError("no lidar source and runner.camera_obstacles is false: nothing would sense an obstacle. Set lidar.enabled true (and mounted) or runner.camera_obstacles true")
@@ -184,7 +195,33 @@ def build_autonomy(runtime, cfg: dict, controller=None, camera=None, lidar=None,
         localizer = DlioSource(topic=cfg.get("localizer", {}).get("topic", "/dlio/odom_node/odom"))
     stack = build_stack(cfg, semantics=semantics, arm=arm)
     hub = SensorHub(camera, lidar, localizer, hands)
-    return AutonomyLoop(runtime, stack, hub, controller=controller)
+    loop = AutonomyLoop(runtime, stack, hub, controller=controller)
+    from humanoid_arc_bme.onboard.sensors.ros_spin import RosSpinner
+
+    loop.spinner = RosSpinner([lidar, localizer])    # no-op for injected fakes (they have no rclpy node); started by `serve`
+    return loop
+
+
+def build_sensors(cfg: dict, lidar=None, localizer=None):
+    """Map-and-drive mode: ONLY the Livox lidar and the DLIO localizer (no camera, arm, hands or task stack). Returns an object with
+    .hub.lidar / .hub.localizer (what the map and the obstacle stage read), .spinner (rclpy) and .close()."""
+    from types import SimpleNamespace
+
+    lc = cfg.get("lidar", {})
+    if lidar is None and lc.get("enabled"):
+        lidar = build_lidar(cfg)
+    if localizer is None:
+        from humanoid_arc_bme.onboard.sensors.dlio import DlioSource
+
+        localizer = DlioSource(topic=cfg.get("localizer", {}).get("topic", "/dlio/odom_node/odom"))
+    from humanoid_arc_bme.onboard.sensors.ros_spin import RosSpinner
+
+    def close():
+        for src in (lidar, localizer):
+            if hasattr(src, "close"):
+                src.close()
+
+    return SimpleNamespace(hub=SimpleNamespace(lidar=lidar, localizer=localizer), spinner=RosSpinner([lidar, localizer]), close=close)
 
 
 def describe(cfg: dict) -> dict:

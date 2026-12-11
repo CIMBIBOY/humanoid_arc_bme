@@ -1,0 +1,29 @@
+# DLIO overrides for the G1 + Livox MID-360 (its built-in IMU). Loaded LAST, after the stock cfg/dlio.yaml and cfg/params.yaml
+# (see g1_slam.launch.py), so only what differs from the stock files is listed.
+#
+# Parameter names verified against the stock files of the built image (DLIO commit in /opt/g1_ws/BUILD_INFO): they are FLAT,
+# slash-separated keys. Nested YAML would become dotted names and be silently ignored.
+# DLIO recognises a Livox scan by its `timestamp` field (absolute ns, > 1e14): the driver's xfer_format 0 provides it.
+#
+# The extrinsics come from Unitree's G1 URDF (mid360_joint, nominal CAD values), NOT from a measurement on this robot: check the
+# gravity direction of the lidar IMU against the torso IMU with the robot standing still (see RUNBOOK).
+/**:
+  ros__parameters:
+    use_sim_time: false          # the stock params.yaml sets true, which stalls the node when no /clock is published
+    frames/odom: odom
+    frames/baselink: base_link   # = torso_link: the rigid link both sensors sit on
+    frames/lidar: livox_frame
+    frames/imu: livox_frame      # the driver publishes the MID-360 IMU in the lidar frame
+
+    # base_link (torso_link) -> sensors. URDF mid360_joint: xyz 0.0002835 0.00003 0.40618, rpy 0 0.04014 0 (Ry, row-major).
+    # The MID-360's ~4 cm internal IMU offset is ignored.
+    # MEASURED 2026-11-13: the lidar (and its IMU) is mounted UPSIDE DOWN with forward = -y_lidar, so R = Ry(pitch) * M with
+    # M = [0 -1 0; -1 0 0; 0 0 -1] (lidar -> torso), not the bare URDF pitch (see config/autonomy.yaml lidar.mount_rotation).
+    extrinsics/baselink2imu/t: [0.0002835, 0.00003, 0.40618]
+    extrinsics/baselink2imu/R: [0.0, -0.999194, -0.040129, -1.0, 0.0, 0.0, 0.0, 0.040129, -0.999194]
+    extrinsics/baselink2lidar/t: [0.0002835, 0.00003, 0.40618]
+    extrinsics/baselink2lidar/R: [0.0, -0.999194, -0.040129, -1.0, 0.0, 0.0, 0.0, 0.040129, -0.999194]
+
+    # The MID-360's IMU reports acceleration in g (|a| = 0.997 at rest), DLIO expects m/s^2: without this scale DLIO estimated a -10.8 accel bias
+    # and drifted ~10 cm in 12 s standing still (measured 2026-11-13).
+    imu/intrinsics/accel/sm: [9.80665, 0.0, 0.0, 0.0, 9.80665, 0.0, 0.0, 0.0, 9.80665]

@@ -39,6 +39,10 @@ from .controllers import Controller
 from .operator import ARMED, ZERO, OperatorLimits, Supervisor, finite_number, tilt_deg_from_quat
 
 
+# `now` is sampled before the control thread may finish a tick, so a fresh tick can read as -0.0003 s old. That is a race, not
+# a stall (it tripped the watchdog 9 s after arming on 2026-11-13). Only a clearly negative age (clock jump) still fails.
+_AGE_SKEW_S = 0.1
+
 class ControlLoopDown(RuntimeError):
     """The control loop is not running: heartbeats are refused (the web server answers 503)."""
 
@@ -274,7 +278,7 @@ class OperatorRuntime:
             if self.sup.armed and client != self.owner:
                 raise PermissionError(f"armed by another client ({self.owner}); this one may only STOP")
             age = self.loop_age(now)
-            if self.sup.armed and (age is None or not (0.0 <= age <= self.cfg.tick_deadline_s)):
+            if self.sup.armed and (age is None or not (-_AGE_SKEW_S <= age <= self.cfg.tick_deadline_s)):
                 raise ControlLoopDown("no control loop: heartbeat refused")
             mode = payload.get("mode", "teleop")
             if mode not in ("teleop", "curvature", "waypoints", "ros"):
@@ -318,6 +322,8 @@ class OperatorRuntime:
                 tgt = ZERO
             if mode != self.mode:
                 self._log_event("input_mode", {"from": self.mode, "to": mode})
+                if self.mode == "waypoints":
+                    self._end_path()                          # leaving the tab ends the route: coming back never resumes it
                 self.mode = mode
             applied = self.sup.heartbeat(now, tgt, mode, held=held, validated=True)
             back = getattr(self.sup, "heartbeat_back", None)
@@ -453,7 +459,24 @@ class OperatorRuntime:
                 return False, f"controller refused to arm: {e}"
             return True, "armed"
 
+    def _end_path(self) -> None:
+        """Drop any loaded path or goal (lock-free: only flags and a generation counter)."""
+        if self.nav is not None and hasattr(self.nav, "stop"):
+            try:
+                self.nav.stop()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def require_release(self) -> None:
+        """A new path or goal was loaded (call under the lock): while armed, stand until every input has been released once."""
+        if self.sup.armed:
+            self.sup.target = (0.0, 0.0, 0.0)
+            self.sup.held = False
+            self.sup.ramp.reset()
+            self.sup._need_neutral = True
+
     def disarm(self, reason: str = "operator") -> bool:
+        self._end_path()
         if not self.lock.acquire(timeout=0.1):  # loop hung: act on the robot side at once, like STOP
             self.stop(f"disarm:{reason}")
             return True
@@ -466,6 +489,7 @@ class OperatorRuntime:
         """Always acts. Returns True when the STOP went through the supervisor (latched, controller safe state). If the
         control thread is hung inside the lock, the controller's lock-free emergency_stop runs at once, the STOP is
         applied when the loop runs again, and this returns False (the UI then says: not confirmed, use the remote)."""
+        self._end_path()
         if self.lock.acquire(timeout=0.1):
             try:
                 self.sup.stop(self.clock(), source)
@@ -758,7 +782,7 @@ class OperatorRuntime:
             return None
         dead = self._thread is not None and not self._thread.is_alive()
         age = self.loop_age(now)
-        if not (dead or age is None or not (0.0 <= age <= self.cfg.tick_deadline_s)):
+        if not (dead or age is None or not (-_AGE_SKEW_S <= age <= self.cfg.tick_deadline_s)):
             return None
         reason = "control_thread_dead" if dead else f"control_loop_stalled:{'never' if age is None else f'{age:.3f}s'}"
         c = self.controller
@@ -913,7 +937,7 @@ class OperatorRuntime:
                 out.append(Check("disk", "ok" if free >= self.cfg.min_free_disk_gb else "fail",
                                  f"{free:.1f} GB free in {self.runlog.dir} (need {self.cfg.min_free_disk_gb})"))
             la = self.loop_age(now)
-            out.append(Check("control_loop", "ok" if la is not None and 0.0 <= la <= self.cfg.tick_deadline_s else "fail",
+            out.append(Check("control_loop", "ok" if la is not None and -_AGE_SKEW_S <= la <= self.cfg.tick_deadline_s else "fail",
                              "no tick yet" if la is None else f"last good tick {1000 * la:.0f} ms ago "
                              f"(limit {1000 * self.cfg.tick_deadline_s:.0f} ms; {self.tick_errors} tick errors)"))
             out.append(Check("run_log", "ok" if not self.runlog.closed else "fail", str(self.runlog.dir)))

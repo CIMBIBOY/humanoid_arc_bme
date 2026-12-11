@@ -317,6 +317,8 @@ class GrootPlannerController(Controller):
         self._last_send = -math.inf
         self._last_step = -math.inf
         self.sent = 0
+        self.last_planner: dict | None = None    # what the last planner message said (logged in cmd.jsonl)
+        self.last_command: dict | None = None    # the last start/stop/planner command message (sent on ARM)
         self._fault: str | None = None
         self._stop_evt = threading.Event()
         self._thread = None
@@ -352,10 +354,13 @@ class GrootPlannerController(Controller):
 
     def _planner_msg(self) -> bytes:
         vx, vy, _wz = self._cmd
+        # Never pure sideways (operator's rule 2026-11-13): sideways speed only together with forward speed, at most diagonal (45 deg).
+        vy = max(-vx, min(vx, vy)) if vx > 0 else 0.0
         v = math.hypot(vx, vy)
         posture = getattr(self, "_posture", None)
         if posture is not None:                                    # lowered: no walking, the deploy holds the posture
             self.hold.reset()
+            self.last_planner = {"mode": posture[0], "movement": [0.0, 0.0, 0.0], "speed": -1.0}
             return self._message_builder(posture[0], (0.0, 0.0, 0.0), self._facing(), -1.0, posture[1], **self._optional())
         if self.wh_enabled:                               # hysteresis replaces the dead band: start at start_speed, continue to continue_speed
             was = self._walking
@@ -377,12 +382,14 @@ class GrootPlannerController(Controller):
             if held is not None and abs(self._cmd[2]) <= self.turn_eps:   # stopping: do not turn on the spot to a heading never sent
                 self.yaw = held
         if idle:  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
+            self.last_planner = {"mode": MODE_IDLE, "movement": [0.0, 0.0, 0.0], "speed": -1.0}
             return self._message_builder(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
         mode = self._mode_for(v)
         lo, hi = MODE_SPEED_RANGE[mode]
         speed = min(v, hi) if mode == MODE_SLOW_WALK else max(min(v, hi), lo)   # dead band below min_walk_speed (never raised), mode range
         speed, yaw, rel = self.hold(mode, speed, self.yaw, math.atan2(vy, vx), self._cmd[2] if abs(self._cmd[2]) > self.turn_eps else 0.0)
         movement = (math.cos(yaw + rel), math.sin(yaw + rel), 0.0)      # body-frame direction -> heading-reference frame
+        self.last_planner = {"mode": mode, "movement": [round(m, 3) for m in movement], "speed": round(speed, 3)}
         return self._message_builder(mode, movement, (math.cos(yaw), math.sin(yaw), 0.0), speed, -1.0, **self._optional())
 
     def set_walk_mode(self, walk_mode) -> None:
@@ -680,6 +687,7 @@ class GrootPlannerController(Controller):
             self._posture = None
             if self.select_planner or self.start_control:
                 self.tx.send(build_command_message(self.start_control, False, True))
+                self.last_command = {"start": bool(self.start_control), "stop": False, "planner": True}
             self._stand_hold = False                      # re-armed (after the runtime's normal preflight): the stand hold ends
             self._idle_until = -math.inf
             self._streaming = True
@@ -724,7 +732,7 @@ class GrootPlannerController(Controller):
                 self._advance_upper_body(state, dt)
         if self._thread is None:
             self.pump(now)
-        return {"sent": self.sent, "yaw": self.yaw}
+        return {"sent": self.sent, "yaw": self.yaw, "planner": self.last_planner, "command_msg": self.last_command}
 
     RESYNC_HOLD_S = 0.3      # after the last turn command: the robot lags the reference by up to the lead and finishes that part of the turn
     RESYNC_ARM_S = 3.0       # after ARM: BLOCKER-A (wrong frame) detection runs untouched

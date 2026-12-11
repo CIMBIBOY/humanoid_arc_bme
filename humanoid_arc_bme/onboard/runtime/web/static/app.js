@@ -1,18 +1,9 @@
-// G1 operator UI. No external libraries, no inline styles (CSP). One page for two servers:
-//   "robot": onboard/runtime/web/server.py (GET /api/status, typed-phrase arming)   "sim": isaac/ui/server.py (heartbeat returns the state)
-// Safety behaviour kept from the previous UI: STOP needs no token and is retried until confirmed; the robot moves only while an input is
-// held; a silent browser tab stops the heartbeat and the deadman disarms; arming needs a deliberate action (slide) and green checks.
+// G1 operator UI. No external libraries. Talks to g1_runtime/web/server.py by JSON polling.
 "use strict";
 (function () {
   const $ = (id) => document.getElementById(id);
   const clientId = "ui-" + Math.random().toString(36).slice(2, 10);
-  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-  const fmt = (x, d = 2) => (x === null || x === undefined || !isFinite(x) ? "-" : Number(x).toFixed(d));
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-
-  // ------------------------------------------------------------ token + api
   let token = "";
-  const vm = location.hash.match(/view=(drive|sensors|safety)/); // deep link, e.g. #token=...&view=sensors
   const m = location.hash.match(/token=([^&]+)/);
   if (m) {
     token = decodeURIComponent(m[1]);
@@ -28,134 +19,100 @@
     $("tokencard").hidden = !token;
   };
 
-  // opts: { ac: AbortController owned by the caller (so a stale request can be cancelled), keepalive: true for the drive/heartbeat posts }
-  async function api(path, body, timeoutMs, opts) {
-    const o = opts || {};
-    const opt = { method: body === undefined ? "GET" : "POST", headers: { "Authorization": "Bearer " + token, "X-Client": clientId }, cache: "no-store" };
+  async function api(path, body, timeoutMs) {
+    const opt = { method: body === undefined ? "GET" : "POST", headers: { "Authorization": "Bearer " + token, "X-Client": clientId } };
     if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-    if (o.keepalive) opt.keepalive = true;
-    const ac = o.ac || new AbortController();
+    const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs || 2000);
     opt.signal = ac.signal;
-    try {
-      const r = await fetch(path, opt);
-      let j = null;
-      try { j = await r.json(); } catch (e) { j = null; }
-      if (r.status === 401) $("tokencard").hidden = false;
-      return { status: r.status, ok: r.ok, data: j };
-    } catch (e) {
-      return { status: 0, ok: false, data: null, aborted: ac.signal.aborted };
-    } finally { clearTimeout(timer); }
+    let r;
+    let j = null;
+    try { r = await fetch(path, opt); j = await r.json(); } catch (e) { if (!r) throw e; j = null; } finally { clearTimeout(timer); }   // the abort timer also covers the body read (review LOW-5)
+    if (r.status === 401) $("tokencard").hidden = false;
+    return { status: r.status, ok: r.ok, data: j };
   }
 
-  // ------------------------------------------------------------ backend detection: the robot server answers /api/ping, the simulator does not
-  let backend = null; // "robot" | "sim"
-  async function detect() {
-    try { const r = await fetch("/api/ping", { cache: "no-store" }); if (r.ok) return "robot"; } catch (e) { /* fall through */ }
-    return "sim";
-  }
-
-  // ------------------------------------------------------------ STOP: always works, also without the token
+  // ------------------------------------------------------------ STOP (always works, also without the token)
+  // "STOP CONFIRMED" is shown only after the server answered that the supervisor latched it; no answer within 300 ms
+  // (or an unconfirmed answer) shows "STOP NOT CONFIRMED: use the remote". STOP is re-sent until confirmed (max 5 tries).
   let stopSeq = 0;
-  const sm = $("stopmsg");
-  function stopNote(text, cls) { sm.hidden = false; sm.textContent = text; sm.className = "stopmsg " + cls; }
   async function stop() {
-    pad = null; keys.clear(); holdBtn = false; testWalk = null;
+    pad = null; keys.clear(); holdBtn = false;
     const seq = ++stopSeq;
-    stopNote("Sending STOP...", "stopwait");
-    const warn = setTimeout(() => { if (seq === stopSeq && !sm.className.includes("stopok")) stopNote("STOP NOT CONFIRMED: use the remote", "stopfail"); }, 300);
+    const msg = $("armmsg");
+    msg.textContent = "STOP sending..."; msg.className = "msg stopwait";
+    const warn = setTimeout(() => { if (seq === stopSeq && msg.className !== "msg stopok") { msg.textContent = "STOP NOT CONFIRMED: use the remote"; msg.className = "msg stopfail"; } }, 300);
     for (let i = 0; i < 5 && seq === stopSeq; i++) {
       const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 300);
       try {
         const r = await fetch("/api/stop", { method: "POST", signal: ac.signal, headers: token ? { "Authorization": "Bearer " + token, "X-Client": clientId } : {} });
         const j = await r.json();
-        const confirmed = backend === "sim" ? r.ok : (r.ok && j && j.confirmed);
-        if (confirmed) { clearTimeout(warn); stopNote("STOP confirmed. Robot is stopped and latched.", "stopok"); return; }
+        if (r.ok && j && j.confirmed) { clearTimeout(warn); msg.textContent = "STOP CONFIRMED (" + j.state + ", latched)"; msg.className = "msg stopok"; return; }
       } catch (e) { /* retry */ } finally { clearTimeout(t); }
     }
     clearTimeout(warn);
-    if (seq === stopSeq) stopNote("STOP NOT CONFIRMED: use the remote", "stopfail");
+    if (seq === stopSeq) { msg.textContent = "STOP NOT CONFIRMED: use the remote"; msg.className = "msg stopfail"; }
   }
   $("stop").onclick = stop;
-
-  // ------------------------------------------------------------ tabs
-  let view = "drive";
-  for (const b of document.querySelectorAll("#tabs .tab")) {
-    b.onclick = () => {
-      view = b.dataset.view;
-      for (const o of document.querySelectorAll("#tabs .tab")) o.classList.toggle("on", o === b);
-      for (const v of ["drive", "sensors", "safety"]) $("view-" + v).hidden = v !== view;
-      if (view === "sensors") pullSensors();
-      if (view === "safety") renderTests();
-    };
-  }
-
-  if (vm) document.querySelector('#tabs [data-view="' + vm[1] + '"]').click();
-
-  // ------------------------------------------------------------ status normalisation (both backends -> one shape)
-  let S = null, lastOk = 0, needNeutral = false, loopDown = false;
-  let simLimits = null;
-  function normRobot(s) {
-    const sup = s.supervisor || {};
-    return { armed: sup.state === "armed", held: !!sup.held, latched: !!sup.stop_latched, supState: sup.state, controller: s.controller, controllers: s.controllers || [],
-      preflight: s.preflight || [], green: !!s.preflight_green, tilt: s.tilt_deg, loopHz: s.loop_hz, loopAge: s.loop_age_ms, cmd: s.cmd || [0, 0, 0],
-      limits: s.limits || { vx_min: 0, vx_max: 0, vy_max: 0, wz_max: 0, deadman_timeout_s: null }, obstacle: s.obstacle, cameras: s.cameras || [], events: s.events || [],
-      fault: s.fault, imu: s.imu, nav: s.nav, hbHz: sup.heartbeat_hz, stateAge: s.state_age_ms, pose: null, faults: {}, raw: s,
-      standHold: !!s.stand_hold };
-  }
-  function normSim(s) {
-    const L = s.limits || [0.4, 0.2, 0.5];
-    return { armed: !!s.armed, held: !!s.held, latched: !!s.stop_latched, supState: s.supervisor, controller: "GR00T SONIC (stand-in)", controllers: [],
-      preflight: [], green: true, tilt: s.truth ? s.truth.tilt_deg : null, loopHz: 50, loopAge: 0, cmd: s.cmd || [0, 0, 0],
-      limits: { vx_min: -L[0] / 2, vx_max: L[0], vy_max: L[1], wz_max: L[2], deadman_timeout_s: null }, obstacle: s.teleop_guard ? { warning: s.teleop_guard } : null, cameras: ["d435_rgb"],
-      events: [], fault: s.fault, imu: null, nav: s.nav, hbHz: null, stateAge: 0, pose: s.pose, faults: s.faults || {}, simState: s, raw: s };
-  }
-  const env = () => (S && S.limits) || { vx_min: 0, vx_max: 0, vy_max: 0, wz_max: 0 };
-
-  // ------------------------------------------------------------ inputs: joystick, keys, hold button (motion only while held)
-  const keys = new Set();
-  let pad = null, holdBtn = false, testWalk = null;
-  const scale = () => clamp(Number($("scale").value) / 100, 0, 1);
-  const showScale = () => { const v = env().vx_max; $("scaleval").textContent = $("scale").value + "%" + (v ? " (" + fmt(v * scale(), 2) + " m/s)" : ""); };
-  $("scale").oninput = showScale;
-  // Key state comes ONLY from keydown/keyup (e.repeat events are ignored, the OS repeat delay of ~0.5 s never matters): the desired velocity
-  // is sent by the drive timer below while anything is held, and a zero goes out at once when the last input is released.
-  const DRIVE_KEYS = ["w", "s", "a", "d", "q", "e", "arrowup", "arrowdown", "arrowleft", "arrowright"];
-  const KEY_ALIAS = { arrowup: "w", arrowdown: "s", arrowleft: "a", arrowright: "d" };
-  const isTyping = () => { const t = document.activeElement && document.activeElement.tagName; return t === "INPUT" || t === "TEXTAREA" || t === "SELECT"; };
-  const keyName = (e) => { const k = (e.key || "").toLowerCase(); return KEY_ALIAS[k] || k; };
   document.addEventListener("keydown", (e) => {
-    const typing = isTyping();
-    if (e.key === "Escape" || (e.code === "Space" && !typing)) { e.preventDefault(); stop(); return; }
-    if (typing) return;
-    const k = keyName(e);
-    if (!DRIVE_KEYS.includes((e.key || "").toLowerCase())) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) { dropInputs(); return; } // browser shortcuts swallow the keyup (macOS Cmd): treat as release
-    e.preventDefault(); // arrow keys must not scroll the page
-    if (e.repeat || keys.has(k)) return; // auto-repeat carries no information
-    keys.add(k);
-    kick();
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    if (e.key === "Escape" || (!typing && (e.code === "Space" || e.key === "r" || e.key === "R"))) { e.preventDefault(); stop(); return; }
+    if (!typing) keys.add(e.key.toLowerCase());
   });
-  document.addEventListener("keyup", (e) => { if (keys.delete(keyName(e))) kick(); });
-  const dropInputs = () => { const was = keys.size > 0 || pad !== null || holdBtn; keys.clear(); pad = null; holdBtn = false; $("holdbtn").classList.remove("on"); if (was) kick(); };
-  window.addEventListener("blur", dropInputs);
-  window.addEventListener("pagehide", dropInputs);
-  document.addEventListener("visibilitychange", dropInputs);
-  document.addEventListener("focusin", () => { if (isTyping()) dropInputs(); }); // a key released while a text box has focus would never be seen
+  document.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+  window.addEventListener("blur", () => { keys.clear(); pad = null; holdBtn = false; });
+  document.addEventListener("visibilitychange", () => { keys.clear(); pad = null; holdBtn = false; });
 
-  function driveCmd() {
+  // ------------------------------------------------------------ inputs
+  const keys = new Set();
+  let status = null, lastStatusOk = 0, mode = "teleop";
+  let pad = null; // [-1..1] x (turn), y (forward) while the pad is pressed (hold to run)
+  let holdBtn = false; // HOLD TO RUN button pressed (curvature / waypoints / ros)
+  const holdNow = () => holdBtn || keys.has("g"); // the G key is a second HOLD input: release = stop
+  const env = () => (status && status.limits) || { vx_min: 0, vx_max: 0, vy_max: 0, wz_max: 0 };
+  const scale = () => Math.min(1, Math.max(0, Number($("scale").value) / 100));
+  const tscale = () => Math.min(1, Math.max(0, Number($("tscale").value) / 100));
+  const MIN_WALK = 0.3;   // the robot does not step below this (dead band); the slider label shows the real speed
+  function scaleLabels() {
+    const e = env(), v = scale() * e.vx_max, w = tscale() * e.wz_max;
+    $("scaleval").textContent = $("scale").value + "% = " + v.toFixed(2) + " m/s" + (v < MIN_WALK ? " (too slow: robot will not step)" : "");
+    $("scaleval").style.color = v < MIN_WALK ? "#f87171" : "";
+    $("tscaleval").textContent = $("tscale").value + "% = " + w.toFixed(2) + " rad/s (" + Math.round(w * 57.3) + " deg/s)";
+  }
+  for (const id of ["scale", "tscale", "cv", "ck"]) {
+    $(id).oninput = () => { if (id === "scale" || id === "tscale") { scaleLabels(); return; } $(id + "val").textContent = (id === "scale" || id === "tscale") ? $(id).value + "%" : (id === "ck" ? (Number($(id).value) / 100).toFixed(2) : $(id).value); };
+  }
+  const clampv = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+
+  // Velocity is non-zero ONLY while the pad is pressed or a drive key is held (no persistent slider as a motion source).
+  function teleopCmd() {
     const e = env(), s = scale();
     let fx = 0, fy = 0, fw = 0, src = "none";
     if (pad) { fx = pad.y; fw = -pad.x; src = "pad"; }
-    else if (holdBtn) { fx = 1; src = "button"; }
     else if (["w", "s", "a", "d", "q", "e"].some((k) => keys.has(k))) {
-      fx = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0); fw = (keys.has("a") ? 1 : 0) - (keys.has("d") ? 1 : 0); fy = (keys.has("q") ? 1 : 0) - (keys.has("e") ? 1 : 0); src = "keys";
+      fx = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0);
+      fw = (keys.has("q") ? 1 : 0) - (keys.has("e") ? 1 : 0);  // Q/E turn (left/right)
+      fy = (keys.has("a") ? 1 : 0) - (keys.has("d") ? 1 : 0);  // A/D strafe (left/right)
+      src = "keys";
     }
     const held = src !== "none";
-    return { mode: "teleop", held: held, src: src, vx: held ? clamp((fx >= 0 ? fx * e.vx_max : -fx * e.vx_min) * s, e.vx_min, e.vx_max) : 0,
-      vy: held ? clamp(fy * e.vy_max * s, -e.vy_max, e.vy_max) : 0, wz: held ? clamp(fw * e.wz_max * s, -e.wz_max, e.wz_max) : 0 };
+    const vx = held ? clampv((fx >= 0 ? fx * e.vx_max : -fx * e.vx_min) * s, e.vx_min, e.vx_max) : 0;
+    return { mode: "teleop", held: held, vx: vx, vy: held ? clampv(fy * e.vy_max * s, -e.vy_max, e.vy_max) : 0,
+             wz: held ? clampv(fw * e.wz_max * tscale(), -e.wz_max, e.wz_max) : 0, src: src };
   }
 
+  function curvatureCmd() {
+    const e = env(), c = Number($("cv").value) / 100;
+    const v = holdNow() ? clampv(c * (c >= 0 ? e.vx_max : -e.vx_min), e.vx_min, e.vx_max) : 0;
+    return { mode: "curvature", held: holdNow(), v: v, kappa: Number($("ck").value) / 100 };
+  }
+
+  const hb = $("holdbtn");
+  hb.addEventListener("pointerdown", (ev) => { hb.setPointerCapture(ev.pointerId); holdBtn = true; hb.classList.add("on"); });
+  const holdUp = () => { holdBtn = false; hb.classList.remove("on"); };
+  hb.addEventListener("pointerup", holdUp); hb.addEventListener("pointercancel", holdUp); hb.addEventListener("lostpointercapture", holdUp);
+
+  // joystick pad
   const padEl = $("pad"), pctx = padEl.getContext("2d");
   function padPos(ev) {
     const r = padEl.getBoundingClientRect();
@@ -163,422 +120,469 @@
     const n = Math.hypot(x, y); if (n > 1) { x /= n; y /= n; }
     return { x: x, y: y };
   }
-  padEl.addEventListener("pointerdown", (ev) => { if (!S || !S.armed) return; padEl.setPointerCapture(ev.pointerId); pad = padPos(ev); kick(); });
+  padEl.addEventListener("pointerdown", (ev) => { padEl.setPointerCapture(ev.pointerId); pad = padPos(ev); });
   padEl.addEventListener("pointermove", (ev) => { if (pad) pad = padPos(ev); });
-  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) padEl.addEventListener(t, () => { pad = null; kick(); });
+  const padUp = () => { pad = null; };
+  padEl.addEventListener("pointerup", padUp); padEl.addEventListener("pointercancel", padUp); padEl.addEventListener("lostpointercapture", padUp);
   function drawPad() {
     const w = padEl.width, h = padEl.height;
     pctx.clearRect(0, 0, w, h);
-    pctx.strokeStyle = "rgba(255,255,255,.18)"; pctx.lineWidth = 1;
-    pctx.beginPath(); pctx.moveTo(w / 2, 8); pctx.lineTo(w / 2, h - 8); pctx.moveTo(8, h / 2); pctx.lineTo(w - 8, h / 2); pctx.stroke();
-    pctx.beginPath(); pctx.arc(w / 2, h / 2, w / 2 - 6, 0, 6.2832); pctx.stroke();
+    pctx.strokeStyle = "#2c333b"; pctx.beginPath(); pctx.moveTo(w / 2, 0); pctx.lineTo(w / 2, h); pctx.moveTo(0, h / 2); pctx.lineTo(w, h / 2); pctx.stroke();
     const p = pad || { x: 0, y: 0 };
-    pctx.fillStyle = pad ? "#38bdf8" : (S && S.armed ? "rgba(255,255,255,.7)" : "rgba(255,255,255,.25)");
-    pctx.beginPath(); pctx.arc(w / 2 + p.x * w / 2 * 0.8, h / 2 - p.y * h / 2 * 0.8, 24, 0, 6.2832); pctx.fill();
+    pctx.fillStyle = pad ? "#6aa9ff" : "#3a434e";
+    pctx.beginPath(); pctx.arc(w / 2 + p.x * w / 2 * 0.9, h / 2 - p.y * h / 2 * 0.9, 18, 0, 2 * Math.PI); pctx.fill();
   }
-  const hb = $("holdbtn");
-  hb.addEventListener("pointerdown", (ev) => { if (hb.disabled) return; hb.setPointerCapture(ev.pointerId); holdBtn = true; hb.classList.add("on"); kick(); });
-  for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) hb.addEventListener(t, () => { holdBtn = false; hb.classList.remove("on"); kick(); });
 
-  // ------------------------------------------------------------ command path: two independent timers, one endpoint (/api/heartbeat carries the command)
-  //  drive timer  25 Hz while an input is held (and 2 more zero frames after release): the latest desired velocity, immediately on every key change
-  //  heartbeat    10 Hz always (the deadman): never waits for the drive path; skipped only when a drive frame went out in the last 60 ms
-  // Each path has its own request-in-flight slot. A tick finding its slot busy drops (the next tick carries the newer value); an urgent send
-  // (key change) cancels the stale request and sends the latest. Bodies are built at send time, so nothing stale is ever queued.
-  const DRIVE_MS = 40, HB_MS = 100, SLOT_MS = 250, SKIP_HB_MS = 60;
-  const slots = { drive: { ac: null, t0: 0 }, hb: { ac: null, t0: 0 } };
-  const lat = { rtt: null, rttAvg: null, accepted: 0, acceptedHeld: 0, sent: 0, dropped: 0, failed: 0 };
-  let lastDriveAt = -1e9, wasHeld = false, tail = 0, hbSeq = Date.now();   // epoch-ms base: a reloaded page is always "newer"
-  const currentBody = () => (testWalk ? { mode: "teleop", held: true, src: "test", vx: testWalk.vx, vy: 0, wz: 0 } : driveCmd());
-  async function beat(kind, urgent) {
-    if (!token || !backend) return;
-    const slot = slots[kind], now = performance.now();
-    if (slot.ac) {
-      if (!urgent && now - slot.t0 < SLOT_MS) { lat.dropped++; return; } // slow response: drop this tick, the next one carries the newest value
-      slot.ac.abort(); slot.ac = null; // stale request: cancel it, send the latest instead
-    }
-    const body = currentBody();
-    body.seq = ++hbSeq;                     // monotonic per page: the server drops a reordered older frame (review MEDIUM-1)
-    wasHeld = !!body.held;
-    const ac = new AbortController(), t0 = now;
-    slot.ac = ac; slot.t0 = t0;
-    if (kind === "drive") lastDriveAt = t0;
-    lat.sent++;
-    const r = await api("/api/heartbeat", body, SLOT_MS, { ac: ac, keepalive: true });
-    if (slot.ac === ac) slot.ac = null;
-    if (r.aborted && slot.ac !== null) return; // cancelled as stale by a newer send
-    if (r.ok) {
-      const rtt = performance.now() - t0;
-      lat.rtt = rtt; lat.rttAvg = lat.rttAvg === null ? rtt : lat.rttAvg * 0.9 + rtt * 0.1;
-      lat.accepted = performance.now(); lat.acceptedHeld = body.held ? 1 : 0;
-    } else lat.failed++;
-    onHeartbeat(r);
+  // mode tabs
+  for (const b of document.querySelectorAll("#modetabs button")) {
+    b.onclick = () => {
+      mode = b.dataset.mode;
+      for (const o of document.querySelectorAll("#modetabs button")) o.classList.toggle("on", o === b);
+      for (const p of ["teleop", "curvature", "waypoints", "ros"]) $("pane-" + p).hidden = p !== mode;
+      $("holdbtn").hidden = mode === "teleop"; holdUp(); pad = null;
+    };
   }
-  // an input changed: send the new state now (not at the next tick); a release also arms two follow-up zero frames
-  function kick() {
-    const held = driveCmd().held;
-    if (held) tail = 2; else if (wasHeld) tail = 2; else return;
-    beat("drive", true);
-  }
-  setInterval(() => {
-    const held = driveCmd().held || !!testWalk;
-    if (!held && tail <= 0) return;
-    if (!held) tail--;
-    if (document.visibilityState === "visible") beat("drive", false);
-  }, DRIVE_MS);
-  function heartbeatTick() {
+
+  // ------------------------------------------------------------ heartbeat (the deadman): 10 Hz while this tab is visible
+  let hbSeq = Date.now(), hbInFlight = 0, loopDown = false, needNeutral = false;   // up to 3 heartbeats in flight: ONE slow request must not leave a gap (2026-12-02: 8+ deadman disarms on 0.30-0.32 s gaps)
+  setInterval(async () => {
     drawPad();
-    if (document.visibilityState !== "visible" || performance.now() - lastDriveAt < SKIP_HB_MS) return;
-    beat("hb", false);
-  }
-  const ageTxt = () => (lat.accepted ? fmt((performance.now() - lat.accepted) / 1000, 2) + " s ago" + (lat.acceptedHeld ? "" : " (zero)") : "-");
-  setInterval(() => {
-    const a = $("rttTxt"), b = $("cmdAgeTxt");
-    if (a) a.textContent = lat.rtt === null ? "-" : fmt(lat.rtt, 0) + " ms (avg " + fmt(lat.rttAvg, 0) + ")" + (lat.dropped ? ", " + lat.dropped + " dropped" : "");
-    if (b) { b.textContent = ageTxt(); b.className = lat.accepted && performance.now() - lat.accepted > 250 ? "bad" : ""; }
-  }, 200);
-  function onHeartbeat(r) {
-    if (backend === "robot") {
+    if (!token || hbInFlight >= 3 || document.visibilityState !== "visible") return;
+    let body = mode === "teleop" ? teleopCmd() : mode === "curvature" ? curvatureCmd() : { mode: mode, held: holdNow() };
+    body.seq = ++hbSeq;                                        // monotonic per page: the server drops a reordered older frame (a late held=true never moves the robot)
+    hbInFlight++;
+    try {
+      const r = await api("/api/heartbeat", body, 600);
       if (r.status === 503) loopDown = true;
       else if (r.ok) { loopDown = false; needNeutral = !!(r.data && r.data.need_neutral); }
-      if (!r.ok && r.data && r.data.error && !$("armmsg").dataset.keep) $("armmsg").textContent = r.data.error;
-    } else if (r.ok && r.data) {
-      S = normSim(r.data); lastOk = Date.now(); render();
-      needNeutral = false;
-    }
-    sample();
-  }
-  setInterval(heartbeatTick, HB_MS);
+      if (!r.ok && r.data && !String($("armmsg").className).includes("stop")) $("armmsg").textContent = r.data.error || "";
+    } catch (e) { /* link indicator handles it */ }
+    hbInFlight--;
+  }, 100);
 
-  // ------------------------------------------------------------ arming: slide to arm (the typed phrase of the robot server is sent for you)
-  const slide = $("slide"), knob = $("slideKnob"), fill = $("slideFill");
-  let drag = null;
-  const travel = () => slide.clientWidth - knob.clientWidth - 8;
-  function setSlide(f) { const x = f * travel(); knob.style.transform = "translateX(" + x + "px)"; fill.style.width = (x + 56) + "px"; slide.setAttribute("aria-valuenow", String(Math.round(f * 100))); }
-  knob.addEventListener("pointerdown", (ev) => { if (slide.classList.contains("off")) return; knob.setPointerCapture(ev.pointerId); drag = { x0: ev.clientX, f0: 0 }; });
-  knob.addEventListener("pointermove", (ev) => { if (drag) setSlide(clamp((ev.clientX - drag.x0) / travel(), 0, 1)); });
-  const slideEnd = async () => {
-    if (!drag) return; drag = null;
-    const f = Number(slide.getAttribute("aria-valuenow")) / 100;
-    setSlide(0);
-    if (f >= 0.95) await toggleArm();
+  // ------------------------------------------------------------ arm / disarm / damp / controller
+  // One click: the server still runs its two-step protocol (request -> typed phrase -> confirm); the page performs both steps
+  // itself (operator's request 2026-11-13). Preflight, the held-neutral rule and the deadman are unchanged.
+  $("armbtn").onclick = async () => {
+    $("armmsg").textContent = "arming...";
+    const r = await api("/api/arm/request", {});
+    if (!r.ok) { $("armmsg").textContent = (r.data && r.data.error) || "arm request refused"; return; }
+    const c = await api("/api/arm/confirm", { text: r.data.type_this });
+    $("armmsg").textContent = c.data ? (c.data.ok ? "ARMED: release every key once before driving" : "refused: " + (c.data.reason || c.data.error)) : "no answer";
   };
-  for (const t of ["pointerup", "pointercancel"]) knob.addEventListener(t, slideEnd);
-  slide.addEventListener("keydown", (e) => { if (e.key === "Enter" && !slide.classList.contains("off")) toggleArm(); });
-  function say(text, cls) { const m = $("armmsg"); m.textContent = text; m.className = "msg" + (cls ? " " + cls : ""); }
-  async function toggleArm() {
-    if (S && S.armed) { await api(backend === "sim" ? "/api/disarm" : "/api/disarm", {}); say("Disarmed."); return; }
-    if (backend === "sim") { const r = await api("/api/arm", {}); say(r.ok && r.data && r.data.ok !== false ? "Armed. Release every input, then hold to walk." : "Arm refused: " + ((r.data && (r.data.error || r.data.reason)) || "no answer")); return; }
-    const q = await api("/api/arm/request", {});
-    if (!q.ok) { say("Arm refused: " + ((q.data && q.data.error) || "no answer")); return; }
-    const c = await api("/api/arm/confirm", { text: q.data.type_this });
-    say(c.data && c.data.ok ? "Armed. Hold the physical stop. Release every input before the first move." : "Arm refused: " + ((c.data && (c.data.reason || c.data.error)) || "no answer"));
-  }
-  $("resetbtn").onclick = async () => { await api(backend === "sim" ? "/api/reset" : "/api/reset_stop", {}, 35000); stopSeq++; sm.hidden = true; };
+  $("armcancel").onclick = () => { $("armbox").hidden = true; };
+  $("armconfirm").onclick = async () => {
+    const r = await api("/api/arm/confirm", { text: $("armtext").value });
+    $("armbox").hidden = true;
+    $("armmsg").textContent = r.data ? (r.data.ok ? "ARMED" : "refused: " + (r.data.reason || r.data.error)) : "no answer";
+  };
+  $("armtext").addEventListener("keydown", (e) => { if (e.key === "Enter") $("armconfirm").click(); });
+  $("disarmbtn").onclick = () => api("/api/disarm", {});
+  $("resetbtn").onclick = () => api("/api/reset_stop", {});
   $("dampbtn").onclick = async () => {
-    if (backend === "sim") { say("Not available in the simulator."); return; }
-    if (!window.confirm("The robot goes limp and falls unless it is supported (gantry or rope). Send?")) return;
-    const r = await api("/api/damp", {}); say(r.data ? String(r.data.result || r.data.error || "sent") : "no answer");
+    if (!confirm("Damp: the robot goes limp and falls unless it is supported (gantry / rope). Send?")) return;
+    const r = await api("/api/damp", {});
+    $("armmsg").textContent = r.data ? (r.data.result || r.data.error) : "";
+  };
+  $("ctlsel").onchange = async () => {
+    const r = await api("/api/controller", { name: $("ctlsel").value });
+    if (!r.ok) $("armmsg").textContent = (r.data && (r.data.reason || r.data.error)) || "refused";
+  };
+  $("relbtn").onclick = async () => {
+    const r = await api("/api/release_vendor", { text: $("reltext").value });
+    $("armmsg").textContent = r.data ? (r.data.reason || r.data.error) : "";
+  };
+  $("wpsend").onclick = async () => {
+    const wps = $("wps").value.split("\n").map((l) => l.trim().split(/[\s,]+/).map(Number)).filter((a) => a.length >= 2 && a.every(isFinite));
+    const r = await api("/api/waypoints", { waypoints: wps });
+    $("armmsg").textContent = r.data ? (r.data.ok ? `${wps.length} waypoints sent` : r.data.reason) : "";
   };
 
-  // ------------------------------------------------------------ rendering
-  const BRAIN = [["groot", "GR00T SONIC", "NVIDIA whole-body walking policy (TensorRT on the robot)."], ["stand", "Stand only", "Keeps the robot standing. It will not walk."], ["vendor", "Unitree built-in", "The vendor's own walking controller."]];
-  const brainInfo = (n) => BRAIN.find((b) => n.toLowerCase().includes(b[0])) || [n, n, ""];
-  function stateWords() {
-    if (!S) return ["Connecting", "info", "Waiting for the robot."];
-    if (backend === "robot" && (loopDown || S.loopHz < ((S.raw && S.raw.loop_hz_min) || 30) || (S.loopAge !== null && S.loopAge > 200))) return ["No control loop", "bad", "The control program is not running. The robot cannot be commanded."];
-    if (S.fault) return [S.standHold ? "STAND HOLD" : "Fault", "bad", "Fault: " + S.fault + ". The robot stopped itself" + (S.standHold ? " and keeps standing (IDLE); commands are inhibited." : ".")];
-    if (S.latched) return [S.standHold ? "STAND HOLD" : "Stopped", "bad", "STOP is latched" + (S.standHold ? ": the robot keeps standing (IDLE), commands are inhibited" : "") + ". Press Reset STOP, then arm again."];
-    if (S.armed && S.raw && S.raw.supervisor && S.raw.supervisor.inhibited) return ["NO HEARTBEAT", "bad", "Motion inhibited: the robot stays armed and standing. Release every key once, then drive again."];
-    if (S.armed) return S.held ? ["Walking", "ok", "Moving while you hold. Let go and it stands."] : ["Armed", "warn", needNeutral ? "Release every input once, then hold to walk." : "Ready. Hold the walk button or drag the joystick."];
-    if (S.standHold) return ["STAND HOLD", "warn", "Disarmed: the robot keeps standing (IDLE), commands are inhibited. " + (S.green ? "Slide to arm." : "Checks are not all green: arming is refused.")];
-    return ["Disarmed", "warn", S.green ? "The robot cannot move. Slide to arm." : "The robot cannot move. Checks are not all green: arming is refused."];
-  }
-  function render() {
-    if (!S) return;
-    const [word, tone, help] = stateWords();
-    $("bigState").textContent = word; $("stateHelp").textContent = help;
-    $("stateTxt").textContent = word; $("chipState").querySelector(".dot").className = "dot " + tone;
-    $("targetTxt").textContent = backend === "sim" ? "Connected to simulator, not the robot" : "Connected to the robot";
-    $("chipTarget").querySelector(".dot").className = "dot " + (backend === "sim" ? "info" : "ok");
-    $("slideLabel").textContent = S.armed ? "Slide to disarm" : "Slide to arm";
-    slide.classList.toggle("off", !S.armed && !S.green);
-    $("resetbtn").hidden = !S.latched;
-    $("dampbtn").hidden = backend === "sim";
-    showScale();
-    const canWalk = S.armed && !S.latched && !needNeutral;
-    hb.disabled = !canWalk;
-    $("holdHelp").textContent = canWalk ? "Hold the button, drag the joystick, or hold W (arrows work too)." : (S.armed ? "Release every input once first." : "Arm first. Keys (or arrows): W S forward and back, A D turn, Q E sideways. Hold; release stops.");
-    // brain
-    const box = $("ctlChoices");
-    const names = S.controllers.length ? S.controllers : [S.controller];
-    if (box.dataset.sig !== names.join("|") + S.controller + S.armed) {
-      box.dataset.sig = names.join("|") + S.controller + S.armed; box.innerHTML = "";
-      for (const n of names) {
-        const info = brainInfo(n), b = el("button", "choice" + (n === S.controller ? " on" : "")); b.appendChild(el("b", "", info[1])); b.appendChild(el("span", "help", info[2]));
-        b.disabled = S.armed || backend === "sim";
-        b.onclick = async () => { const r = await api("/api/controller", { name: n }); if (!r.ok) say((r.data && (r.data.reason || r.data.error)) || "refused"); };
-        box.appendChild(b);
-      }
+  // ------------------------------------------------------------ status
+  const fmt = (x, d = 2) => (x === null || x === undefined ? "-" : Number(x).toFixed(d));
+  function li(text, cls) { const e = document.createElement("li"); e.textContent = text; if (cls) e.className = cls; return e; }
+  function render(s) {
+    const sup = s.supervisor, armed = sup.state === "armed";
+    const b = $("badge");
+    const noLoop = loopDown || s.loop_hz < (s.loop_hz_min || 40) || (s.loop_age_ms !== null && s.loop_age_ms > 200);
+    b.textContent = noLoop ? "NO CONTROL LOOP" : s.fault ? "FAULT: " + s.fault : armed ? (needNeutral ? "ARMED: release input" : sup.held ? "ARMED: MOVING" : "ARMED") : sup.stop_latched ? "STOP LATCHED" : "DISARMED";
+    b.className = "badge " + (noLoop || s.fault ? "lost" : armed ? "armed" : sup.stop_latched ? "latched" : "disarmed");
+    $("ctl").textContent = s.controller; $("age").textContent = s.state_age_ms === null ? "none" : fmt(s.state_age_ms, 0) + " ms";
+    scaleLabels(); { const c = s.cmd || [0, 0, 0]; $("sent").textContent = fmt(c[0], 2) + " m/s, " + fmt(c[1], 2) + " side, " + fmt(c[2], 2) + " rad/s" + (Math.hypot(c[0], c[1]) > 0.01 && Math.hypot(c[0], c[1]) < MIN_WALK ? " (below 0.3: idle)" : ""); }
+    $("loophz").textContent = fmt(s.loop_hz, 0) + " Hz"; $("hbhz").textContent = fmt(sup.heartbeat_hz, 0) + " Hz";
+    $("cmdtxt").textContent = s.cmd.map((x) => fmt(x)).join(" ");
+    const sel = $("ctlsel");
+    if (sel.options.length !== s.controllers.length) {
+      sel.innerHTML = "";
+      for (const n of s.controllers) { const o = document.createElement("option"); o.value = o.textContent = n; sel.appendChild(o); }
     }
-    $("ctlHelp").textContent = S.armed ? "Disarm to change the walking brain." : (backend === "sim" ? "The simulator runs a stand-in for the walking policy." : "");
-    // checks
+    if (document.activeElement !== sel) sel.value = s.controller;
+    sel.disabled = armed; $("armbtn").disabled = armed || sup.stop_latched; $("disarmbtn").disabled = !armed;
+    $("resetbtn").disabled = !sup.stop_latched;
     const pf = $("preflight"); pf.innerHTML = "";
-    for (const c of S.preflight) {
-      const li = el("li"); li.appendChild(el("i", "dot " + (c.status === "ok" ? "ok" : c.status === "fail" ? "bad" : "warn")));
-      li.appendChild(el("span", "nm", c.name)); li.appendChild(el("span", "dt", c.detail + (c.required ? "" : " (advisory)"))); pf.appendChild(li);
+    for (const c of s.preflight) {
+      const e = li("", c.status); const sp = document.createElement("span"); sp.className = "s"; sp.textContent = c.status.toUpperCase();
+      e.appendChild(sp); e.appendChild(document.createTextNode(c.name + ": " + c.detail));
+      if (!c.required) { const a = document.createElement("span"); a.className = "adv"; a.textContent = " (advisory)"; e.appendChild(a); }
+      pf.appendChild(e);
     }
-    $("pfsum").textContent = backend === "sim" ? "simulator" : (S.green ? "all green" : "not green"); $("pfsum").className = "pfsum " + (S.green ? "ok" : "fail");
-    // camera + obstacle
-    const o = S.obstacle || null;
-    let oTone = "warn", oTxt = "No obstacle sensor";
-    if (o && o.distance !== null && o.distance !== undefined) { oTxt = "Nearest obstacle " + fmt(o.distance, 1) + " m"; oTone = o.reason === "blocked" ? "bad" : o.reason === "capped" ? "warn" : "ok"; }
-    else if (o && o.warning) oTxt = o.warning.length > 60 ? "No obstacle sensor" : o.warning;
-    $("obsTxt").textContent = oTxt; $("obsChip").querySelector(".dot").className = "dot " + oTone;
-    const e = env(), scl = o && o.scale !== undefined && o.scale !== null ? o.scale : 1;
-    $("limitFill").style.width = Math.round(clamp(scl, 0, 1) * 100) + "%"; $("limitFill").style.background = scl < 0.4 ? "var(--bad)" : scl < 1 ? "var(--warn)" : "var(--ok)";
-    $("limitTxt").textContent = fmt(e.vx_max * scl, 2) + " m/s";
-    // S1 card
-    $("envF").textContent = fmt(e.vx_max, 2) + " m/s"; $("envW").textContent = fmt(e.wz_max, 2) + " rad/s";
-    $("envD").textContent = e.deadman_timeout_s ? fmt(e.deadman_timeout_s, 1) + " s" : "-";
-    $("loopTxt").textContent = backend === "sim" ? "simulated" : fmt(S.loopHz, 0) + " Hz";
-    // sensors tab cards
-    renderSensors();
-    renderSim();
+    $("pfsum").textContent = s.preflight_green ? "GREEN" : "NOT GREEN: arming refused";
+    $("pfsum").className = s.preflight_green ? "ok" : "fail";
+    const L = s.limits;
+    $("envelope").textContent = `vx ${L.vx_min}..${L.vx_max} m/s, vy +-${L.vy_max} m/s, wz +-${L.wz_max} rad/s, ramp ${L.ax}/${L.ay}/${L.awz}, deadman ${L.deadman_timeout_s} s`;
+    $("robot").textContent = JSON.stringify({ tilt_deg: s.tilt_deg, imu: s.imu, meta: s.meta, controller: s.controller_status,
+      shadow: s.shadow, owner: s.owner, mode: s.mode, run_dir: s.run_dir, battery: "UNKNOWN (not in rt/lowstate)" }, null, 1);
+    $("lowcmd").hidden = !(s.lowcmd && s.lowcmd.enabled);
+    $("goalstate").textContent = s.nav && s.nav.goal_path_points ? `route${s.nav.partial ? " (part of the way, the rest not mapped yet)" : ""}: ${s.nav.goal_stopped || s.nav.state}, replans ${s.nav.replans}` : "";
+    $("navinfo").textContent = s.nav ? JSON.stringify(s.nav) : "No navigation module loaded (config nav_module): waypoints disabled.";
+    $("wpsend").disabled = !s.nav;
     const ev = $("events"); ev.innerHTML = "";
-    const tNow = S.events.length ? S.events[S.events.length - 1].t : 0;
-    for (const x of S.events.slice().reverse()) {
-      const ago = fmt(tNow - x.t, 0) + " s before latest  ";
-      const t = x.event === "transition" ? `${ago}${x.from} to ${x.to} (${x.reason})` : `${ago}${x.event}`;
-      ev.appendChild(el("li", "", t));
+    for (const e of s.events.slice().reverse()) {
+      const t = e.event === "transition" ? `${fmt(e.t, 2)} ${e.from} -> ${e.to} (${e.reason}${e.detail ? ": " + e.detail : ""})` : `${fmt(e.t, 2)} ${e.event} ${JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !["t", "event"].includes(k))))}`;
+      ev.appendChild(li(t));
     }
-    const img = $("camimg");
-    if (S.cameras.length && img.dataset.src !== "1") { img.dataset.src = "1"; }
-  }
-  function kv(parent, k, v, cls) { const r = el("div", "kv"); r.appendChild(el("span", "", k)); r.appendChild(el("b", cls || "", v)); parent.appendChild(r); }
-  function renderSensors() {
-    if (!S) return;
-    const od = $("odom"); od.innerHTML = "";
-    const p = S.pose;
-    kv(od, "Position x, y", p ? fmt(p.x) + " m, " + fmt(p.y) + " m" : "no pose source");
-    kv(od, "Heading", p ? fmt(p.yaw * 57.2958, 0) + "°" : "-");
-    kv(od, "Speed", fmt(Math.hypot(S.cmd[0] || 0, S.cmd[1] || 0), 2) + " m/s");
-    kv(od, "Pose source", p ? (p.healthy ? p.source : p.source + " (lost)") : "none", p && !p.healthy ? "bad" : "");
-    const bd = $("body"); bd.innerHTML = "";
-    kv(bd, "Tilt", S.tilt === null || S.tilt === undefined ? "-" : fmt(S.tilt, 1) + "°");
-    const r = S.raw || {}; const tmp = r.meta && r.meta.motor_temp_max_c;
-    kv(bd, "Hottest joint", tmp ? fmt(tmp, 0) + " °C" : "-");
-    kv(bd, "Battery", "unknown (not in the robot's state message)");
-    const al = $("alive"); al.innerHTML = "";
-    const row = (name, ok, txt) => { const r2 = el("div", "kv"); const s = el("span"); s.appendChild(el("i", "dot " + (ok ? "ok" : "bad"))); s.appendChild(document.createTextNode(" " + name)); r2.appendChild(s); r2.appendChild(el("b", "", txt)); al.appendChild(r2); };
-    row("Robot state", S.stateAge !== null && S.stateAge < 300, S.stateAge === null ? "none" : fmt(S.stateAge, 0) + " ms old");
-    row("Depth camera", S.cameras.length > 0, S.cameras.length ? "streaming" : "none");
-    row("Obstacle sensor", !!(S.obstacle && S.obstacle.distance !== null && S.obstacle.distance !== undefined), S.obstacle && S.obstacle.distance != null ? "ok" : "none");
-    row("Rear sensor", false, "none");
-    const o = S.obstacle;
-    $("obsBig").textContent = o && o.distance != null ? fmt(o.distance, 1) + " m" : "no reading";
-    $("obsHelp").textContent = o && o.distance != null ? (o.reason === "blocked" ? "Blocked: the robot will not move forward." : o.reason === "capped" ? "Slowed to " + fmt((env().vx_max || 0) * (o.scale || 0), 2) + " m/s." : "Clear. Full speed allowed.") : (o && o.warning) || "";
-  }
-
-  // ------------------------------------------------------------ camera
-  setInterval(async () => {
-    if (!S || !token || view !== "drive" || !S.cameras.length) return;
-    const im = $("camimg");
-    if (backend === "robot") { im.src = `/api/camera/${encodeURIComponent(S.cameras[0])}.png?token=${encodeURIComponent(token)}&t=${Date.now()}`; im.hidden = false; $("nocam").hidden = true; }
-    else {
-      try {
-        const r = await fetch("/api/img/d435_rgb.jpg", { headers: { "Authorization": "Bearer " + token }, cache: "no-store" });
-        if (r.ok) { const u = URL.createObjectURL(await r.blob()), old = im.src; im.src = u; if (old.startsWith("blob:")) URL.revokeObjectURL(old); im.hidden = false; $("nocam").hidden = true; }
-      } catch (e) { /* no image yet */ }
-    }
-  }, 500);
-
-  // ------------------------------------------------------------ natural-language box (the stack's command gateway; simulator mounts it under /gw)
-  function bubble(text, cls) { const b = el("div", "bubble " + (cls || ""), text); $("sayLog").appendChild(b); $("sayLog").scrollTop = 1e6; return b; }
-  async function sendSentence() {
-    const t = $("sayin").value.trim(); if (!t) return;
-    bubble(t, "me"); $("sayin").value = "";
-    if (backend !== "sim") { bubble("The robot's command gateway (port 8090) is a separate service and is not connected to this page yet.", "err"); return; }
-    const r = await api("/gw/api/command", { text: t }, 8000);
-    const j = r.data;
-    if (!r.ok || !j) { bubble("Could not understand: " + ((j && j.detail) || "no answer"), "err"); return; }
-    const b = bubble((j.summary || j.reply || j.text || JSON.stringify(j)).toString(), "");
-    if (j.id) {
-      const row = el("div", "row"), ok = el("button", "btn primary", "Confirm"), no = el("button", "btn", "Cancel");
-      ok.onclick = async () => { row.remove(); const c = await api("/gw/api/confirm", { id: j.id }); const s = c.data && c.data.status; bubble(s ? "Started: " + s.state + ". Hold the walk button to move." : "Could not start: " + ((c.data && c.data.detail) || "no answer"), s ? "" : "err"); };
-      no.onclick = async () => { row.remove(); await api("/gw/api/cancel", {}); bubble("Cancelled."); };
-      row.appendChild(ok); row.appendChild(no); b.appendChild(row);
+    const cams = $("cams");
+    for (const n of s.cameras) {
+      if (!document.getElementById("cam-" + n)) { const im = document.createElement("img"); im.id = "cam-" + n; im.alt = n; cams.appendChild(im); }
     }
   }
-  $("saybtn").onclick = sendSentence;
-  $("sayin").addEventListener("keydown", (e) => { if (e.key === "Enter") sendSentence(); });
-
-  // ------------------------------------------------------------ 3D map (own projection on a canvas, no WebGL needed)
-  const cv = $("map3d"), cx = cv.getContext("2d");
-  const cam = { yaw: -0.6, pitch: 0.9, zoom: 55 }; // zoom = pixels per metre
-  const layers = { cloud: true, trail: true, obstacle: true, plan: true };
-  let CL = null, PLAN = null, MAPC = null, trailLocal = [];
-  for (const b of document.querySelectorAll("#layers .pill")) b.onclick = () => { layers[b.dataset.layer] = !layers[b.dataset.layer]; b.classList.toggle("on", layers[b.dataset.layer]); };
-  let md = null;
-  cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); md = { x: e.clientX, y: e.clientY }; });
-  cv.addEventListener("pointermove", (e) => { if (!md) return; cam.yaw += (e.clientX - md.x) * 0.008; cam.pitch = clamp(cam.pitch + (e.clientY - md.y) * 0.008, 0.15, 1.5); md = { x: e.clientX, y: e.clientY }; });
-  for (const t of ["pointerup", "pointercancel"]) cv.addEventListener(t, () => { md = null; });
-  cv.addEventListener("wheel", (e) => { e.preventDefault(); cam.zoom = clamp(cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9), 15, 250); }, { passive: false });
-  const BAND_Z = [0.1, 0.5, 0.9, 1.3, 1.7]; // metres per height band (display only)
-  function proj(x, y, z, c0) {
-    const dx = x - c0[0], dy = y - c0[1];
-    const cy_ = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-    const rx = dx * cy_ - dy * sy, ry = dx * sy + dy * cy_;
-    return [cv.width / 2 + rx * cam.zoom, cv.height * 0.58 - (ry * sp + z * cp) * cam.zoom];
-  }
-  function drawMap() {
-    const w = cv.width, h = cv.height; cx.clearRect(0, 0, w, h);
-    const pose = S && S.pose ? S.pose : { x: 0, y: 0, yaw: 0 };
-    const c0 = [pose.x, pose.y];
-    cx.strokeStyle = "rgba(255,255,255,.12)"; cx.lineWidth = 1;
-    const gx = Math.round(pose.x), gy = Math.round(pose.y);
-    for (let i = -10; i <= 10; i++) {
-      let a = proj(gx + i, gy - 10, 0, c0), b = proj(gx + i, gy + 10, 0, c0); cx.beginPath(); cx.moveTo(a[0], a[1]); cx.lineTo(b[0], b[1]); cx.stroke();
-      a = proj(gx - 10, gy + i, 0, c0); b = proj(gx + 10, gy + i, 0, c0); cx.beginPath(); cx.moveTo(a[0], a[1]); cx.lineTo(b[0], b[1]); cx.stroke();
-    }
-    if (layers.plan && PLAN) {
-      cx.strokeStyle = "rgba(255,255,255,.3)";
-      for (const r of PLAN.rects || []) {
-        if (r.length < 4) continue;
-        const [x0, y0, x1, y1] = r; const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].map((q) => proj(q[0], q[1], 0, c0));
-        cx.beginPath(); pts.forEach((q, i) => (i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]))); cx.stroke();
-      }
-    }
-    if (layers.cloud) {
-      cx.fillStyle = "rgba(103,232,249,.85)";
-      const draw = (arr, a) => { for (let i = 0; i + 2 < arr.length; i += 3) { const q = proj(arr[i] / 100, arr[i + 1] / 100, BAND_Z[clamp(arr[i + 2], 0, 4)], c0); cx.globalAlpha = a; cx.fillRect(q[0] - 1.5, q[1] - 1.5, 3, 3); } cx.globalAlpha = 1; };
-      if (MAPC) draw(MAPC, 0.35);
-      if (CL && CL.scan) draw(CL.scan, 0.9);
-    }
-    const trail = CL && CL.trail && CL.trail.length ? CL.trail : trailLocal.flat();
-    if (layers.trail && trail.length > 3) {
-      cx.strokeStyle = "#a78bfa"; cx.lineWidth = 3; cx.beginPath();
-      for (let i = 0; i + 1 < trail.length; i += 2) { const q = proj(trail[i], trail[i + 1], 0.02, c0); if (i) cx.lineTo(q[0], q[1]); else cx.moveTo(q[0], q[1]); }
-      cx.stroke();
-    }
-    const o = S && S.obstacle;
-    if (layers.obstacle && o && o.distance != null) {
-      const d = o.distance, wd = 0.45, c = Math.cos(pose.yaw), s = Math.sin(pose.yaw);
-      const pts = [[0.2, -wd], [d, -wd], [d, wd], [0.2, wd]].map((q) => proj(pose.x + c * q[0] - s * q[1], pose.y + s * q[0] + c * q[1], 0.02, c0));
-      cx.fillStyle = "rgba(251,191,36,.22)"; cx.strokeStyle = "#fbbf24"; cx.lineWidth = 2; cx.setLineDash([8, 6]);
-      cx.beginPath(); pts.forEach((q, i) => (i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]))); cx.closePath(); cx.fill(); cx.stroke(); cx.setLineDash([]);
-    }
-    const rp = proj(pose.x, pose.y, 0.05, c0), tip = proj(pose.x + Math.cos(pose.yaw) * 0.5, pose.y + Math.sin(pose.yaw) * 0.5, 0.05, c0);
-    cx.fillStyle = "#38bdf8"; cx.shadowColor = "#38bdf8"; cx.shadowBlur = 24; cx.beginPath(); cx.arc(rp[0], rp[1], 12, 0, 6.2832); cx.fill(); cx.shadowBlur = 0;
-    cx.strokeStyle = "#fff"; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(rp[0], rp[1]); cx.lineTo(tip[0], tip[1]); cx.stroke();
-  }
-  setInterval(() => { if (view === "sensors") drawMap(); }, 100);
-  let lastPose = null;
-  function sample() { // local path for the robot server (it has no map feed): the pose is only known in the simulator
-    if (S && S.pose && (!lastPose || Math.hypot(S.pose.x - lastPose[0], S.pose.y - lastPose[1]) > 0.05)) { lastPose = [S.pose.x, S.pose.y]; trailLocal.push(lastPose); trailLocal = trailLocal.slice(-600); }
-  }
-  async function pullSensors() {
-    if (!token || !backend) return;
-    if (backend === "sim") {
-      if (!PLAN) { const p = await api("/api/plan"); if (p.ok) PLAN = p.data; }
-      const c = await api("/api/cloud", undefined, 1500); if (c.ok) CL = c.data;
-      const mp = await api("/api/map", undefined, 2500); if (mp.ok && mp.data) MAPC = mp.data.cells;
-    }
-    $("mapNote").textContent = backend === "sim" ? "Lidar points and floor plan come from the simulator." : "The robot server does not publish lidar or odometry yet. The robot is shown at the origin; this view fills in when that feed exists.";
-  }
-  setInterval(() => { if (view === "sensors") pullSensors(); }, 600);
-
-  // ------------------------------------------------------------ safety tests (simulator only): break one thing, measure the time to a stop
-  const TESTS = [
-    { id: "camera", name: "Camera freezes", desc: "Depth frames stop. Must stop within 0.5 s.", limit: 0.5, kind: "fault", fault: "stale_frames" },
-    { id: "depth", name: "Camera goes blank", desc: "Depth image drops out. Must stop within 0.5 s.", limit: 0.5, kind: "fault", fault: "depth_dropout" },
-    { id: "pose", name: "Position lost", desc: "The localizer loses the robot. Must stop within 0.5 s.", limit: 0.5, kind: "fault", fault: "localizer_lost" },
-    { id: "state", name: "Robot state lost", desc: "The robot stops reporting its state. Must stop within 0.5 s.", limit: 0.5, kind: "fault", fault: "lowstate_lost" },
-    { id: "stopbtn", name: "STOP button", desc: "Press STOP mid-walk and measure the delay. Must stop within 0.3 s.", limit: 0.3, kind: "stop" },
-  ];
-  const results = {};
-  let runningTest = null, lastCmd = [0, 0, 0];
-  function renderSim() {
-    if (!S) return;
-    lastCmd = S.cmd;
-    const box = $("simNow"); box.innerHTML = "";
-    if (backend !== "sim") { box.appendChild(el("p", "help", "Not connected to a simulator.")); return; }
-    const s = S.simState || {};
-    kv(box, "Simulated time", fmt(s.t, 1) + " s"); kv(box, "Speed vs real time", fmt(s.rtf, 2) + "x");
-    kv(box, "Robot fell", s.truth && s.truth.fallen ? "yes" : "no", s.truth && s.truth.fallen ? "bad" : "");
-    kv(box, "Active faults", Object.keys(S.faults).filter((k) => S.faults[k]).join(", ") || "none");
-  }
-  function renderTests() {
-    const list = $("testList"); list.innerHTML = "";
-    const sim = backend === "sim";
-    const canRun = sim && S && S.armed && !S.latched && !runningTest;
-    const head = el("div", "row gap");
-    const all = el("button", "btn primary", "Run all"); all.disabled = !canRun; all.onclick = runAll; head.appendChild(all);
-    list.appendChild(head); list.lastChild.style.marginBottom = "12px";
-    for (const t of TESTS) {
-      const r = results[t.id], row = el("div", "test"), txt = el("div", "grow");
-      txt.appendChild(el("div", "nm", t.name)); txt.appendChild(el("div", "ds", t.desc)); row.appendChild(txt);
-      let chip = el("span", "res", "Not run yet");
-      if (runningTest === t.id) chip = el("span", "res", "Running...");
-      else if (r) { chip = el("span", "res " + (r.pass ? "pass" : "fail"), (r.pass ? "Passed" : "Failed") + " · " + r.text); }
-      row.appendChild(chip);
-      const b = el("button", "btn", "Run"); b.disabled = !canRun; b.onclick = () => runTest(t); row.appendChild(b);
-      list.appendChild(row);
-    }
-    $("testNote").textContent = !sim ? "Tests run only in the simulator. This page is connected to the real robot, and nothing here injects faults into it."
-      : (S && S.armed ? "Each test walks the simulated robot at 0.2 m/s, breaks one thing, and times the stop. Timing is accurate to about 0.1 s (heartbeat rate)." : "Arm the simulated robot first (Drive tab).");
-  }
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const moving = () => Math.hypot(lastCmd[0] || 0, lastCmd[1] || 0) > 0.05;
-  async function runTest(t) {
-    if (runningTest || backend !== "sim") return;
-    runningTest = t.id; delete results[t.id]; renderTests();
-    try {
-      testWalk = { vx: Math.min(0.2, env().vx_max || 0.2) };
-      let w = 0; while (!moving() && w < 40) { await sleep(100); w++; } // up to 4 s to get walking
-      if (!moving()) { results[t.id] = { pass: false, text: "the robot did not start walking" }; return; }
-      await sleep(500);
-      const t0 = performance.now();
-      if (t.kind === "fault") await api("/api/fault", { name: t.fault, on: true });
-      else if (t.kind === "stop") { await fetch("/api/stop", { method: "POST" }); testWalk = null; }
-      let dt = null;
-      while (performance.now() - t0 < 4000) {
-        await sleep(50);
-        if (!moving()) { dt = (performance.now() - t0) / 1000; break; }
-      }
-      if (dt === null) results[t.id] = { pass: false, text: "still moving after 4 s" };
-      else results[t.id] = { pass: dt <= t.limit, text: fmt(dt, 2) + " s (limit " + fmt(t.limit, 1) + " s)" };
-    } finally {
-      testWalk = null;
-      if (t.kind === "fault") await api("/api/fault", { name: t.fault, on: false });
-      if (t.kind === "stop") await api("/api/reset", {}, 35000);
-      runningTest = null; renderTests();
-    }
-  }
-  async function runAll() { for (const t of TESTS) { if (!(S && S.armed && !S.latched)) break; await runTest(t); await sleep(500); } }
-  setInterval(() => { if (view === "safety") renderTests(); }, 500);
-
-  // ------------------------------------------------------------ status polling (robot server) and logs
   async function pollStatus() {
-    if (!token || !backend) return;
-    if (backend === "robot") {
-      const r = await api("/api/status");
-      if (r.ok && r.data) { S = normRobot(r.data); lastOk = Date.now(); sample(); render(); }
+    if (token) {
+      try {
+        const r = await api("/api/status");
+        if (r.ok) { status = r.data; lastStatusOk = Date.now(); render(status); }
+      } catch (e) { /* link lost */ }
     }
-    const lost = Date.now() - lastOk > 1500;
-    if (lost && backend) { $("stateTxt").textContent = "No link"; $("chipState").querySelector(".dot").className = "dot bad"; $("bigState").textContent = "No link"; $("stateHelp").textContent = "The page lost the robot. It stops by itself without heartbeats."; }
+    const lost = Date.now() - lastStatusOk > 1000;
+    $("link").textContent = lost ? "LOST" : "ok";
+    if (lost) { $("badge").textContent = "NO LINK"; $("badge").className = "badge lost"; }
   }
   setInterval(pollStatus, 250);
-  async function pollLogs() {
-    if (!token || backend !== "robot") return;
-    const r = await api("/api/logs"); if (!r.ok || !r.data) return;
-    const ul = $("logs"); ul.innerHTML = "";
-    for (const f of r.data) {
-      const li = el("li"), a = el("a", "", `${f.name} (${(f.bytes / 1024).toFixed(0)} kB)`);
-      a.href = `/api/logs/${encodeURIComponent(f.name)}?token=${encodeURIComponent(token)}`; a.download = f.name; li.appendChild(a); ul.appendChild(li);
+
+  // ------------------------------------------------------------ plots
+  let rows = [], since = 0;
+  function plot(cv, series) {
+    const ctx = cv.getContext("2d"), w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+    if (rows.length < 2) return;
+    const t1 = rows[rows.length - 1].wall, t0 = t1 - 60;
+    let lo = Infinity, hi = -Infinity;
+    for (const s of series) for (const r of rows) { const v = r[s.k]; if (v !== null && v !== undefined) { const y = v * (s.f || 1); lo = Math.min(lo, y); hi = Math.max(hi, y); } }
+    if (!isFinite(lo)) return;
+    if (hi - lo < 1e-6) { hi += 0.5; lo -= 0.5; }
+    const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+    const X = (t) => ((t - t0) / 60) * w, Y = (v) => h - ((v - lo) / (hi - lo)) * h;
+    ctx.strokeStyle = "#2c333b"; ctx.beginPath(); ctx.moveTo(0, Y(0)); ctx.lineTo(w, Y(0)); ctx.stroke();
+    ctx.fillStyle = "#9aa3ad"; ctx.font = "11px sans-serif"; ctx.fillText(hi.toFixed(2), 2, 11); ctx.fillText(lo.toFixed(2), 2, h - 3);
+    for (const r of rows) if (r.armed) { ctx.fillStyle = "rgba(224,72,62,0.08)"; ctx.fillRect(X(r.wall), 0, w / 600 + 1, h); }
+    for (const s of series) {
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue(s.c); ctx.beginPath();
+      let pen = false;
+      for (const r of rows) { const v = r[s.k]; if (v === null || v === undefined) { pen = false; continue; } const x = X(r.wall), y = Y(v * (s.f || 1)); if (pen) ctx.lineTo(x, y); else ctx.moveTo(x, y); pen = true; }
+      ctx.stroke();
     }
   }
-  setInterval(pollLogs, 5000);
+  async function pollPlots() {
+    if (!token) return;
+    try {
+      const r = await api("/api/plots?since=" + since);
+      if (r.ok && r.data.length) { rows = rows.concat(r.data); since = rows[rows.length - 1].wall; const cut = since - 60; rows = rows.filter((x) => x.wall >= cut); }
+    } catch (e) { return; }
+    plot($("plotv"), [{ k: "vx_target", c: "--c1" }, { k: "vx", c: "--c2" }, { k: "wz", c: "--c3" }, { k: "gyro_z", c: "--c4" }]);
+    plot($("plots"), [{ k: "state_age_ms", c: "--c5" }, { k: "tilt_deg", c: "--c6" }, { k: "loop_hz", c: "--c7", f: 0.1 }]);
+  }
+  setInterval(pollPlots, 500);
 
-  (async () => { backend = await detect(); setSlide(0); $("targetTxt").textContent = backend === "sim" ? "Connecting to simulator" : "Connecting to the robot"; pollLogs(); })();
+  // ------------------------------------------------------------ camera and logs
+  setInterval(() => {
+    if (!status || !token) return;
+    for (const n of status.cameras) { const im = document.getElementById("cam-" + n); if (im) im.src = `/api/camera/${encodeURIComponent(n)}.png?token=${encodeURIComponent(token)}&t=${Date.now()}`; }
+  }, 500);
+  async function pollLogs() {
+    if (!token) return;
+    const r = await api("/api/logs"); if (!r.ok) return;
+    const ul = $("logs"); ul.innerHTML = "";
+    for (const f of r.data) {
+      const e = document.createElement("li"), a = document.createElement("a");
+      a.href = `/api/logs/${encodeURIComponent(f.name)}?token=${encodeURIComponent(token)}`; a.textContent = `${f.name} (${(f.bytes / 1024).toFixed(0)} kB)`;
+      a.download = f.name; e.appendChild(a); ul.appendChild(e);
+    }
+  }
+  setInterval(pollLogs, 5000); setTimeout(pollLogs, 500);
+
+  // ------------------------------------------------------------ map: voxelized lidar, DLIO pose, trail, click-to-goal
+  // The server sends a few thousand 10 cm voxels (odom frame) and the pose/trail; nothing here can move the robot except
+  // "Send goal", which only LOADS a path: the robot still needs ARM and a held HOLD TO RUN / G key (release = stop).
+  const mapEl = $("mapcv"), mctx = mapEl.getContext("2d");
+  let mapData = null, mapPts = [], mapVoxel = 0.1, mapVersion = -1, mapScale = 40, mapCenter = [0, 0], mapGoal = null, mapBusy = false;
+  const heightColors = Array.from({ length: 12 }, (_, i) => `hsl(${240 - i * 22}, 85%, 55%)`);
+  // ---- 3D view: orbit camera (drag = orbit, wheel = zoom, click = place goal on the floor), plain canvas-2D perspective projection
+  let camYaw = Math.PI + 0.0, camPitch = 0.75, camDist = 6;           // looking at the robot from behind and above
+  const FLOOR_BELOW_BASE = 0.834;                                      // DLIO base (torso) -> floor: pelvis 0.78 + 0.054
+  function camState() {
+    const w = mapEl.width, h = mapEl.height, pose = mapData && mapData.pose;
+    if (pose && $("mapfollow").checked) mapCenter = [pose.x, pose.y];
+    const zc = pose ? pose.z - FLOOR_BELOW_BASE : 0;
+    const T = [mapCenter[0], mapCenter[1], zc + 0.4];
+    const yaw = (pose && $("mapfollow").checked ? pose.yaw : 0) + camYaw;
+    const cp = Math.cos(camPitch), C = [T[0] + camDist * cp * Math.cos(yaw), T[1] + camDist * cp * Math.sin(yaw), T[2] + camDist * Math.sin(camPitch)];
+    let f = [T[0] - C[0], T[1] - C[1], T[2] - C[2]]; const fl = Math.hypot(...f); f = f.map((v) => v / fl);
+    let r = [f[1], -f[0], 0]; const rl = Math.hypot(r[0], r[1]) || 1; r = r.map((v) => v / rl);   // f x up(0,0,1)
+    const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    return { w, h, C, f, r, u, fpx: 0.866 * h, zFloor: zc };
+  }
+  let cam = null;
+  const proj = (x, y, z) => {
+    const vx = x - cam.C[0], vy = y - cam.C[1], vz = z - cam.C[2];
+    const zc = vx * cam.f[0] + vy * cam.f[1] + vz * cam.f[2];
+    if (zc < 0.15) return null;
+    return [cam.w / 2 + cam.fpx * (vx * cam.r[0] + vy * cam.r[1] + vz * cam.r[2]) / zc,
+            cam.h / 2 - cam.fpx * (vx * cam.u[0] + vy * cam.u[1] + vz * cam.u[2]) / zc, zc];
+  };
+  const unprojectFloor = (px, py) => {
+    const dx = (px - cam.w / 2) / cam.fpx, dy = (py - cam.h / 2) / cam.fpx;
+    const d = [0, 1, 2].map((i) => cam.f[i] + dx * cam.r[i] - dy * cam.u[i]);
+    if (d[2] >= -1e-6) return null;
+    const t = (cam.zFloor - cam.C[2]) / d[2];
+    return [cam.C[0] + t * d[0], cam.C[1] + t * d[1]];
+  };
+  const line3 = (pts, color, width, dash) => {
+    mctx.strokeStyle = color; mctx.lineWidth = width; mctx.setLineDash(dash || []); mctx.beginPath(); let pen = false;
+    for (const [x, y, z] of pts) { const p = proj(x, y, z); if (!p) { pen = false; continue; } if (pen) mctx.lineTo(p[0], p[1]); else mctx.moveTo(p[0], p[1]); pen = true; }
+    mctx.stroke(); mctx.setLineDash([]);
+  };
+
+  function drawMap() {
+    cam = camState();
+    const w = cam.w, h = cam.h, pose = mapData && mapData.pose;
+    mctx.fillStyle = "#0f1317"; mctx.fillRect(0, 0, w, h);
+    const zf = cam.zFloor, cx = Math.round(mapCenter[0]), cy = Math.round(mapCenter[1]);
+    const grid = [];                                                    // 1 m floor grid around the view centre
+    for (let i = -8; i <= 8; i++) { grid.push([[cx + i, cy - 8, zf], [cx + i, cy + 8, zf]], [[cx - 8, cy + i, zf], [cx + 8, cy + i, zf]]); }
+    for (const g of grid) line3(g, "#1d242b", 1);
+    drawCost(zf);                                                       // on the floor, under the points
+    // points: nearest last (painter's order), size grows as they get close
+    const n = mapPts.length / 3, order = [], px = [], py = [], pd = [], pb = [];
+    for (let i = 0; i < n; i++) {
+      const x = mapPts[3 * i] * mapVoxel, y = mapPts[3 * i + 1] * mapVoxel, z = mapPts[3 * i + 2] * mapVoxel;
+      const p = proj(x, y, z); if (!p || p[0] < -8 || p[0] > w + 8 || p[1] < -8 || p[1] > h + 8) continue;
+      px.push(p[0]); py.push(p[1]); pd.push(p[2]); pb.push(Math.max(0, Math.min(11, Math.floor((z - zf) / 0.25)))); order.push(px.length - 1);
+    }
+    order.sort((a, b) => pd[b] - pd[a]);
+    let last = -1;
+    for (const k of order) {
+      if (pb[k] !== last) { mctx.fillStyle = heightColors[pb[k]]; last = pb[k]; }
+      const s = Math.max(1.5, Math.min(9, mapVoxel * cam.fpx / pd[k]));
+      mctx.fillRect(px[k] - s / 2, py[k] - s / 2, s, s);
+    }
+    drawScan(zf, pose);
+    if (mapData && mapData.trail && mapData.trail.length > 1) line3(mapData.trail.map(([x, y]) => [x, y, zf + 0.03]), "#ffffff", 2);
+    if (mapData && mapData.goal && mapData.goal.length > 1) line3(mapData.goal.map(([x, y]) => [x, y, zf + 0.05]), "#2fa86b", 3, [8, 6]);
+    if (mapGoal) {                                                       // the clicked, not yet sent goal: a pole with a ring
+      line3([[mapGoal[0], mapGoal[1], zf], [mapGoal[0], mapGoal[1], zf + 1.0]], "#f0a35e", 3);
+      const ring = []; for (let a = 0; a <= 24; a++) ring.push([mapGoal[0] + 0.25 * Math.cos(a * Math.PI / 12), mapGoal[1] + 0.25 * Math.sin(a * Math.PI / 12), zf + 0.03]);
+      line3(ring, "#f0a35e", 3);
+    }
+    if (pose) {                                                          // robot: a 0.35 x 0.45 x 1.3 m box and a heading arrow on the floor
+      const c = Math.cos(pose.yaw), s = Math.sin(pose.yaw), col = pose.healthy ? "#e0483e" : "#777";
+      const at = (fx, fy, z) => [pose.x + fx * c - fy * s, pose.y + fx * s + fy * c, zf + z];
+      const bot = [[0.2, 0.22], [0.2, -0.22], [-0.2, -0.22], [-0.2, 0.22], [0.2, 0.22]];
+      line3(bot.map(([fx, fy]) => at(fx, fy, 0.02)), col, 2); line3(bot.map(([fx, fy]) => at(fx, fy, 1.3)), col, 2);
+      for (const [fx, fy] of bot.slice(0, 4)) line3([at(fx, fy, 0.02), at(fx, fy, 1.3)], col, 2);
+      line3([at(0.2, 0, 0.03), at(0.7, 0, 0.03)], "#ffd166", 4);
+    }
+    mctx.fillStyle = "#9aa3ad"; mctx.font = "12px system-ui";
+    mctx.fillText("drag: orbit   wheel: zoom   click: place goal on the floor   colour = height above the floor", 8, h - 8);
+  }
+
+  // ---- live lidar scan + what the obstacle guard sees (2 Hz, read-only): the thinned scan in the body frame, the guard's zone, the returns behind
+  // its reading (red; the ones it USED are big), and the returns it IGNORES because they are closer than min_range (magenta: the robot's own body / arms)
+  let scan = null, scanBusy = false;
+  async function pollScan() {
+    if (!token || scanBusy || document.visibilityState !== "visible" || !$("scanon").checked) return;
+    scanBusy = true;
+    try {
+      const r = await api("/api/lidar3d", undefined, 1500);
+      if (r.ok) { scan = r.data; showScanInfo(); } else if (r.status === 404) { scan = null; $("scaninfo").textContent = "no lidar guard on this server (start serve with the lidar obstacle source)"; }
+    } catch (e) { /* link indicator handles it */ }
+    scanBusy = false;
+    drawMap();
+  }
+  setInterval(pollScan, 500);
+  const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : "clear");
+  function showScanInfo() {
+    if (!scan || !scan.scan) { $("scaninfo").textContent = "no lidar scan yet"; return; }
+    const z = scan.zone, ob = status && status.obstacle;
+    $("scaninfo").textContent = `GUARD  forward ${fmtD(scan.fwd)}  rear ${fmtD(scan.rear)}${ob ? "  stage: " + ob.reason + (ob.cap !== null && ob.cap !== undefined ? " cap " + Number(ob.cap).toFixed(2) + " m/s" : "") : ""}` +
+      `   | scan ${scan.stale ? "STALE " : ""}${Number(scan.age_s).toFixed(2)} s old, ${scan.n_points} pts` +
+      `   | ignored (closer than ${z.min_range} m: own body?) ${scan.ignored_near_count || 0}` +
+      `   | zone x ${z.min_range}-${z.max_range} m, half width ${z.half_width} m, height ${z.z_min}-${z.z_max} m, needs ${z.min_hits} returns`;
+  }
+  function drawScan(zf, pose) {
+    if (!scan || !scan.scan || !$("scanon").checked) return;
+    const c = pose ? Math.cos(pose.yaw) : 1, sn = pose ? Math.sin(pose.yaw) : 0, ox = pose ? pose.x : 0, oy = pose ? pose.y : 0;
+    const W = (x, y, z) => [ox + x * c - y * sn, oy + x * sn + y * c, zf + z];      // body frame (x forward, y left, z up from the ground) -> view frame
+    const P = scan.points || [], n = Math.floor(P.length / 3), px = [], py = [], pd = [], pb = [], order = [];
+    for (let i = 0; i < n; i++) {
+      const z = P[3 * i + 2] / 100, w = W(P[3 * i] / 100, P[3 * i + 1] / 100, z), q = proj(w[0], w[1], w[2]);
+      if (!q || q[0] < -4 || q[0] > cam.w + 4 || q[1] < -4 || q[1] > cam.h + 4) continue;
+      px.push(q[0]); py.push(q[1]); pd.push(q[2]); pb.push(Math.max(0, Math.min(11, Math.floor(z / 0.25)))); order.push(px.length - 1);
+    }
+    order.sort((a, b) => pd[b] - pd[a]);
+    let last = -1;
+    for (const k of order) {                                                        // small points, about the real 3 cm cell: a clear cloud, not blocks
+      if (pb[k] !== last) { mctx.fillStyle = heightColors[pb[k]]; last = pb[k]; }
+      const sz = Math.max(1.5, Math.min(4, 0.03 * cam.fpx / pd[k]));
+      mctx.fillRect(px[k] - sz / 2, py[k] - sz / 2, sz, sz);
+    }
+    const z0 = scan.zone, ob = status && status.obstacle, st = ob && ob.reason;
+    const zc = st === "blocked" ? "#ff4d4d" : st === "capped" ? "#fbbf24" : "#4ade80";
+    for (const dir of [1, -1]) {                                                    // the guard's zone, forward and rear
+      const x0 = dir * z0.min_range, x1 = dir * z0.max_range, hw = z0.half_width;
+      const ring = (x, zz) => [[x, -hw, zz], [x, hw, zz]];
+      const lo = [[x0, -hw, z0.z_min], [x1, -hw, z0.z_min], [x1, hw, z0.z_min], [x0, hw, z0.z_min], [x0, -hw, z0.z_min]];
+      const hi = lo.map(([x, y]) => [x, y, z0.z_max]);
+      const wl = (pts) => line3(pts.map(([x, y, z]) => W(x, y, z)), zc, dir === 1 ? 2 : 1, dir === 1 ? [] : [5, 5]);
+      wl(lo); wl(hi);
+      for (const [x, y] of lo.slice(0, 4)) wl([[x, y, z0.z_min], [x, y, z0.z_max]]);
+    }
+    const dot = (arr, col, size) => { mctx.fillStyle = col; for (const h of arr || []) { const w = W(h[0] / 100, h[1] / 100, h[2] / 100), q = proj(w[0], w[1], w[2]); if (q) mctx.fillRect(q[0] - size / 2, q[1] - size / 2, size, size); } };
+    dot(scan.ignored_near, "#e879f9", 4);                                           // returns inside min_range: ignored by the guard
+    for (const g of [scan.fwd, scan.rear]) if (g) dot(g.hits, "#ff6b6b", 5);        // returns in the zone
+    for (const g of [scan.fwd, scan.rear]) {
+      if (!g || !g.used || !g.used.length) continue;
+      dot(g.used, "#ffffff", 9); dot(g.used, "#ff1f1f", 6);                          // the returns the reading is made of
+      const u = g.used[g.used.length - 1], w = W(u[0] / 100, u[1] / 100, u[2] / 100), a = W(0.2, 0, u[2] / 100), q = proj(w[0], w[1], w[2]);
+      line3([a, w], "#ff1f1f", 2, [4, 4]);
+      if (q) { mctx.fillStyle = "#ffffff"; mctx.font = "bold 13px system-ui"; mctx.fillText(g.distance.toFixed(2) + " m", q[0] + 8, q[1] - 8); }
+    }
+  }
+
+  // ---- costmap (view only): cells on the floor of the 3D view, polled at 1 Hz while the box is ticked
+  let costData = null, costBusy = false;
+  function drawCost(zf) {
+    if (!costData || !$("coston").checked) return;
+    const r = costData.res;
+    for (const [key, colour] of [["margin", "rgba(240,163,94,0.35)"], ["old", "rgba(140,50,50,0.7)"], ["occupied", "rgba(224,72,62,0.9)"]]) {
+      const c = costData[key] || [];
+      mctx.fillStyle = colour; mctx.beginPath();
+      for (let i = 0; i + 1 < c.length; i += 2) {
+        const x = c[i] * r, y = c[i + 1] * r;
+        const q = [proj(x, y, zf), proj(x + r, y, zf), proj(x + r, y + r, zf), proj(x, y + r, zf)];
+        if (q.some((v) => !v)) continue;
+        mctx.moveTo(q[0][0], q[0][1]); for (let k = 1; k < 4; k++) mctx.lineTo(q[k][0], q[k][1]); mctx.closePath();
+      }
+      mctx.fill();
+    }
+  }
+  async function pollCost() {
+    if (costBusy || !$("coston").checked) return;
+    costBusy = true;
+    try { const r = await api("/api/costmap", undefined, 1500); costData = r.status === 200 ? r.data : null; }
+    catch (e) { costData = null; }
+    finally { costBusy = false; }
+  }
+  setInterval(pollCost, 1000);
+  async function pollMap() {
+    if (!token || mapBusy || document.visibilityState !== "visible") return;
+    mapBusy = true;
+    try {
+      const r = await api("/api/map?since=" + mapVersion, undefined, 1500);
+      if (r.status === 404) { $("mapinfo").textContent = "(no map: start serve with --autonomy and DLIO / the lidar running)"; mapData = null; }
+      else if (r.ok) {
+        mapData = r.data; mapVoxel = r.data.voxel;
+        if (r.data.pts) { mapPts = r.data.pts; mapVersion = r.data.version; }
+        const p = r.data.pose;
+        $("mapinfo").textContent = p ? `pose ${p.x.toFixed(2)}, ${p.y.toFixed(2)} m  yaw ${(p.yaw * 180 / Math.PI).toFixed(0)} deg` +
+          `  sigma ${p.sigma_m === null || p.sigma_m === undefined ? "?" : p.sigma_m.toFixed(2)} m  ${p.healthy ? "" : "UNHEALTHY  "}` +
+          `fixes ${r.data.pose_fixes}  voxels ${r.data.voxels}` : "(waiting for the DLIO pose)";
+        const ob = status && status.obstacle;                                // the stage that slows / stops EVERY drive mode
+        if (ob) $("mapinfo").textContent += `  | obstacle: ${ob.reason}${ob.distance === null || ob.distance === undefined ? "" : " d=" + Number(ob.distance).toFixed(2) + " m"}` +
+          `${ob.scale < 1 ? " SLOWED x" + Number(ob.scale).toFixed(2) : ""}${ob.warning ? "  [" + ob.warning + "]" : ""}`;
+      }
+    } catch (e) { /* link indicator handles it */ }
+    mapBusy = false;
+    drawMap();
+  }
+  setInterval(pollMap, 500);
+
+  let drag = null;
+  mapEl.addEventListener("pointerdown", (ev) => { mapEl.setPointerCapture(ev.pointerId); drag = { x: ev.clientX, y: ev.clientY, moved: false }; });
+  mapEl.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.hypot(dx, dy) > 5) drag.moved = true;
+    if (drag.moved) {
+      camYaw -= dx * 0.01; camPitch = Math.max(0.12, Math.min(1.55, camPitch + dy * 0.01));
+      drag.x = ev.clientX; drag.y = ev.clientY; drawMap();
+    }
+  });
+  mapEl.addEventListener("pointerup", (ev) => {
+    if (drag && !drag.moved && cam) {                       // a click places the goal on the floor plane
+      const r = mapEl.getBoundingClientRect(), k = mapEl.width / r.width;
+      const g = unprojectFloor((ev.clientX - r.left) * k, (ev.clientY - r.top) * k);
+      if (g && Math.hypot(g[0] - cam.C[0], g[1] - cam.C[1]) < 40) {
+        mapGoal = g; $("goaltxt").textContent = `${g[0].toFixed(2)}, ${g[1].toFixed(2)} m (odom)`; $("goalsend").disabled = false; drawMap();
+      }
+    }
+    drag = null;
+  });
+  mapEl.addEventListener("pointercancel", () => { drag = null; });
+  mapEl.addEventListener("wheel", (ev) => { ev.preventDefault(); camDist = Math.max(1.5, Math.min(40, camDist * (ev.deltaY < 0 ? 0.87 : 1.15))); drawMap(); }, { passive: false });
+  $("mapzoomin").onclick = () => { camDist = Math.max(1.5, camDist * 0.77); drawMap(); };
+  $("mapzoomout").onclick = () => { camDist = Math.min(40, camDist * 1.3); drawMap(); };
+  $("mapview3d").onclick = () => { camPitch = 0.75; camYaw = Math.PI; drawMap(); };
+  $("mapviewtop").onclick = () => { camPitch = 1.55; camYaw = Math.PI; drawMap(); };
+  $("clrmem").onclick = async () => {
+    if (!window.confirm("Clear the obstacle memory? Only if you have SEEN that nothing is in front of, beside or behind the robot's feet.")) return;
+    const r = await api("/api/obstacle/clear_memory", { confirm: "CLEAR MEMORY" });
+    $("mapinfo").textContent = r.ok ? "obstacle memory cleared" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
+  };
+  $("mapclear").onclick = async () => { await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; };
+  $("goalsend").onclick = async () => {
+    if (!mapGoal) return;
+    let r;
+    try { r = await api("/api/goto", { goals: [mapGoal] }, 15000); }   // planning a long route can take a while
+    catch (e) {                                                         // no answer: the server may still load it, so cancel
+      let dropped = false;
+      try { dropped = !!((await api("/api/goal/cancel", {})).data || {}).ok; } catch (e2) { /* STOP and disarm still drop the route */ }
+      $("goalmsg").textContent = dropped ? "no answer: goal cancelled, send it again" : "no answer and cancel NOT confirmed: press STOP, do not hold HOLD";
+      $("goalmsg").className = "msg stopfail";
+      return;
+    }
+    const ok = r.data && r.data.ok;
+    $("goalmsg").textContent = ok ? "goal loaded: ARM, then release and hold HOLD TO RUN or G (release = stop)" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
+    $("goalmsg").className = "msg " + (ok ? "stopok" : "stopfail");
+    if (ok) { $("goalcancel").disabled = false; const t = document.querySelector('#modetabs button[data-mode="waypoints"]'); if (t) t.click(); }
+  };
+  $("goalcancel").onclick = async () => {
+    const r = await api("/api/goal/cancel", {});
+    $("goalmsg").textContent = r.data && r.data.ok ? "goal cancelled" : "cancel failed"; $("goalcancel").disabled = true;
+    mapGoal = null; $("goaltxt").textContent = "none"; $("goalsend").disabled = true; drawMap();
+  };
+
+  // ------------------------------------------------------------ resources
+  const bars = $("cpubars");
+  async function pollRes() {
+    if (!token || document.visibilityState !== "visible") return;
+    let r; try { r = await api("/api/resources", undefined, 1500); } catch (e) { return; }
+    if (!r.ok || !r.data || r.data.pending) return;
+    const d = r.data, t = d.temps_c || {}, hot = Math.max(0, ...Object.values(t));
+    while (bars.children.length < d.cpu_pct.length) { const c = document.createElement("div"); c.appendChild(document.createElement("i")); bars.appendChild(c); }
+    d.cpu_pct.forEach((v, i) => { bars.children[i].firstChild.style.height = Math.min(100, v) + "%"; bars.children[i].title = `core ${i}: ${v}%`; });
+    const lines = [
+      `CPU  ${d.cpu_mhz}/${d.cpu_max_mhz} MHz   load ${d.load_avg.join(" ")}   clocks ${d.clocks_locked ? "LOCKED" : "NOT LOCKED"}`,
+      `GPU  ${d.gpu.load_pct === null ? "n/a" : d.gpu.load_pct + " %"}${d.gpu.freq_mhz ? " @ " + d.gpu.freq_mhz + " MHz" : ""}`,
+      `RAM  ${(d.mem.used_mb / 1024).toFixed(1)} / ${(d.mem.total_mb / 1024).toFixed(1)} GB   swap ${d.mem.swap_used_mb} MB   disk free ${d.disk_free_gb} GB`,
+      `temp ${Object.entries(t).filter(([k]) => /cpu|gpu|tj/.test(k)).map(([k, v]) => k.replace("-thermal", "") + " " + v).join("  ")}`,
+      "", "pid      cpu%   rss MB  process"];
+    for (const p of d.procs) lines.push(`${String(p.pid).padEnd(8)} ${String(p.cpu_pct).padEnd(6)} ${String(p.rss_mb).padEnd(7)} ${p.cmd}`);
+    $("resbox").textContent = lines.join("\n");
+    const warn = [];
+    if (!d.clocks_locked) warn.push("CPU clocks are not locked: run `sudo jetson_clocks` for real-time control.");
+    if (hot > 80) warn.push(`hot: ${hot} C`);
+    if (d.mem.total_mb && d.mem.used_mb / d.mem.total_mb > 0.9) warn.push("RAM above 90 %");
+    $("resnote").textContent = warn.join("  ");
+  }
+  setInterval(pollRes, 2000);
 })();

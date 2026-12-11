@@ -1,0 +1,108 @@
+#!/bin/bash
+# sonic: run the GR00T SONIC whole-body walking on the Unitree G1 (Orin). Settings: config/sonic.yaml. Docs: docs/sonic_deploy.md
+#
+#   sonic --deploy    start the SONIC deploy (the walking policy) in tmux window <session>:sonic
+#   sonic --ui        start lidar + DLIO + the web client (runtime) in tmux window <session>:runtime and print the address
+#   sonic --off       leave developer mode: give the robot back to the vendor's built-in control (SONIC must be stopped first)
+#   sonic --stop      stop the web client and the lidar container (the deploy is stopped with `O` in its window)
+#   sonic --send [RUN...]  copy the latest (or the named) run folder(s) + consoles to send.target with scp
+#   sonic --status    deploy / containers / tmux windows / vendor mode
+# Options: --config FILE  --dry-run (print, change nothing)  --yes (no questions)
+set -euo pipefail
+REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+RUNS="$HOME/g1_runs"
+CFG="$REPO/config/sonic.yaml"; DRY=0; YES=0; ACTION=""; ARGS=()
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --deploy|--ui|--off|--stop|--send|--status) ACTION="$1" ;;
+        --config) CFG="$2"; shift ;;
+        --dry-run) DRY=1 ;;
+        --yes|-y) YES=1 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) echo "unknown option $1" >&2; usage >&2; exit 2 ;;
+        *) ARGS+=("$1") ;;
+    esac
+    shift
+done
+[ -n "$ACTION" ] || { usage >&2; exit 2; }
+eval "$("$REPO/.venv/bin/python" "$REPO/deploy/sonic_tools/sonic_config.py" "$CFG")" || exit 2
+mkdir -p "$RUNS"
+TS="$(date +%Y%m%d_%H%M%S)"
+run() { if [ "$DRY" = 1 ]; then echo "+ $*"; else "$@"; fi; }
+deploy_running() { pgrep -f g1_deploy_onnx_ref >/dev/null 2>&1; }
+has_window() { tmux has-session -t "$SONIC_TMUX" 2>/dev/null && tmux list-windows -t "$SONIC_TMUX" -F '#W' | grep -qx "$1"; }
+# environment for the tmux window: tmux windows do NOT inherit this shell's variables when the tmux server already runs
+env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
+open_window() {   # name, command
+    if tmux has-session -t "$SONIC_TMUX" 2>/dev/null; then run tmux new-window -t "$SONIC_TMUX" -n "$1" "$2"
+    else run tmux new-session -d -s "$SONIC_TMUX" -n "$1" "$2"; fi
+}
+vendor_tool() {   # runs deploy/sonic_tools/vendor_mode.py inside the g1_slam image (has the SDK + cyclonedds)
+    docker run --rm --network host --ipc host -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro \
+        -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro -e LD_LIBRARY_PATH=/home/unitree/cyclonedds/install/lib \
+        -e CYCLONEDDS_HOME=/home/unitree/cyclonedds/install -v "$REPO:/work" -w /work g1_slam:latest .venv/bin/python deploy/sonic_tools/vendor_mode.py "$@"
+}
+
+case "$ACTION" in
+--deploy)
+    deploy_running && { echo "the SONIC deploy is already running (tmux window $SONIC_TMUX:sonic). Stop it with O there first."; exit 1; }
+    has_window sonic && run tmux kill-window -t "$SONIC_TMUX:sonic"
+    LOG="$RUNS/sonic_console_$TS.txt"
+    open_window sonic "bash -lc 'cd $(printf %q "$SONIC_DEPLOY_DIR") && bash deploy.sh --input-type $(printf %q "$SONIC_INPUT") real; echo; echo \"[deploy exited]\"; exec bash'"
+    run tmux pipe-pane -t "$SONIC_TMUX:sonic" -o "cat >> $LOG"
+    echo "SONIC deploy starting in tmux window $SONIC_TMUX:sonic (console saved to $LOG)."
+    echo "  tmux attach -t $SONIC_TMUX     (Ctrl-b 0 = deploy, Ctrl-b 1 = runtime)"
+    echo "  In that window: type your sudo password (jetson_clocks) and Y when asked. Wait for 'Init Done'. O there = hard stop."
+    ;;
+--ui)
+    has_window runtime && { echo "the runtime window already exists ($SONIC_TMUX:runtime). Run 'sonic --stop' first."; exit 1; }
+    LOG="$RUNS/go_$TS.log"
+    if [ "$SONIC_GUARD_KIND" = footprint ]; then echo "obstacle_guard is FOOTPRINT (lidar + depth camera + memory): NEVER RUN ON THE ROBOT YET; the depth camera must be free and the 8 standing checks of docs/ROBOT_MERGE_WEDNESDAY.md come first."; fi
+    if [ "$SONIC_GUARD" = 0 ]; then echo "!!! obstacle_guard is OFF in $CFG: nothing stops the robot at an obstacle except you !!!"; fi
+    [ "$SONIC_SLAM" = 1 ] || echo "slam is off: no lidar, no DLIO, no obstacle guard, no map."
+    deploy_running || echo "note: the SONIC deploy is not running (sonic --deploy). You can arm only when it shows 'Init Done'."
+    open_window runtime "env $(env_str) bash -lc 'cd $(printf %q "$REPO") && ./deploy/go.sh $SONIC_EXTRA 2>&1 | tee $LOG; echo; echo \"[runtime exited]\"; exec bash'"
+    echo "runtime starting in tmux window $SONIC_TMUX:runtime (log $LOG; run data in $RUNS/run_*). Waiting for the address..."
+    [ "$DRY" = 1 ] && exit 0
+    for _ in $(seq 1 240); do
+        if grep -q "open: http" "$LOG" 2>/dev/null; then grep -E "open: http|limits:|run log" "$LOG"; exit 0; fi
+        sleep 1
+    done
+    echo "no address after 4 minutes: see 'tmux attach -t $SONIC_TMUX' (window runtime) or $LOG" >&2; exit 1
+    ;;
+--off)
+    if deploy_running; then
+        echo "REFUSED: the SONIC deploy is still running. Stop it first (O in its tmux window), with the robot SUPPORTED on the rope/gantry." >&2; exit 1
+    fi
+    if [ "$SONIC_OFF_CONFIRM" = 1 ] && [ "$YES" = 0 ] && [ "$DRY" = 0 ]; then
+        read -r -p "The vendor controller will take over the robot's balance. Is the robot supported on the rope/gantry? [y/N] " a
+        [ "$a" = y ] || [ "$a" = Y ] || { echo "cancelled"; exit 1; }
+    fi
+    run vendor_tool select "$SONIC_VENDOR_MODE"
+    ;;
+--stop)
+    run docker stop g1_runtime g1_slam 2>/dev/null || true
+    has_window runtime && run tmux kill-window -t "$SONIC_TMUX:runtime" || true
+    echo "web client and lidar container stopped. The SONIC deploy is NOT touched (O in its window)."
+    ;;
+--send)
+    if [ "${#ARGS[@]}" -eq 0 ]; then ARGS=("$(basename "$(ls -dt "$RUNS"/run_*/ | head -1)")"); fi
+    FILES=()
+    for r in "${ARGS[@]}"; do [ -d "$RUNS/$r" ] || { echo "no such run: $RUNS/$r" >&2; exit 1; }; FILES+=("$RUNS/$r"); done
+    for pat in sonic_console_*.txt; do f="$(ls -t "$RUNS"/$pat 2>/dev/null | head -1 || true)"; [ -n "$f" ] && FILES+=("$f"); done
+    echo "Will copy to $SONIC_SEND_TARGET :"; du -sh "${FILES[@]}"
+    if [ "$YES" = 0 ] && [ "$DRY" = 0 ]; then
+        read -r -p "Send these files? (run folders hold robot telemetry and client IPs; the runtime start logs with the token are NOT sent) [y/N] " a
+        [ "$a" = y ] || [ "$a" = Y ] || { echo "cancelled"; exit 1; }
+    fi
+    run scp -r -o ConnectTimeout=10 "${FILES[@]}" "$SONIC_SEND_TARGET"
+    ;;
+--status)
+    if deploy_running; then echo "deploy:     RUNNING"; else echo "deploy:     not running"; fi
+    echo "containers: $(docker ps --format '{{.Names}}' | tr '\n' ' ')"
+    echo "tmux:       $(tmux list-windows -t "$SONIC_TMUX" -F '#W' 2>/dev/null | tr '\n' ' ' || true)"
+    echo "latest run: $(ls -dt "$RUNS"/run_*/ 2>/dev/null | head -1)"
+    vendor_tool check 2>&1 | tail -1
+    ;;
+esac

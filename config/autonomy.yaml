@@ -2,9 +2,13 @@
 # EVERY geometric value below is an UNMEASURED PLACEHOLDER until it has been measured on the robot (docs/onboard.md,
 # "Calibration"). The stack refuses nothing on its own account: measure first, then trust the numbers.
 pelvis_height_m: 0.78          # pelvis above the ground while standing (perception is ground-referenced, the arm pelvis-referenced)
-camera:                        # head depth camera, looking DOWN
-  mount_torso_xyz: [0.06, 0.0, 0.43]   # m, torso frame: forward, left, up
-  pitch_down_deg: 50.0
+camera:                        # head depth camera (D435i), looking DOWN
+  # From Unitree's own G1 URDF (d435_joint: torso_link -> d435_link, xyz 0.0576 0.0175 0.4199, pitch 0.8308 rad = 47.6 deg),
+  # in GR00T-WholeBodyControl/decoupled_wbc/control/robot_model/model_data/g1/g1_29dof_with_hand.urdf. The builder ADDS z to
+  # pelvis_height_m, so z is given from the PELVIS (0.4199 + the torso origin 0.054 above the pelvis = 0.4739).
+  # Other copies of the URDF differ by 1 cm in z (sim2mujoco g1.urdf). Still to confirm on the robot: floor-plane fit from depth.
+  mount_torso_xyz: [0.0537, 0.0175, 0.4739]   # m from the pelvis (kept under this key name for the builder): forward, left, up
+  pitch_down_deg: 47.6
   width: 640
   height: 480
   fps: 15
@@ -18,12 +22,23 @@ lidar:                         # Livox MID-360 (the stack runs without it; with 
   roll_deg: 0.0                # (only without `mount`) 180 = upside down; R = Rz(yaw) Ry(pitch_down) Rx(roll)
   mount_check: {tol_deg: 3.0, tol_height_m: 0.08}   # standing-scan floor check (sensors/lidar_mount_check.py): no lidar until the configured
                                # extrinsic agrees with the floor; stand still on a flat floor at start-up. null = off (NOT recommended)
+obstacle:                      # the runtime's obstacle stage, shared by EVERY drive mode (WASD, curvature, map goals)
+  source: none                 # none = no sensor: forward capped to the S1 limit, reverse blocked. lidar = Livox corridor guard
+                               # (needs lidar.enabled: true; a silent lidar then STOPS the robot). Switch to lidar once the lidar
+                               # mount and extrinsics are verified and the guard stops the robot at a wall on the gantry.
+  half_width: 0.35             # m, corridor around the travel direction (body width 0.45 + margin)  UNMEASURED
+  z_min: 0.2                   # m above the ground: ignore the floor (a 2 deg tilt error is 0.1 m at 3 m)
+  z_max: 1.1                   # m above the ground: the lidar (1.24 m) looks down, so anything above ~1.1 m is the ceiling/own body
+  min_range: 0.4               # m: closer returns are the robot's own body and arms
+  max_range: 3.0
+  min_hits: 3                  # returns needed in the corridor, so one stray point cannot stop the robot
 localizer:
   topic: /dlio/odom_node/odom
   frame: lidar                 # the frame DLIO's odometry describes: lidar (its body frame = the Mid-360; the door skill converts it to the
                                # pelvis with the waist joints and sensor_mounts.yaml) | pelvis (DLIO configured with the lidar-to-pelvis
                                # extrinsic). VERIFY on the robot: DLIO's baselink frame parameter
 detector:                      # YOLO-seg ONNX (humanoid_arc_bme/onboard/perception/yolo_seg.py). Ultralytics weights are AGPL-3.0.
+  enabled: false               # false = no detector (the stack starts without weights). Set true once the model file below exists.
   model: ~/g1_models/yolo11n-seg.onnx
   classes: [cup, bottle, bowl]  # COCO names the detector may report
   conf: 0.35

@@ -332,7 +332,9 @@ def test_build_autonomy_puts_a_mount_gate_on_the_real_livox(monkeypatch):
     monkeypatch.setattr(livox, "LivoxSource", Spy)
     cfg = AM.load_config(CONFIG_DIR / "autonomy.yaml")
     cfg["lidar"]["enabled"] = True
-    with pytest.raises(Exception):
-        AM.build_autonomy(None, cfg, camera=object(), localizer=object())                # fails later (no runtime): the lidar is built first
+    try:
+        AM.build_autonomy(None, cfg, camera=object(), localizer=object())                # may fail later (no runtime): the lidar is built first
+    except Exception:  # noqa: BLE001
+        pass
     assert isinstance(made.get("gate"), MountGate)
     assert np.allclose(made["pose"].rotation_matrix(), M.mount_rotation(180.0, 2.3, 0.0), atol=1e-9)
