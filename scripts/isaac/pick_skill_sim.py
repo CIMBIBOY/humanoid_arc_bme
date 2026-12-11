@@ -252,11 +252,12 @@ def main() -> dict:
                 close_truth.append({"t": round(sim.t, 2), "obj_in_wrist": obj_in_wrist, **{n: rel(trs[bn.index(n)][:3]) for n in links}})
             except Exception as e:  # noqa: BLE001 - diagnostics only
                 close_truth.append({"t": round(sim.t, 2), "error": repr(e)})
-        if st.phase in ("pregrasp", "approach", "close") and int(round(sim.t / dt)) % 5 == 0:   # R21(3): waist lean vs pelvis tilt
+        if st.phase in ("ready", "pregrasp", "approach", "close") and int(round(sim.t / dt)) % 5 == 0:   # R21(3): waist lean vs pelvis tilt
             mj = measured()
             jd = dict(zip(mj.joint_names, mj.joint_pos))
             waist_trace.append({"t": round(sim.t, 2), "phase": st.phase, "tilt": round(tr["tilt_deg"], 2),
-                                **{k: round(float(jd.get(k + "_joint", float("nan"))), 3) for k in ("waist_yaw", "waist_roll", "waist_pitch")}})
+                                **{k: round(float(jd.get(k + "_joint", float("nan"))), 3) for k in ("waist_yaw", "waist_roll", "waist_pitch")},
+                                "cmd_waist": None if st.arm is None else [round(float(v), 3) for v in st.arm.body[:3]]})   # commanded (yaw, roll, pitch)
         if int(round(sim.t / dt)) % 10 == 0:
             res["log"].append({"t": round(sim.t, 2), "phase": st.phase, "obj": po.round(3).tolist(), "tilt": round(tr["tilt_deg"], 1), "info": {k: v for k, v in (st.info or {}).items() if isinstance(v, (int, float, str))}})
     for _ in range(round(1.5 / dt)):                                     # let the object settle
