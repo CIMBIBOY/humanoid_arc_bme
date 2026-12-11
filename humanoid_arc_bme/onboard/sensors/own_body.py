@@ -113,8 +113,12 @@ class BodyShapes:
         lo, hi = np.minimum(self.a, self.b) - self.r[:, None], np.maximum(self.a, self.b) + self.r[:, None]
         cand = np.flatnonzero(np.all((p >= lo.min(axis=0)) & (p <= hi.max(axis=0)), axis=1))      # one box round the whole body first
         pc, hit = p[cand], np.zeros(len(cand), dtype=bool)
+        by_x = np.argsort(pc[:, 0])                                              # each capsule then looks only at the points in its x range
+        xs = pc[by_x, 0]
         for k in range(len(self.r)):
-            sel = np.flatnonzero(~hit & np.all((pc >= lo[k]) & (pc <= hi[k]), axis=1))
+            i0, i1 = np.searchsorted(xs, (lo[k, 0], hi[k, 0]))
+            sel = by_x[i0:i1]
+            sel = sel[~hit[sel] & np.all((pc[sel, 1:] >= lo[k, 1:]) & (pc[sel, 1:] <= hi[k, 1:]), axis=1)]
             if sel.size == 0:
                 continue
             q, ab = pc[sel], self.b[k] - self.a[k]
