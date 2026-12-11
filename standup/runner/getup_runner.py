@@ -48,6 +48,7 @@ with a foot on the floor; a robot held up in the air by a person reads as standi
 from __future__ import annotations
 
 import argparse
+import socket
 import collections
 import dataclasses
 import json
@@ -62,6 +63,10 @@ import time
 from pathlib import Path
 
 import numpy as np
+
+import gate_spec as GS
+import reposition as RP
+from gate_spec import SONIC_DEFAULT  # the one copy of SONIC's default pose
 
 # ----------------------------------------------------------------------------------------------------------- robot constants
 MOTOR_JOINTS = (
@@ -93,8 +98,6 @@ _MOTOR = ([("7520_22", 1), ("7520_22", 1), ("7520_14", 1), ("7520_22", 1), ("502
 VELOCITY = np.array([{"7520_22": 20.0, "7520_14": 32.0, "5020": 37.0, "4010": 22.0}[m] for m, _ in _MOTOR])
 
 # SONIC deploy default pose and gains (policy_parameters.hpp: kp = armature w^2, kd = 4 armature w, w = 2 pi 10 Hz).
-SONIC_DEFAULT = np.array([-0.312, 0, 0, 0.669, -0.363, 0, -0.312, 0, 0, 0.669, -0.363, 0, 0, 0, 0,
-                          0.2, 0.2, 0, 0.6, 0, 0, 0, 0.2, -0.2, 0, 0.6, 0, 0, 0], dtype=float)
 _W = 2.0 * math.pi * 10.0
 _ARM = {"5020": 0.003609725, "7520_14": 0.010177520, "7520_22": 0.025101925, "4010": 0.00425}
 SONIC_KP = np.array([_ARM[m] * _W * _W * k for m, k in _MOTOR])
@@ -200,16 +203,21 @@ class SafetyCfg:
 
 @dataclasses.dataclass
 class DoneCfg:
-    """'Get-up finished' = handover/PROTOCOL.md section 2 (= handover_common.FinishedCheck, read 04:12). Used for done AND for
-    the gate: all must hold continuously for hold_s."""
-    tilt_deg: float = 3.0              # 4.5 deg lean at the hand-over swung to 22-28 deg, 6 deg fell (agent 2, Isaac)
-    gyro_rad_s: float = 0.25           # |pelvis gyro|
-    dq_legs_rad_s: float = 0.3         # largest LOW-PASSED joint speed, legs + waist (motors 0-14)
-    dq_arms_rad_s: float = 0.6         # the same, arms (motors 15-28)
-    dq_lowpass: float = 0.2            # EMA factor per 50 Hz tick (about 0.1 s); a raw limit never passed (joint jitter)
-    height_m: float = 0.70             # FK pelvis height, this file's scale (agent 2's FK now uses the same scale)
-    leg_err_rad: float = 0.15          # largest leg joint distance from SONIC's default angles
-    hold_s: float = 0.5
+    """'Get-up finished' = handover/PROTOCOL.md section 2. The values are gate_spec.GATE (the one definition shared with the
+    harness and the docs); a layout may override them (tests only). Used for done AND for the gate: all must hold for hold_s."""
+    tilt_deg: float = GS.GATE.tilt_deg
+    gyro_rad_s: float = GS.GATE.gyro_rad_s
+    dq_legs_rad_s: float = GS.GATE.dq_legs_rad_s     # largest LOW-PASSED joint speed, legs + waist (motors 0-14)
+    dq_arms_rad_s: float = GS.GATE.dq_arms_rad_s     # the same, arms (motors 15-28)
+    dq_lowpass: float = GS.GATE.dq_lowpass           # EMA factor per 50 Hz tick (about 0.09 s); a raw limit never passed (joint jitter)
+    height_m: float = GS.GATE.height_m               # FK pelvis height (estimate_height; within 7 mm of the MuJoCo collision geometry)
+    leg_err_rad: float = GS.GATE.leg_err_rad         # largest joint distance from SONIC's default angles, per group; tolerance =
+    waist_err_rad: float = GS.GATE.waist_err_rad     # dq limit x the shortest ramp (0.5 s), see gate_spec.py
+    arm_err_rad: float = GS.GATE.arm_err_rad
+    hold_s: float = GS.GATE.hold_s
+
+    def spec(self) -> "GS.GateSpec":
+        return GS.GateSpec(**{f.name: getattr(self, f.name) for f in dataclasses.fields(GS.GateSpec)})
 
 
 @dataclasses.dataclass
@@ -217,9 +225,11 @@ class HandoverCfg:
     """handover/PROTOCOL.md: the get-up policy balances until the finished check (DoneCfg) holds; then the runner STOPS
     publishing, touches the gate, and SONIC's first rt/lowcmd must follow before sonic_wait_s of silence, else the runner
     takes back over (policy). Never two writers on purpose."""
-    post_log_s: float = 10.0           # keep logging lowstate after release
-    sonic_wait_s: float = 0.08         # longest silence from our LAST command to taking back over if SONIC has not written
-                                       # (PROTOCOL section 4 says 0.1 s after the gate; the sim's motors go passive after 0.1 s)
+    gate_gap_max_s: float = 0.02       # S4: the gate is not touched while rt/lowstate had a gap above this in the last hold_s (the deploy refuses
+                                       # at 50 ms and is then gone; waiting costs nothing, the get-up keeps balancing)
+    post_log_s: float = GS.HANDOVER.post_log_s   # keep logging (and watching, read only) after release
+    sonic_wait_s: float = GS.HANDOVER.sonic_wait_s  # longest silence from our LAST command to taking back over if SONIC has not
+                                       # written (= 60 ms after the touch; gate_spec.py says why not 0.1 s)
 
 
 @dataclasses.dataclass
@@ -604,6 +614,14 @@ NOTE_ONLY_UPRIGHT = {"overrun_period", "overrun_compute", "joint_range", "joint_
                      "getup_timeout"}
 
 
+# S6. Faults that are about PERFORMANCE, not about the runner's ability to see or command the robot. On a robot that lies on the floor
+# (tilt > 60 deg, plan phase POLICY) damping ends the attempt and pre-empts the plan's own retry, while the robot is low and safe either
+# way; so these are only noted, up to a FINITE budget (ticks per 3 s window, then the normal e-stop table damps). Everything else
+# (stale lowstate, frozen tick, bad IMU, mode_pr, joint range, temperature, motor error, operator keys, a foreign writer, exceptions) damps at once.
+FLOOR_SOFT_BUDGET = {"joint_velocity": 25, "overrun_period": 25, "overrun_compute": 25, "plan_tracking": 75}
+FLOOR_SOFT_WINDOW_S = 3.0
+
+
 def decide_estop(reason: str, posture: str, phase: str = "POLICY") -> str:
     """'release' (stop publishing), 'damp', 'policy_hold' (the policy keeps balancing, sequence stopped) or 'hold' (freeze
     the last command). `posture` is 'upright' for a robot that stands, or has stood and is not down; else lying/rising.
@@ -612,7 +630,7 @@ def decide_estop(reason: str, posture: str, phase: str = "POLICY") -> str:
     when it cannot run; damp only on the operator's explicit 'd' / L2+B, or (in the hold phases) once it is down."""
     if reason == "foreign_lowcmd":
         return "release"
-    if reason == "ramp_only":
+    if reason in ("ramp_only", "reposition_only"):
         return "hold"
     if reason == "done_no_handover":
         return "policy_hold"
@@ -624,7 +642,7 @@ def decide_estop(reason: str, posture: str, phase: str = "POLICY") -> str:
 
 
 class FinishedCheck:
-    """PROTOCOL.md section 2, the same rule as handover_common.FinishedCheck: update every tick with a fresh sample."""
+    """PROTOCOL.md section 2 = gate_spec (the same functions the Isaac harness uses): update every 50 Hz tick with a fresh sample."""
 
     def __init__(self, cfg: DoneCfg):
         self.c = cfg
@@ -637,16 +655,11 @@ class FinishedCheck:
 
     def update(self, t: float, s: Sample, height: float, tilt: float) -> bool:
         c = self.c
-        dq = np.asarray(s.dq, float)
-        self.dq_f = dq.copy() if self.dq_f is None else self.dq_f + c.dq_lowpass * (dq - self.dq_f)
-        v = {"tilt": tilt, "gyro": float(np.linalg.norm(s.gyro)), "dq_legs": float(np.max(np.abs(self.dq_f[:15]))),
-             "dq_arms": float(np.max(np.abs(self.dq_f[15:]))), "height": height,
-             "leg_err": float(np.max(np.abs(np.asarray(s.q[:12]) - SONIC_DEFAULT[:12])))}
-        good = (v["tilt"] <= c.tilt_deg and v["gyro"] <= c.gyro_rad_s and v["dq_legs"] <= c.dq_legs_rad_s
-                and v["dq_arms"] <= c.dq_arms_rad_s and v["height"] >= c.height_m and v["leg_err"] <= c.leg_err_rad)
-        v["good"] = good
+        self.dq_f = GS.lowpass(self.dq_f, s.dq, c.dq_lowpass)
+        v = GS.gate_values(self.dq_f, s.q, s.gyro, tilt, height)
+        v["good"] = GS.gate_good(c, v)
         self.last = v
-        if not good:
+        if not v["good"]:
             self.since = None
             return False
         if self.since is None:
@@ -703,6 +716,14 @@ class ReplayLink:
                       err=np.asarray(d["err"][i]) if "err" in d else None,
                       mode_pr=int(d["mode_pr"][i]) if "mode_pr" in d else 0,
                       buttons=int(d["buttons"][i]) if "buttons" in d else 0)
+
+    def max_gap_since(self, since: float) -> float:
+        i0 = max(0, int(np.searchsorted(self.t, since, side="left")) - 1)
+        i1 = int(np.searchsorted(self.t, self.clock, side="right"))
+        if i1 - i0 < 1:
+            return float("inf")
+        seg = self.t[i0:i1]
+        return float(max(np.max(np.diff(seg)) if len(seg) > 1 else 0.0, self.clock - seg[-1]))
 
     def foreign_lowcmd(self) -> int:
         return int(np.searchsorted(self.foreign_t, self.clock, side="right"))
@@ -777,6 +798,7 @@ class DdsLink:
         self._latest: Sample | None = None
         self.count = 0
         self.keep_all = keep_all
+        self._rx: collections.deque = collections.deque(maxlen=4000)      # arrival times (about 8 s at 500 Hz)
         self.all: list[Sample] = []
         self._own_crc: collections.deque = collections.deque(maxlen=400)
         self._foreign = 0
@@ -816,9 +838,19 @@ class DdsLink:
             return
         with self._lock:
             self._latest = s
+            self._rx.append(s.t)
             self.count += 1
             if self.keep_all:
                 self.all.append(s)
+
+    def max_gap_since(self, since: float) -> float:
+        """Largest gap between rt/lowstate arrivals since `since` (and the age of the newest one): S4."""
+        with self._lock:
+            ts = [x for x in self._rx if x >= since]
+        now = time.monotonic()
+        if not ts:
+            return float("inf")
+        return max([b - a for a, b in zip(ts, ts[1:])] + [now - ts[-1], 0.0])
 
     def _on_cmd(self, msg):
         with self._lock:
@@ -869,22 +901,35 @@ class DdsLink:
 
 
 # ----------------------------------------------------------------------------------------------------------- runner
-PHASES = ("PRECHECK", "RAMP", "POLICY", "HOLD_FOR_SONIC", "GATE_OPEN", "POLICY_HOLD", "RELEASED", "DAMP", "ESTOP_HOLD", "FINISHED")
+PHASES = ("PRECHECK", "RAMP", "POLICY", "HOLD_FOR_SONIC", "GATE_OPEN", "POLICY_HOLD", "RELEASED", "DAMP", "ESTOP_HOLD", "FINISHED",
+          "REPOSITION")   # appended last: old logs index PHASES
 
 
 class Runner:
+    reposition_default = "off"          # ScriptedRunner: "on" (the demo path moves the limbs to the plan's row 0 first)
+    supports_reposition = False
+    floor_soft_faults = False      # S6 is for the scripted plan, which has its own retry window; the RL runner keeps the strict table
+
     def __init__(self, lay: Layout, policy, link, live: bool, handover: bool = True, log_path=None, verbose: bool = True,
                  max_seconds: float | None = None, gate_file: str | None = None, ramp_only: bool = False,
-                 sonic_log: str | None = None, status_file: str | None = None, starter=None):
+                 sonic_log: str | None = None, status_file: str | None = None, starter=None, reposition: str | None = None):
         if live and not getattr(link, "can_command", False):
             raise RuntimeError("live mode needs a link that can command")
         self.lay, self.policy, self.link, self.live, self.handover = lay, policy, link, live, handover
         self.log_path, self.verbose, self.max_seconds = log_path, verbose, max_seconds
         self.ramp_only = ramp_only
+        self.reposition_mode = reposition or self.reposition_default      # off | on | only
+        if self.reposition_mode not in ("off", "on", "only"):
+            raise ValueError("reposition: off | on | only")
         self.gate_file, self.gate_t, self.gate_note_t = gate_file, None, -1e9
         self.sonic_log, self.sonic_loaded, self.sonic_log_check_t = sonic_log, False, -1e9
         self.sonic_cfg = self.sonic_mode = self.sonic_error = None
         self.sonic_mode_ok, self.sonic_exit, self.sonic_loaded_seen = False, None, False
+        self.sonic_ramp_s = 0.5               # from the deploy's 'mode:' line
+        self.sonic_pose_captured = self.sonic_control_t = self.sonic_init_done_t = self.sonic_safety_stop_t = None
+        self.rw: dict | None = None           # post-release watch state (watch_released)
+        self.alarms: list[tuple[float, str, str]] = []
+        self.sent_after_release = 0
         # patch v3's <gate>.status (only with the deploy's log, i.e. the real protocol; replay tests without a log skip it)
         self.status_path = (str(gate_file) + ".status") if (gate_file and sonic_log) else None
         self.status_file = status_file
@@ -909,6 +954,7 @@ class Runner:
         self.upright = False
         self.down_since: float | None = None
         self.noted: set = set()
+        self.soft_hist: dict = {}
         self.notes: list = []
         self.resume_ok = 0
         self.phase = "PRECHECK"
@@ -964,7 +1010,7 @@ class Runner:
         self.status_t = t
 
     def publishing(self) -> bool:
-        return self.live and self.phase in ("RAMP", "POLICY", "HOLD_FOR_SONIC", "POLICY_HOLD", "DAMP", "ESTOP_HOLD")
+        return self.live and self.phase in ("RAMP", "REPOSITION", "POLICY", "HOLD_FOR_SONIC", "POLICY_HOLD", "DAMP", "ESTOP_HOLD")
 
     def write_status(self, t):
         """--status-file: one JSON object, replaced atomically on every phase change (for an orchestrator, PROTOCOL 3.6)."""
@@ -976,6 +1022,8 @@ class Runner:
                 json.dump({"t": t, "wall_time": time.time(), "phase": self.phase, "publishing": self.publishing(),
                            "done": self.done_t is not None, "fault": self.fault, "gate_touched": self.gate_t is not None,
                            "gate_failed": self.gate_failed, "upright": self.upright,
+                           "alarms": [{"t": a[0], "kind": a[1], "msg": a[2]} for a in self.alarms],
+                           "sonic_control_seen": self.sonic_control_t is not None,
                            "finished_check": {k: (round(v, 4) if isinstance(v, float) else v)
                                               for k, v in self.done_det.last.items()}}, f)
             os.replace(tmp, self.status_file)
@@ -983,6 +1031,11 @@ class Runner:
             pass
 
     def send(self, cmd: Cmd):
+        if self.phase == "RELEASED":
+            # ONE-WRITER INVARIANT: once another controller has written rt/lowcmd, this process never publishes again (watch_released
+            # is read only). Reaching this line is a bug; counted and dropped, never sent.
+            self.sent_after_release += 1
+            return
         self.last_cmd = cmd
         if self.live:
             self.link.publish(cmd)
@@ -1011,8 +1064,8 @@ class Runner:
         g = projected_gravity(s.quat)
         if tilt < sc.lying_tilt_deg:
             bad.append(f"not lying (tilt {tilt:.0f} deg < {sc.lying_tilt_deg})")
-        elif lay.start_orientation == "supine" and not g[0] < -0.7:
-            bad.append(f"not face up (gravity in body x = {g[0]:+.2f}, face up is about -1)")
+        elif lay.start_orientation == "supine" and RP.orientation_refusal(s.quat):
+            bad.append("not face up: " + RP.orientation_refusal(s.quat))     # front / side / not flat, said in words (reposition.py R1)
         elif lay.start_orientation == "prone" and not g[0] > 0.7:
             bad.append(f"not face down (gravity in body x = {g[0]:+.2f}, face down is about +1)")
         if s.buttons & BTN_B:
@@ -1107,7 +1160,7 @@ class Runner:
 
         if self.phase == "GATE_OPEN":
             self.gate_open_tick(t, s, keys, height, feet, tilt)
-        elif self.phase in ("RAMP", "POLICY", "HOLD_FOR_SONIC", "POLICY_HOLD"):
+        elif self.phase in ("RAMP", "REPOSITION", "POLICY", "HOLD_FOR_SONIC", "POLICY_HOLD"):
             reason = self.watchdog(t, s, keys)
             if reason is None and self.deferred_fault is not None:
                 reason, self.deferred_fault = self.deferred_fault, None
@@ -1123,6 +1176,8 @@ class Runner:
                     reason = "handled"
             if reason == "handled":
                 pass
+            elif reason is not None and self.floor_soft_fault(t, reason):
+                pass                                   # noted on the floor, within its finite budget: the attempt (and its retry) goes on
             elif reason is not None:
                 self.estop(t, reason)
             elif self.phase in ("POLICY", "HOLD_FOR_SONIC", "POLICY_HOLD") and self.is_down(t):
@@ -1148,10 +1203,14 @@ class Runner:
             else:
                 self.send(Cmd.damping(s.q if s is not None else None))
         elif self.phase == "RELEASED":
+            try:
+                self.watch_released(t, s, height, tilt)
+            except Exception as e:  # noqa: BLE001 - the watch is read only: its own failure is an alarm, never a loop exception
+                self.alarm(t, "watch_error", f"the post-release watch failed: {e!r}")
             if keys:
                 self.set_phase(t, "FINISHED", "(operator ended the post-release log)")
             elif t - self.release_t > self.lay.handover.post_log_s:
-                self.set_phase(t, "FINISHED", "(post-release log complete)")
+                self.set_phase(t, "FINISHED", "(post-release log complete)" + (f"; ALARMS: {[a[1] for a in self.alarms]}" if self.alarms else ""))
         if self.status_file and t - self.status_t >= 1.0:  # heartbeat: a stale wall_time means the runner is gone
             self.status_t = t
             self.write_status(t)
@@ -1162,12 +1221,9 @@ class Runner:
             self.last_print = t
             self.out(f"[{t - self.t_start:7.2f}s] {self.phase:14s} tilt {tilt:5.1f} deg  height {height:5.3f} m  posture {self.posture:8s} "
                   f"clamps {self.counts}  compute {self.last_compute * 1e3:4.1f} ms")
-            v, c = self.done_det.last, self.lay.done
+            v = self.done_det.last
             if v and self.phase in ("POLICY", "HOLD_FOR_SONIC") and not v.get("good"):
-                blocking = [f"{k} {v[k]:.3f}" for k, lim, up in (("tilt", c.tilt_deg, 1), ("gyro", c.gyro_rad_s, 1),
-                            ("dq_legs", c.dq_legs_rad_s, 1), ("dq_arms", c.dq_arms_rad_s, 1), ("height", c.height_m, 0),
-                            ("leg_err", c.leg_err_rad, 1)) if (v[k] > lim if up else v[k] < lim)]
-                self.out(f"          finished check blocked by: {', '.join(blocking)}")
+                self.out(f"          finished check blocked by: {', '.join(GS.blocking(self.lay.done.spec(), v))}")
 
     def policy_step(self, s: Sample) -> tuple[np.ndarray, np.ndarray]:
         lay = self.lay
@@ -1200,8 +1256,7 @@ class Runner:
             if r >= 1.0 and self.ramp_only:
                 self.estop(t, "ramp_only")
             elif r >= 1.0:
-                self.set_phase(t, "POLICY", "(gains at full; policy starts)")
-                self.ema_q = None  # the EMA starts from the measured pose, as in training
+                self.after_ramp(t)
             return q_pol, act
         # POLICY, HOLD_FOR_SONIC, GATE_OPEN, POLICY_HOLD: the get-up policy runs (it is the only thing that balances the robot)
         q_pol, act = self.policy_step(s)
@@ -1216,19 +1271,41 @@ class Runner:
                 v = self.done_det.last
                 self.say(t, f"DONE (PROTOCOL check held {self.lay.done.hold_s} s): height {v['height']:.3f} m, tilt "
                             f"{v['tilt']:.1f} deg, gyro {v['gyro']:.2f}, dq legs {v['dq_legs']:.2f} arms {v['dq_arms']:.2f}, "
-                            f"leg err {v['leg_err']:.2f} rad")
+                            f"leg err {v['leg_err']:.2f}, waist err {v['waist_err']:.2f}, arm err {v['arm_err']:.2f} rad")
                 if self.handover:
                     self.set_phase(t, "HOLD_FOR_SONIC", "(the policy keeps balancing until SONIC's first rt/lowcmd)")
                 else:
                     self.estop(t, "done_no_handover")
         return q_pol, act
 
+    def after_ramp(self, t):
+        """The RAMP phase is over (gains at full): the next phase. ScriptedRunner inserts REPOSITION here."""
+        self.set_phase(t, "POLICY", "(gains at full; policy starts)")
+        self.ema_q = None  # the EMA starts from the measured pose, as in training
+
     def note(self, t, reason, what):
         """A fault that is only noted (printed once per reason; all kept in the log's meta 'notes')."""
         self.notes.append((t, reason))
         if reason not in self.noted:
             self.noted.add(reason)
-            self.say(t, f"{reason} while upright: noted, {what} ('d' or L2+B = damping, which drops an upright robot)")
+            self.say(t, f"{reason} while {'upright' if self.upright else 'on the floor'}: noted, {what}"
+                        + (" ('d' or L2+B = damping, which drops an upright robot)" if self.upright else " ('d' or L2+B = damping)"))
+
+    def floor_soft_fault(self, t, reason) -> bool:
+        """True = this fault is only noted (S6). Invariant: a soft fault never ends an attempt on the floor unless it persists beyond
+        FLOOR_SOFT_BUDGET[reason] ticks in FLOOR_SOFT_WINDOW_S; hard faults are never softened; an upright or rising robot is never
+        softened (damping a robot that is up is decide_estop's business)."""
+        if not self.floor_soft_faults or reason not in FLOOR_SOFT_BUDGET or self.phase != "POLICY" or self.upright or self.posture != "lying":
+            return False
+        q = self.soft_hist.setdefault(reason, collections.deque())
+        q.append(t)
+        while q and t - q[0] > FLOOR_SOFT_WINDOW_S:
+            q.popleft()
+        if len(q) > FLOOR_SOFT_BUDGET[reason]:
+            self.say(t, f"{reason} on the floor for more than {FLOOR_SOFT_BUDGET[reason]} ticks in {FLOOR_SOFT_WINDOW_S:g} s: no longer only noted")
+            return False
+        self.note(t, reason, f"on the floor: the plan (and its retry) goes on; at most {FLOOR_SOFT_BUDGET[reason]} ticks per {FLOOR_SOFT_WINDOW_S:g} s")
+        return True
 
     def is_down(self, t) -> bool:
         return self.down_since is not None and t - self.down_since >= self.lay.safety.down_hold_s - 1e-9
@@ -1246,7 +1323,7 @@ class Runner:
             self.note(t, reason, "the policy keeps balancing (no hand-over after an operator stop)")
         return True
 
-    def _read_sonic_log(self):
+    def _read_sonic_log(self, t: float | None = None):
         """Parse the deploy's NEW output lines (written after the runner started; a truncated or replaced file is read from
         the start). handover/PROTOCOL.md sections 1 and 3 (patch v3): '[standing-start] config: ...', then
         '[standing-start] mode: standing start, INIT ramp X s, gated', then '[start-gate] loaded'; '[standing-start] ERROR:
@@ -1263,6 +1340,7 @@ class Runner:
         except OSError:
             return
         self._log_off = (self._log_off or 0) + len(new)
+        now = self.link.now() if t is None else t
         lines = (self._log_buf + new.decode(errors="replace")).split("\n")
         self._log_buf = lines.pop()[-4096:]            # an unfinished last line waits for its end
         for ln in lines:
@@ -1272,10 +1350,20 @@ class Runner:
                 self.sonic_mode = ln.strip()
                 m = re.search(r"mode: standing start, INIT ramp (\d+(?:\.\d+)?) s, gated", ln)
                 self.sonic_mode_ok = bool(m and 0.5 <= float(m.group(1)) <= 3.0)
+                if m:
+                    self.sonic_ramp_s = float(m.group(1))
             elif "[start-gate] loaded" in ln:
                 # counts only after a config line and a good mode line (a MISSING mode line = the stock ramp: refuse)
                 self.sonic_loaded = bool(self.sonic_cfg and self.sonic_mode and self.sonic_mode_ok)
                 self.sonic_loaded_seen = True
+            elif "[standing-start] pose captured" in ln and self.sonic_pose_captured is None:
+                self.sonic_pose_captured = now
+            elif "Init Done" in ln and self.sonic_init_done_t is None:
+                self.sonic_init_done_t = now
+            elif "transitioning to CONTROL state" in ln and self.sonic_control_t is None:
+                self.sonic_control_t = now
+            elif "Safety check failed" in ln and self.sonic_safety_stop_t is None:
+                self.sonic_safety_stop_t = now
             elif "[standing-start] ERROR" in ln:
                 m = re.search(r"exiting \((\d+)\)", ln)
                 self.sonic_exit = int(m.group(1)) if m else -1
@@ -1322,6 +1410,11 @@ class Runner:
             self._read_sonic_log()
         return bool(self.sonic_loaded and not self.sonic_error)
 
+    def lowstate_gap(self, t) -> float | None:
+        """Largest gap between rt/lowstate arrivals in the last hold_s (None if the link cannot tell)."""
+        f = getattr(self.link, "max_gap_since", None)
+        return f(t - self.lay.done.hold_s - 0.1) if f is not None else None
+
     def maybe_open_gate(self, t, s, height, tilt) -> bool:
         """HOLD_FOR_SONIC, live, gate file given: when the gate check holds and SONIC is loaded, STOP publishing (this tick
         sends nothing), touch the gate and go to GATE_OPEN. Returns True when the gate was opened this tick."""
@@ -1331,6 +1424,13 @@ class Runner:
                 self.say(t, "SONIC did not take over after the gate; the get-up policy keeps balancing. Check the deploy.")
             return False
         if not self.finished_ok:
+            return False
+        gap = self.lowstate_gap(t)
+        if gap is not None and gap > self.lay.handover.gate_gap_max_s:
+            if t - self.gate_note_t > 5.0:
+                self.gate_note_t = t
+                self.say(t, f"robot ready, but rt/lowstate had a {gap * 1e3:.0f} ms gap in the last {self.lay.done.hold_s:g} s (limit "
+                            f"{self.lay.handover.gate_gap_max_s * 1e3:.0f} ms; the deploy refuses a sample older than 50 ms and is then gone): gate not touched yet")
             return False
         if self.starter is not None and not self.starter.connected():
             if t - self.gate_note_t > 5.0:
@@ -1414,6 +1514,85 @@ class Runner:
             self.say(t, f"EXCEPTION {e!r}")
             self.estop(t, "nonfinite" if isinstance(e, FloatingPointError) else "exception")
 
+    # ------------------------------------------------------------------ after the release: read only (SWITCH_REVIEW S2, S3)
+    POST_RELEASE_SLACK_S = 0.10   # on top of the deploy's INIT ramp, see ctrl_budget_s
+    FALL_TILT_DEG, FALL_HEIGHT_M = 20.0, 0.60        # PROTOCOL section 4: "tilt > 20 deg or FK height < 0.6 m"
+    WRITER_STALL_S = 0.5          # the deploy's own lowstate watchdog is 500 ms; SONIC writes at 500 Hz
+
+    def ctrl_budget_s(self) -> float:
+        """How long after SONIC's first rt/lowcmd its log must show 'transitioning to CONTROL state'. Derived: the deploy's INIT ramp
+        (ramp_s, from its own 'mode:' line, 0.5 s) + the CONTROL transition on the next 20 ms tick, + the thread phase (20 ms) + one
+        runner tick to see the writer + one to read the log + margin = ramp_s + 0.10 s (0.60 s). A policy-less robot (ramp + PD hold)
+        falls 0.72-1.06 s after the gate (SWITCH_REVIEW section 2), so an alarm at 0.6 s still comes before the fall."""
+        return self.sonic_ramp_s + self.POST_RELEASE_SLACK_S
+
+    def alarm(self, t, kind: str, msg: str):
+        """Operator alarm, once per kind. NEVER a command: after the release the only writers are SONIC (and its own stop)."""
+        if any(k == kind for _t, k, _m in self.alarms):
+            return
+        self.alarms.append((t, kind, msg))
+        self.fault = self.fault or kind
+        self.exit_code = 5 if self.exit_code in (0, 5) else self.exit_code
+        self.say(t, f"\a!!! ALARM {kind}: {msg} (the runner does NOT command the robot: SONIC is its writer; frame / catcher / the deploy's own stop)")
+        self.write_status(t)
+
+    def watch_released(self, t, s, height, tilt):
+        """READ ONLY (`send` is blocked in RELEASED). Decision (SWITCH_REVIEW S2): SONIC has written at least once, so the runner may
+        never command again (a second writer would fight a live SONIC, and 'SONIC provably never sent' is false by definition here).
+        What it does: (1) SONIC must reach CONTROL within ctrl_budget_s of its first command; (2) tilt < 20 deg and FK height > 0.6 m;
+        (3) SONIC must keep writing; (4) the deploy must not report its safety stop; (5) the writer must be the gated deploy (S3).
+        Violation = operator alarm (exit 5). Only when the robot is DOWN (tilt > 60 deg or height < 0.4 m for 0.5 s) is the deploy's
+        own stop requested over ZMQ (its 'O' = damping: PROTOCOL section 4 says damp only once down), never before."""
+        if self.rw is None:
+            self.rw = {"t0": self.release_t if self.release_t is not None else t, "foreign": self.link.foreign_lowcmd(), "foreign_t": t,
+                       "bad": 0, "down_since": None, "stop_sent": False, "ident_checked": False}
+            self.write_status(t)
+        rw = self.rw
+        if self.sonic_log is not None:
+            self._read_sonic_log(t)
+        # (5) identity of the writer (S3): the patched, gated deploy prints 'pose captured' BEFORE its first command
+        if not rw["ident_checked"] and (self.sonic_log is not None or self.gate_file):
+            rw["ident_checked"] = True
+            if self.gate_file and self.gate_t is None:
+                self.alarm(t, "unexpected_writer", "another program writes rt/lowcmd although the gate was never touched: a hand-started "
+                           "(stock) deploy folds a standing robot with its 3 s ramp; stop it")
+            elif self.sonic_log is not None and self.sonic_pose_captured is None:
+                self.alarm(t, "writer_not_gated_deploy", f"no '[standing-start] pose captured' line in {self.sonic_log} before the first "
+                           "foreign rt/lowcmd: the writer is not the gated standing-start deploy")
+        # (1) CONTROL within the budget
+        if self.sonic_log is not None and self.sonic_control_t is None and t - rw["t0"] > self.ctrl_budget_s():
+            self.alarm(t, "no_control", f"no 'transitioning to CONTROL state' {t - rw['t0']:.2f} s after SONIC's first command "
+                       f"(budget {self.ctrl_budget_s():.2f} s = INIT ramp {self.sonic_ramp_s:g} s + 0.10): the robot has no policy and falls in "
+                       "about 1 s")
+        # (4) the deploy's own safety stop
+        if self.sonic_safety_stop_t is not None:
+            self.alarm(t, "deploy_safety_stop", "the deploy printed 'Safety check failed, stopping control' (it damps the robot)")
+        # (3) SONIC keeps writing
+        n = self.link.foreign_lowcmd()
+        if n != rw["foreign"]:
+            rw["foreign"], rw["foreign_t"] = n, t
+        elif t - rw["foreign_t"] > self.WRITER_STALL_S:
+            alive = [p for p in self.deploy_pids if os.path.exists(f"/proc/{p}")]
+            self.alarm(t, "writer_stalled", f"no rt/lowcmd from SONIC for {t - rw['foreign_t']:.2f} s"
+                       + ("" if (alive or not self.deploy_pids) else " and the deploy process is gone"))
+        # (2) the robot
+        fresh = s is not None and t - s.t <= self.lay.safety.stale_s and math.isfinite(tilt) and math.isfinite(height)
+        if not fresh:
+            if s is None or t - s.t > 0.5:
+                self.alarm(t, "no_lowstate", "no fresh rt/lowstate: the runner cannot see the robot")
+            return
+        rw["bad"] = rw["bad"] + 1 if (tilt > self.FALL_TILT_DEG or height < self.FALL_HEIGHT_M) else 0
+        if rw["bad"] >= 3:                      # 3 ticks = 60 ms: one IMU / FK glitch is not a fall
+            self.alarm(t, "post_release_fall", f"tilt {tilt:.0f} deg / FK height {height:.2f} m after the hand-over (limits {self.FALL_TILT_DEG:g} deg / "
+                       f"{self.FALL_HEIGHT_M:g} m)")
+        down = tilt > self.lay.safety.down_tilt_deg or height < self.lay.safety.down_height_m
+        rw["down_since"] = (rw["down_since"] if rw["down_since"] is not None else t) if down else None
+        if (rw["down_since"] is not None and t - rw["down_since"] >= self.lay.safety.down_hold_s - 1e-9 and not rw["stop_sent"]
+                and self.starter is not None and self.gate_t is not None):
+            rw["stop_sent"] = True
+            self.say(t, "robot is DOWN after the hand-over: asking the deploy to stop (its own damping; the runner sends no rt/lowcmd)")
+            self.starter.request_stop()
+
     def on_hold(self, t):
         """Hook: the runner enters ESTOP_HOLD (getup_scripted freezes its plan clock here)."""
 
@@ -1423,19 +1602,24 @@ class Runner:
         self.fault = self.fault or reason
         action = "damp" if force_damp else decide_estop(reason, "upright" if self.upright else self.posture, self.phase)
         if reason == "foreign_lowcmd":
-            ok = self.phase in ("HOLD_FOR_SONIC", "GATE_OPEN", "POLICY_HOLD")
+            # A writer is the expected SONIC only if the gate was touched (or there is no gate: the stock deploy on a held robot, PROTOCOL
+            # section 5). With a gate file and no touch it is a deploy somebody started by hand (S3): we stop writing at once (never fight
+            # it) but it is NOT a hand-over: exit 4 and an alarm (watch_released).
+            ok = self.phase in ("HOLD_FOR_SONIC", "GATE_OPEN", "POLICY_HOLD") and not (self.gate_file and self.gate_t is None)
             self.release_t = t
             if ok and self.fault == "foreign_lowcmd":
                 self.fault = None  # cleared before set_phase writes the status file
             self.set_phase(t, "RELEASED", "(SONIC took over: stopped publishing)" if ok else
-                           "(ANOTHER CONTROLLER WRITES rt/lowcmd before done: stopped publishing, not fighting it)")
+                           ("(AN UNEXPECTED WRITER: the gate was never touched; a deploy started by hand? stopped publishing, not fighting it)"
+                            if (self.gate_file and self.gate_t is None and self.phase in ("HOLD_FOR_SONIC", "POLICY_HOLD")) else
+                            "(ANOTHER CONTROLLER WRITES rt/lowcmd before done: stopped publishing, not fighting it)"))
             if ok and self.fault == "foreign_lowcmd":
                 self.fault = None
             self.exit_code = 0 if ok else 4  # a hand-over after an operator stop is still a hand-over (the stop is in the events)
             if ok and self.starter is not None and self.gate_file is None and self.starter.gate_t is None:
                 self.starter.gate_opened()   # no gate (stock deploy, held robot): start on SONIC's first rt/lowcmd, as the harness
             return
-        if reason not in ("done_no_handover", "ramp_only"):
+        if reason not in ("done_no_handover", "ramp_only", "reposition_only"):
             self.exit_code = 2
             if self.gate_t is not None:
                 self.say(t, "WARNING: the SONIC start gate was already touched: SONIC WILL START. Stop the SONIC deploy if needed.")
@@ -1757,20 +1941,55 @@ def install_signal_handlers(r, keys):
 
 
 def sonic_running() -> bool | None:
+    """True / False: does anything that looks like a SONIC deploy run on THIS host; None = could not find out (callers refuse).
+    Broad on purpose (any command line with g1_deploy or gear_sonic, fail closed) but never counts this process or its ancestors
+    (the shell / sudo / tmux that carry our own --sonic-log path): by pid, not by name (SWITCH_REVIEW S7)."""
     import subprocess
+
+    import sonic_start as SS
     r = subprocess.run(["pgrep", "-af", "g1_deploy|gear_sonic"], capture_output=True, text=True)
     if r.returncode not in (0, 1):
         return None
-    return any("getup_runner" not in ln and "pgrep" not in ln for ln in r.stdout.splitlines())
+    skip = SS._ancestors(os.getpid())
+    for ln in r.stdout.splitlines():
+        pid_s, _, cmd = ln.strip().partition(" ")
+        if cmd.startswith("pgrep") or (pid_s.isdigit() and int(pid_s) in skip):
+            continue
+        return True
+    return False
 
 
-def wait_for_deploy(r: "Runner", gate_file: str, starter, timeout_s: float = 600.0, poll=None) -> str | None:
+def topology_refusal(gate_file: str, zmq_bind: str) -> str | None:
+    """B1, before anything else: the whole hand-over evidence is host-local (gate touch, the deploy's log, /proc/<pid>/environ, one
+    machine's DDS view), so the runner must run on the machine that runs the deploy. Refuses what can be refused from here."""
+    import sonic_start as SS
+    fs = SS.path_on_network_fs(os.path.dirname(os.path.abspath(gate_file)))
+    if fs:
+        return (f"the gate file's folder is on a network filesystem ({fs}): a touch there is not seen reliably by the deploy; use a local "
+                "path (for example /tmp) on the machine that runs BOTH the runner and the deploy")
+    if not SS._is_loopback(zmq_bind):
+        return (f"--sonic-zmq-bind {zmq_bind} is not loopback: the deploy must run on THIS host (--zmq-host 127.0.0.1); the runner cannot "
+                "see a remote deploy's log, environment or process, and a gate touched here is not seen there (PROTOCOL.md section 6)")
+    if not SS.host_is_jetson():
+        print(f"NOTE: this host ({socket.gethostname()}) is not a Jetson; fine for bench tests. On the robot the runner runs on the Jetson, "
+              "next to the deploy (PROTOCOL.md section 6).")
+    return None
+
+
+def wait_for_deploy(r: "Runner", gate_file: str, starter, timeout_s: float = 600.0, poll=None, port: int = 5556,
+                    died_grace_s: float = 2.0) -> str | None:
     """Gate mode, after the runner has started and BEFORE the get-up (PROTOCOL section 1 + 3): wait until the deploy
-    (started after the runner) prints its '[start-gate] loaded' line, its environment is confirmed and its ZMQ socket is
-    connected to the start sender. Returns None when all hold, else the reason. Ctrl-C aborts."""
-    from sonic_start import deploy_env_check, deploy_pids
+    (started after the runner, ON THIS HOST: B1) prints its '[start-gate] loaded' line, its environment and command line are
+    confirmed and its ZMQ socket is connected to the start sender. Returns None when all hold, else the reason. Ctrl-C aborts.
+    A deploy that dies before 'loaded' (port in use, missing model: no ERROR line) is noticed by its process: one that was seen
+    and is gone, or one that printed its config line and no process exists for died_grace_s (S9: no 600 s wait)."""
+    import socket
+
+    import sonic_start as SS
     t0 = time.monotonic()
     last = ""
+    seen: set[int] = set()
+    no_proc_since: float | None = None
     while time.monotonic() - t0 < timeout_s:
         if poll is not None and poll():
             return "aborted by the operator"
@@ -1779,7 +1998,19 @@ def wait_for_deploy(r: "Runner", gate_file: str, starter, timeout_s: float = 600
         if dead:
             cfg = r.sonic_exit == 2 or "config-error" in dead
             return dead + (" - fix the SONIC_* variables, rm -f the gate and status files, restart" if cfg else "")
-        env_ok, env_msg = deploy_env_check(gate_file) if loaded else (False, "")
+        pids = SS.deploy_pids()
+        if pids:
+            topo_ok, topo_msg = SS.deploy_topology_check(port, pids)
+            if not topo_ok:
+                return topo_msg
+            seen |= set(pids)
+            no_proc_since = None
+        elif not loaded:
+            no_proc_since = no_proc_since if no_proc_since is not None else time.monotonic()
+            if seen or (r.sonic_cfg and time.monotonic() - no_proc_since >= died_grace_s):
+                return ("the deploy process exited before its 'loaded' line (no ERROR line: for example the ZMQ port is in use, a model "
+                        f"file is missing, no DDS interface); read the end of {r.sonic_log}")
+        env_ok, env_msg = SS.deploy_env_check(gate_file) if loaded else (False, "")
         conn = starter.connected() if starter is not None else True
         msg = (f"deploy log config / gated mode / loaded lines: {'yes' if loaded else 'not yet'}; environment: "
                f"{env_msg or 'not checked yet'}; ZMQ peer connected: {'yes' if conn else 'no'}")
@@ -1787,12 +2018,14 @@ def wait_for_deploy(r: "Runner", gate_file: str, starter, timeout_s: float = 600
             print(msg, flush=True)
             last = msg
         if loaded and env_ok and conn:
-            r.deploy_pids = deploy_pids()
+            r.deploy_pids = SS.deploy_pids()
             return None
         if loaded and not env_ok and time.monotonic() - t0 > 5.0:
             return "deploy environment not confirmed: " + env_msg
         time.sleep(0.5)
-    return f"the deploy was not ready within {timeout_s:.0f} s"
+    return (f"the deploy was not ready within {timeout_s:.0f} s" + ("" if seen else
+            f"; no deploy process was ever seen on this host ({socket.gethostname()}): the runner must run on the SAME machine as the deploy "
+            "(the Jetson), PROTOCOL.md section 6"))
 
 
 def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=None) -> int:
@@ -1811,6 +2044,9 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
     ap.add_argument("--log", help="npz log path (default: getup_<mode>_<time>.npz)")
     ap.add_argument("--allow-lowcmd", action="store_true")
     ap.add_argument("--ramp-only", action="store_true", help="run: ramp the gains on the lying robot, then freeze (no policy); 'd' ends")
+    ap.add_argument("--no-reposition", action="store_true", help="scripted get-up: start the plan from where the limbs are (no REPOSITION phase)")
+    ap.add_argument("--reposition", action="store_true", help="scripted get-up: move every joint to the plan's row 0 first (REPOSITION phase; off by default)")
+    ap.add_argument("--reposition-only", action="store_true", help="scripted get-up (S2b): ramp, move every joint to the plan's row 0, hold; 'd' ends")
     ap.add_argument("--no-handover", action="store_true", help="at done: the policy keeps balancing, no hand-over (S3)")
     ap.add_argument("--sonic-gate-file", help="run: touch this file when the default-pose hold is steady (SONIC deploy with "
                     "agent 2's start-gate patch, SONIC_START_GATE_FILE); omit = the operator starts SONIC by hand")
@@ -1820,6 +2056,8 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
                     "the ZMQ start when SONIC's first rt/lowcmd arrives (always on with --sonic-gate-file)")
     ap.add_argument("--sonic-zmq-port", type=int, default=5556, help="run with the gate: bind the ZMQ start sender here "
                     "(the deploy runs with --zmq-host <this machine> --zmq-port <this>)")
+    ap.add_argument("--sonic-zmq-bind", default="127.0.0.1", help="run with the gate: interface of the ZMQ start sender. Loopback: the deploy must "
+                    "run on THIS host (the Jetson), see PROTOCOL.md section 6; anything else is for bench tests only")
     ap.add_argument("--deploy-wait-s", type=float, default=600.0, help="run with the gate: longest wait for the deploy before the get-up")
     ap.add_argument("--force-precheck", action="store_true", help="dry-run only: run even if the precheck fails (it always reports)")
     a = ap.parse_args(argv)
@@ -1849,6 +2087,11 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
         print(f"saved {len(ss)} samples to {a.out}; foreign rt/lowcmd messages seen: {link.foreign_lowcmd()}")
         return 0
 
+    if (a.no_reposition or a.reposition or a.reposition_only) and not runner_cls.supports_reposition:
+        ap.error("--reposition / --no-reposition / --reposition-only exist only in the scripted runner (getup_scripted.py)")
+    if sum(map(bool, (a.no_reposition, a.reposition, a.reposition_only))) > 1:
+        ap.error("--reposition, --no-reposition and --reposition-only exclude each other")
+    reposition = "off" if a.no_reposition else "on" if a.reposition else "only" if a.reposition_only else None
     if not a.layout:
         ap.error("--layout is required")
     lay = load_layout(a.layout)
@@ -1868,7 +2111,7 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
         link = ReplayLink(a.replay, keys=None, can_command=True)
         t0 = link.t[0]
         link.keys = sorted((t0 + ts, k) for ts, k in keys)
-        r = runner_cls(lay, pol, link, live=True, handover=not a.no_handover, log_path=log, max_seconds=a.seconds)
+        r = runner_cls(lay, pol, link, live=True, handover=not a.no_handover, log_path=log, max_seconds=a.seconds, reposition=reposition)
         bad = r.precheck(link.latest(), foreign_since=0)
         if bad:
             print("precheck (replay, reported only):", "; ".join(bad))
@@ -1910,6 +2153,10 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
         if a.no_handover or a.ramp_only:
             print("REFUSED: --sonic-gate-file with --no-handover / --ramp-only makes no sense.")
             return 1
+        why_topo = topology_refusal(a.sonic_gate_file, a.sonic_zmq_bind)
+        if why_topo:
+            print("REFUSED:", why_topo)
+            return 1
         if sonic_running() is not False:
             # start order (Opus review): runner FIRST, then the deploy. Only a 'loaded' line written after the runner
             # started counts, so a deploy started earlier could never get the gate.
@@ -1934,12 +2181,12 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
         starter = None
         if live and (a.sonic_gate_file or a.sonic_zmq_start) and not (a.no_handover or a.ramp_only):
             from sonic_start import SonicStarter, ZmqTransport
-            starter = SonicStarter(ZmqTransport(a.sonic_zmq_port))
+            starter = SonicStarter(ZmqTransport(a.sonic_zmq_port, bind=a.sonic_zmq_bind))
             starter.start()
-            print(f"ZMQ start sender bound to tcp://*:{a.sonic_zmq_port} (planner IDLE at 20 Hz; start only at the gate)")
+            print(f"ZMQ start sender bound to tcp://{a.sonic_zmq_bind}:{a.sonic_zmq_port} (planner IDLE at 20 Hz; start only at the gate)")
         r = runner_cls(lay, pol, link, live=live, handover=not a.no_handover, log_path=log,
                        max_seconds=a.seconds or (None if live else 20.0), gate_file=a.sonic_gate_file, ramp_only=a.ramp_only,
-                       sonic_log=a.sonic_log, status_file=a.status_file, starter=starter)
+                       sonic_log=a.sonic_log, status_file=a.status_file, starter=starter, reposition=reposition)
         vmode = link.vendor_mode() if live else None
         # Before the release the vendor service may own rt/lowcmd itself: only count other writers once it is released.
         bad = r.precheck(s, rate, foreign_since=(f0 if live and not vmode else None))
@@ -1955,10 +2202,11 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
             if live or not a.force_precheck:
                 return 1
         if live and a.sonic_gate_file:
-            print(f"NOW start the patched deploy (gate {a.sonic_gate_file}, SONIC_STANDING_START_RAMP_S=0.5, output to "
-                  f"{a.sonic_log}, --zmq-port {a.sonic_zmq_port}). Waiting for it; Ctrl-C aborts (nothing has been sent).")
+            print(f"NOW start the patched deploy ON THIS HOST ({socket.gethostname()}), in another tmux window: gate {a.sonic_gate_file}, "
+                  f"SONIC_STANDING_START_RAMP_S=0.5, output to {a.sonic_log}, --zmq-host 127.0.0.1 --zmq-port {a.sonic_zmq_port}. "
+                  "Waiting for it; Ctrl-C aborts (nothing has been sent).")
             try:
-                why = wait_for_deploy(r, a.sonic_gate_file, starter, a.deploy_wait_s)
+                why = wait_for_deploy(r, a.sonic_gate_file, starter, a.deploy_wait_s, port=a.sonic_zmq_port)
             except KeyboardInterrupt:
                 why = "aborted by the operator"
             if why:

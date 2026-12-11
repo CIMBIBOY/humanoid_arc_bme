@@ -1,5 +1,5 @@
 """The scripted get-up (player_core.Player + a trajectory npz) as a handover/handover_sim.py plug-in.
-Uses only obs (q, dq, quat, gyro), like on the robot. Trajectory: env SCRIPTED_TRAJ (default traj/getup.npz).
+Uses only obs (q, dq, quat, gyro), like on the robot. Trajectory: env SCRIPTED_TRAJ (default traj/getup_v9.npz, the pinned plan).
     handover_sim.py ... --getup /var/lib/sim-cache/work/standup_overnight/scripted/handover_plugin.py:make
 Optional env SCRIPTED_LOG=path.npz: per-step log (t, q, dq, quat, q_cmd, row, tilt, retries), written at every abort
 and every 5 s."""
@@ -53,7 +53,7 @@ class ScriptedGetUp:
         # SCRIPTED_TRAJ_LIST=a.npz,b.npz,...: trial k plays entry k (cycled) - many variants in one Kit process
         lst = [x for x in os.environ.get("SCRIPTED_TRAJ_LIST", "").split(",") if x]
         k_next = getattr(ScriptedGetUp, "n_made", -1) + 1
-        path = lst[k_next % len(lst)] if lst else os.environ.get("SCRIPTED_TRAJ", os.path.join(HERE, "traj/getup.npz"))
+        path = lst[k_next % len(lst)] if lst else os.environ.get("SCRIPTED_TRAJ", os.path.join(HERE, "traj/getup_v9.npz"))
         print(f"[scripted] trial {k_next}: {path}", flush=True)
         self.tele = None                     # entry "file.npz@row@pitch": start placed in the plan's pose at `row`
         if "@" in path:

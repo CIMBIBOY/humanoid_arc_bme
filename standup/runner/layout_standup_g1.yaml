@@ -41,6 +41,8 @@ done:                                    # = handover/PROTOCOL.md section 2 (the
   dq_arms_rad_s: 0.6
   height_m: 0.70
   leg_err_rad: 0.15
+  waist_err_rad: 0.15                    # S1: the gate also checks waist and arm angles (gate_spec.py)
+  arm_err_rad: 0.30
   hold_s: 0.5
 # policy_sha256: <REQUIRED for `run` without --ramp-only: the hash of the policy cleared in ROBOT_TEST_PLAN.md S0
 #                 (printed by `check`); deliberately not set while the policy is the provisional r2 export>

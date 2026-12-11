@@ -54,13 +54,19 @@ def test_sonic_running_sees_the_deploy_binary_and_fails_closed(monkeypatch):
     assert g.sonic_running() is None             # pgrep failed: main() treats "not False" as "a deploy may run": refuse
 
 
-def test_sonic_running_false_positive_on_the_scripted_runner_path(monkeypatch):
-    """getup_scripted.py's own command line does not contain 'getup_runner', so a --sonic-log / --log path that contains
-    'gear_sonic' or 'g1_deploy' makes the runner see itself as a running deploy and refuse (safe, but confusing)."""
+def test_sonic_running_does_not_see_itself_or_its_ancestors(monkeypatch):
+    """S7 (fixed): the scripted runner's own command line (and its parent shell's) has gear_sonic / g1_deploy in a --sonic-log path; it
+    must not count as a running deploy. By pid, not by name: a real deploy with the same words still counts."""
     import subprocess as sp
-    own = "99 python3 getup_scripted.py --traj t.npz run --sonic-log /home/u/gear_sonic_deploy/sonic.log"
-    monkeypatch.setattr(sp, "run", lambda *a, **k: _Run(own + "\n"))
-    assert g.sonic_running() is True             # documents the false positive (fails closed)
+    me = os.getpid()
+    parent = os.getppid()
+    own = f"{me} python3 getup_scripted.py --traj t.npz run --sonic-log /home/u/gear_sonic_deploy/sonic.log"
+    shell = f"{parent} bash -c python3 getup_scripted.py run --sonic-log /home/u/gear_sonic_deploy/sonic.log"
+    monkeypatch.setattr(sp, "run", lambda *a, **k: _Run(own + "\n" + shell + "\n"))
+    assert g.sonic_running() is False
+    other = "4242 /home/u/gear_sonic_deploy/target/release/g1_deploy_onnx_ref --input-type zmq_manager real"
+    monkeypatch.setattr(sp, "run", lambda *a, **k: _Run(own + "\n" + other + "\n"))
+    assert g.sonic_running() is True
 
 
 def test_late_sonic_after_takeback_means_at_most_a_short_overlap_then_release(slay, tmp_path):
@@ -79,8 +85,8 @@ def test_late_sonic_after_takeback_means_at_most_a_short_overlap_then_release(sl
 
 
 def test_after_release_the_runner_is_silent_whatever_happens(slay, tmp_path):
-    """RELEASED is terminal: if SONIC stops or the robot falls after its first command, nobody commands the robot (no watchdog,
-    no take-back, no damping). Defined behaviour, but it relies on SONIC and the frame (SWITCH_REVIEW should-fix S5)."""
+    """RELEASED is terminal for COMMANDS: if the robot falls after SONIC's first command the runner sends nothing (not even damping).
+    Since S2 it is no longer blind: the fall is an alarm (exit 5), see test_post_release.py."""
     fell = quat_pitch(80.0)
     a = standing(0, 6.0)
     b = standing(6.0, 6.0)
@@ -90,7 +96,7 @@ def test_after_release_the_runner_is_silent_whatever_happens(slay, tmp_path):
     r, link, code = srun(tr, slay, make_traj(), handover=True, gate_file=str(tmp_path / "gate"), starter=FakeStarter())
     rel = [t for t, m in r.events if "RELEASED" in m][0]
     assert rel < 6.0 and not [t for t, _c in link.published if t > rel + 1e-9]
-    assert r.fault is None and code == 0         # a fall after release is not even a fault in the runner
+    assert r.fault == "post_release_fall" and code == 5 and r.sent_after_release == 0
 
 
 # ----------------------------------------------------------------------------------------------- (b) the gate is the same everywhere
@@ -108,25 +114,27 @@ def _hc():
 
 
 def test_gate_values_runner_layout_harness_docs_agree(slay):
+    """ONE source (gate_spec.GATE): runner defaults, both layouts, the harness thresholds and the generated docs tables agree."""
+    import gate_spec as gsp
+    G = gsp.GATE
     d = g.DoneCfg()
     hc = _hc()
     th = hc.THRESH
-    for cfg in (d, slay.done):
-        assert (cfg.tilt_deg, cfg.gyro_rad_s, cfg.dq_legs_rad_s, cfg.dq_arms_rad_s, cfg.height_m, cfg.leg_err_rad, cfg.hold_s) == \
-            (3.0, 0.25, 0.3, 0.6, 0.70, 0.15, 0.5)
-    assert (th["tilt_deg_max"], th["gyro_max"], th["dq_max"], th["dq_max_arms"], th["height_min"], th["leg_err_max"], th["hold_s"]) == \
-        (3.0, 0.25, 0.3, 0.6, 0.70, 0.15, 0.5)
-    assert d.dq_lowpass == 0.2                    # handover_common.FinishedCheck: EMA 0.2 per 50 Hz update
-    txt = PROTOCOL.read_text()
-    row = {k: next(ln for ln in txt.splitlines() if ln.startswith("| " + k)) for k in
-           ("IMU tilt", "gyro norm", "largest joint speed", "pelvis height", "largest leg joint")}
-    assert "<= 3 deg" in row["IMU tilt"] and "<= 0.25 rad/s" in row["gyro norm"]
-    assert "<= 0.3" in row["largest joint speed"] and "<= 0.6" in row["largest joint speed"]
-    assert ">= 0.70 m" in row["pelvis height"] and "<= 0.15 rad" in row["largest leg joint"]
-    plan = PLAN.read_text()
-    assert "tilt\n<= 3 deg" in plan or "tilt <= 3 deg" in plan
-    for s in ("0.25 rad/s", "0.3 rad/s", "0.6 rad/s", "0.70 m", "0.15 rad"):
-        assert s in plan or s.replace(" rad/s", "") in plan, s
+    lay2 = g.load_layout(RUNNER_DIR / "layout_standup_g1.yaml")
+    want = (G.tilt_deg, G.gyro_rad_s, G.dq_legs_rad_s, G.dq_arms_rad_s, G.height_m, G.leg_err_rad, G.waist_err_rad, G.arm_err_rad, G.hold_s)
+    assert want == (3.0, 0.25, 0.3, 0.6, 0.70, 0.15, 0.15, 0.30, 0.5)
+    for cfg in (d, slay.done, lay2.done):
+        assert (cfg.tilt_deg, cfg.gyro_rad_s, cfg.dq_legs_rad_s, cfg.dq_arms_rad_s, cfg.height_m, cfg.leg_err_rad, cfg.waist_err_rad,
+                cfg.arm_err_rad, cfg.hold_s) == want
+        assert cfg.dq_lowpass == G.dq_lowpass == 0.2
+    assert (th["tilt_deg_max"], th["gyro_max"], th["dq_max"], th["dq_max_arms"], th["height_min"], th["leg_err_max"], th["waist_err_max"],
+            th["arm_err_max"], th["hold_s"]) == want
+    for rel in gsp.DOCS:                      # the docs tables ARE the generated text
+        assert gsp.docs_block(STANDUP / rel) == gsp.markdown_table(), rel + ": run gate_spec.py --update-docs"
+    # the tolerance rule stated in gate_spec: dq limit x the shortest ramp
+    assert G.leg_err_rad == pytest.approx(G.dq_legs_rad_s * gsp.RAMP_S_MIN) == pytest.approx(G.waist_err_rad)
+    assert G.arm_err_rad == pytest.approx(G.dq_arms_rad_s * gsp.RAMP_S_MIN)
+    assert G.leg_err_rad < 1.0 and G.waist_err_rad < 1.0 and G.arm_err_rad < 1.0      # inside the deploy's own 1 rad refusal
 
 
 def test_tilt_height_and_check_agree_numerically_runner_vs_harness(slay):
@@ -138,8 +146,8 @@ def test_tilt_height_and_check_agree_numerically_runner_vs_harness(slay):
         q = g.SONIC_DEFAULT.copy()
         q[:12] += rng.uniform(-0.05, 0.05, 12)
         assert abs(g.tilt_deg(quat) - hc.tilt_deg(quat)) < 1e-9
-        # the two FK implementations (runner's own chain vs the repo's link_pose): the height gate at 0.70 m agree within 3 cm near the default pose (SWITCH_REVIEW N3: the runner reads higher, up to 4 cm at +-0.15 rad)
-        assert abs(g.estimate_height(q, quat)[0] - hc.fk_pelvis_height(q, quat)) < 3e-2   # measured (legs +-0.05 rad): runner - harness in [-0.2, +21] mm, +-0.15 rad up to +42 mm
+        # b4 resolved: the harness uses the runner's FK (one implementation; test_fk_truth_mujoco.py: within 7 mm of the true height)
+        assert g.estimate_height(q, quat)[0] == hc.fk_pelvis_height(q, quat)
 
 
 def test_pose_check_constants_of_the_patch_match_the_docs():
@@ -149,19 +157,30 @@ def test_pose_check_constants_of_the_patch_match_the_docs():
     assert "1 rad" in txt and "50 ms" in txt and "20 ms" in txt
 
 
-@pytest.mark.xfail(strict=True, reason="SWITCH_REVIEW S1: the runner's gate checks leg angles only (0.15 rad); arms and waist may be up to "
-                   "1 rad off SONIC's default (the patch's limit) and the gate still opens")
-def test_gate_refuses_arm_far_from_sonic_default(slay, tmp_path):
+@pytest.mark.parametrize("joint, off, opens", [(15, 0.9, False), (15, 0.35, False), (22, -0.35, False), (15, 0.25, True),
+                                              (12, 0.3, False), (14, 0.2, False), (14, 0.10, True), (19, 0.31, False)])
+def test_gate_checks_arm_and_waist_angles(slay, tmp_path, joint, off, opens):
+    """SWITCH_REVIEW S1 (fixed): arm tolerance 0.30 rad, waist 0.15 rad (gate_spec). 0.9 rad is what the patch would still accept."""
     tr = concat(standing(0, 7.0))
-    tr["q"][:, 15] += 0.9               # left shoulder pitch 0.9 rad off SONIC's default: the 0.5 s ramp must move it at 1.8 rad/s
+    tr["q"][:, joint] += off
     r, link, code = srun(tr, slay, make_traj(), handover=True, gate_file=str(tmp_path / "gate"), starter=FakeStarter())
-    assert r.gate_t is None
+    assert (r.gate_t is not None) == opens, (joint, off, r.done_det.last)
+    if not opens:
+        assert not (tmp_path / "gate").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="SWITCH_REVIEW N2: HandoverCfg.sonic_wait_s is 0.08 s from our last command; PROTOCOL.md section 4 "
-                   "says 0.1 s after the gate (ROBOT_TEST_PLAN says 80 ms)")
+def test_gate_blocking_message_names_the_arm(slay):
+    import gate_spec as gsp
+    v = {"tilt": 1.0, "gyro": 0.0, "dq_legs": 0.0, "dq_arms": 0.0, "height": 0.75, "leg_err": 0.0, "waist_err": 0.0, "arm_err": 0.5}
+    assert gsp.blocking(slay.done.spec(), v) == ["arm_err 0.500"]
+
+
 def test_silence_limit_matches_protocol_text():
-    assert g.HandoverCfg().sonic_wait_s == pytest.approx(0.1)
+    """b3 resolved: 0.08 s from the runner's LAST command (= 60 ms after the touch). Not 0.1 s: measured from the touch that is 0.12 s of
+    silence, longer than the 0.1 s the simulator holds a last command (gate_spec.py)."""
+    assert g.HandoverCfg().sonic_wait_s == pytest.approx(0.08)
+    txt = PROTOCOL.read_text()
+    assert "80 ms after the runner's LAST command" in txt and "gate + 0.1 s" not in txt
 
 
 # ----------------------------------------------------------------------------------------------- (c) timing budget
@@ -199,9 +218,24 @@ def test_trajectory_hashes_match_the_layout_pin_and_docs():
     assert sha("getup_v8.npz") == "d37309ee7e652f95364973d8f3416780bdf9d14b4ba718eea9d2eb2b688a3296"
     txt = (SCRIPTED / "README.md").read_text() + (RUNNER_DIR / "layout_scripted_g1.yaml").read_text()
     assert pin in txt
-    gu = SCRIPTED / "traj" / "getup.npz"
-    if gu.exists():                                 # on Ramszesz getup.npz is v9; in this import it is absent
-        assert sha("getup.npz") == pin
+    assert not (SCRIPTED / "traj" / "getup.npz").exists()      # S8: no alias; the one name is getup_v9.npz
+
+
+def test_no_default_or_command_points_at_the_missing_alias_S8():
+    """S8: docs, layout and plugin used `traj/getup.npz`, which does not exist. Any remaining mention must say so (history lines in
+    STATUS/CAMPAIGN/SWITCH_REVIEW are allowed); no code default and no run command may use it, and robot-day commands name getup_v9."""
+    import re
+    plugin = (SCRIPTED / "handover_plugin.py").read_text()
+    assert "traj/getup.npz" not in plugin and "getup_v9.npz" in plugin
+    assert "getup_v8.npz" not in (RUNNER_DIR / "getup_scripted.py").read_text()
+    for f in (SCRIPTED / "SCRIPTED_README_FOR_ROBOT_DAY.md",):
+        for line in f.read_text().splitlines():
+            if "python3" in line and "--traj" in line:
+                assert "getup_v9.npz" in line and "getup_runner_scripted" not in line, line
+    for f in (STANDUP / "README.md", RUNNER_DIR / "ROBOT_TEST_PLAN.md", RUNNER_DIR / "layout_scripted_g1.yaml", SCRIPTED / "README.md"):
+        for line in f.read_text().splitlines():
+            if re.search(r"(?<!_v\d)getup\.npz", line) and not re.search(r"no `?(traj/)?getup\.npz|alias", line):
+                pytest.fail(f"{f.name}: {line}")
 
 
 def test_runner_refuses_other_trajectory_hash(tmp_path):

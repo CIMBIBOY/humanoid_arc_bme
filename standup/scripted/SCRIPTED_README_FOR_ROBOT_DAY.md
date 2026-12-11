@@ -1,7 +1,7 @@
 # Scripted get-up on robot day (2026-12-12): one page
 
 Nothing here has run on a robot. Everything below was measured in simulation (MuJoCo; see README.md for the numbers).
-**Plan changed on 2026-12-11 09:20: use v8 (`traj/getup_v8.npz` = getup.npz). v8 = v7 with the knees tucked fully
+**Plan changed on 2026-12-11 09:20: use v8 (`traj/getup_v8.npz`), SUPERSEDED at 11:23 by v9 (`traj/getup_v9.npz`, the only file the runner accepts; there is no `getup.npz` alias). v8 = v7 with the knees tucked fully
 (2.88) and the ankles flexed (-0.6/-0.87) already at 8.6-10.5 s, so the feet are closer under the hips before the push.
 Isaac Sim (real harness, patched SONIC deploy, gate, 10 s idle), from lying on the back: 10/10 stood; hand-over 7 PASS,
 1 fell 6.5 s after SONIC's start while the simulation ran slower than real time (harness marks it INVALID), 2 the deploy
@@ -12,7 +12,7 @@ the 5 failures fell back in the push (heavier torso with weaker PD), the retry d
 and the player damped the robot on the floor. A forced abort during the rise (pelvis 0.42 m) dropped the robot into a
 squat at up to 1.1 m/s, then it tipped over: the catch person matters most in the rise.** **With the robot-side runner itself (runner/getup_scripted.py, its gate and ZMQ start sender) in Isaac, randomised:
 8/10 stood and handed over (gate -> SONIC in 0.02-0.04 s); 2 push failures were damped on the floor by the runner's
-110 deg floor tilt limit.** **11:23: v9 (`traj/getup_v9.npz`, = getup.npz, sha256 8000e3d2...) = v8 with the retry firing on a curled fall
+110 deg floor tilt limit.** **11:23: v9 (`traj/getup_v9.npz`, sha256 8000e3d2...) = v8 with the retry firing on a curled fall
 (threshold 0.0): in Isaac it rescued 4 of v8's 5 failed conditions and stood 18/20 on fresh conditions; MuJoCo 184/200 as
 v8. The runner layout still pins v8 until the runner agent updates the hash, and the runner's 110 deg floor tilt limit
 damps before a retry can happen. Abort at 20 s (near standing) = the robot sits down and falls onto its back within
@@ -24,8 +24,8 @@ in place of the ONNX policy.
 ## Files and environment
 
 - Folder: `standup_overnight/scripted/`. Copy the whole folder to the robot laptop.
-- Trajectory: `traj/getup_v8.npz` (22.5 s, then it holds the SONIC default pose with the balancer; = getup.npz).
-- Runner: `getup_runner_scripted.py` with `layout_scripted_g1.yaml`.
+- Trajectory: `traj/getup_v9.npz` (22.5 s, then it holds the SONIC default pose with the balancer).
+- Runner (run from `runner/`; the old scripted/getup_runner_scripted.py is superseded): `getup_scripted.py` with `layout_scripted_g1.yaml`.
 - Python: the same environment as `runner/getup_runner.py` (numpy, pyyaml, the unitree DDS binding). No ONNX is needed.
 
 ## Floor: the pads/mat requirement
@@ -50,22 +50,22 @@ in place of the ONNX policy.
 ## Commands, in this order (stop at the first that fails)
 
 ```
-cd standup_overnight/scripted
+cd standup/runner      # the layout is here; the recorded replay logs are in ../scripted/logs
 # 1. file check, no robot: must print "check: trajectory loaded and inside the joint ranges"
-python3 getup_runner_scripted.py --traj traj/getup_v8.npz check --layout layout_scripted_g1.yaml
+python3 getup_scripted.py --traj ../scripted/traj/getup_v9.npz check --layout layout_scripted_g1.yaml
 # 2. replay, no robot: a recorded simulated run through the runner. Expect POLICY -> HOLD_FOR_SONIC and exit 0.
 #    With a key at 5 s: expect "-> DAMP (key; robot lying ...)"
-python3 getup_runner_scripted.py --traj traj/getup_v8.npz replay --layout layout_scripted_g1.yaml --replay logs/sim_v8_trial0.npz
-python3 getup_runner_scripted.py --traj traj/getup_v8.npz replay --layout layout_scripted_g1.yaml --replay logs/sim_v8_trial0.npz --keys 5.0:x
+python3 getup_scripted.py --traj ../scripted/traj/getup_v9.npz replay --layout layout_scripted_g1.yaml --replay ../scripted/logs/sim_v8_trial0.npz
+python3 getup_scripted.py --traj ../scripted/traj/getup_v9.npz replay --layout layout_scripted_g1.yaml --replay ../scripted/logs/sim_v8_trial0.npz --keys 5.0:x
 # 3. robot lying on its back, READ ONLY (no publisher): the precheck must pass
-python3 getup_runner_scripted.py --traj traj/getup_v8.npz dry-run --layout layout_scripted_g1.yaml --iface eth0 --seconds 20
+python3 getup_scripted.py --traj ../scripted/traj/getup_v9.npz dry-run --layout layout_scripted_g1.yaml --iface eth0 --seconds 20
 # 4. robot: gains ramp on the lying robot, then freeze; 'd' ends
-python3 getup_runner_scripted.py --traj traj/getup_v8.npz run --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd --ramp-only
+python3 getup_scripted.py --traj ../scripted/traj/getup_v9.npz run --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd --ramp-only
 # 5. robot: full get-up, NO hand-over (the balancer keeps holding; operator stop/d per ROBOT_TEST_PLAN)
-python3 getup_runner_scripted.py --traj traj/getup_v8.npz run --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd --no-handover
+python3 getup_scripted.py --traj ../scripted/traj/getup_v9.npz run --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd --no-handover
 # 6. robot: full get-up with hand-over to the PATCHED SONIC deploy (handover/PROTOCOL.md: start the deploy with the gate
 #    file first, wait for its "[start-gate] loaded" line)
-python3 getup_runner_scripted.py --traj traj/getup_v8.npz run --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd \
+python3 getup_scripted.py --traj ../scripted/traj/getup_v9.npz run --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd \
     --sonic-gate-file $GATE --sonic-log $SONIC_LOG
 ```
 
