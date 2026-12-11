@@ -75,3 +75,25 @@ def test_speed_is_measured_from_successive_poses():
         loc.x = (t - 1.0) * 0.2
         f = hub.frame(t, state())
     assert abs(f.base_speed - 0.2) < 0.03
+
+
+def test_base_speed_reads_a_standing_robot_with_pose_noise_as_still_and_a_walk_at_its_speed():
+    """s8_a2 (Isaac, SONIC standing): pose noise differenced over 0.05 s read 0.04-0.30 m/s and the Fetch search never saw the base still."""
+    import collections
+    import random
+    from types import SimpleNamespace as NS
+
+    from humanoid_arc_bme.onboard.sensors.hub import SensorHub
+
+    def run(vx, n=150, noise=0.005):
+        hub = object.__new__(SensorHub)
+        hub._poses, hub._speed = collections.deque(), 0.0
+        rnd, out = random.Random(1), []
+        for k in range(n):                                    # 50 Hz localizer
+            t = 0.02 * k
+            pose = NS(position=(vx * t + rnd.uniform(-noise, noise), rnd.uniform(-noise, noise), 0.0))
+            out.append(hub._measure_speed(NS(healthy=True, stamp=t, pose=pose)))
+        return out
+
+    assert max(run(0.0)[60:]) < 0.015                          # still: below the 0.03 m/s thresholds with margin
+    assert all(abs(v - 0.3) < 0.02 for v in run(0.3)[60:])    # the minimum walking speed reads as itself
