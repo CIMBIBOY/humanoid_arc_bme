@@ -7,9 +7,10 @@ import pytest
 
 from humanoid_arc_bme.onboard.g1_layout import MOTOR_JOINTS
 from humanoid_arc_bme.onboard.manipulation.kinematics import G1ArmKinematics
-from humanoid_arc_bme.onboard.nav.footprint_guard import (DepthPoints, FootprintConfig, FootprintGuard, GuardWorker, arm_points,
-                                                         leg_points, link_pose, self_mask)
+from humanoid_arc_bme.onboard.nav.footprint_guard import DepthPoints, FootprintConfig, FootprintGuard, GuardWorker
+from humanoid_arc_bme.onboard.sensors.own_body import link_poses
 from humanoid_arc_bme.onboard.sensors.self_model import waist_correct
+from tests.onboard._body_cloud import shapes, surface_points
 
 STAND = {n: 0.0 for n in MOTOR_JOINTS}
 
@@ -59,15 +60,17 @@ def read(points, **kw):
 
 
 def test_leg_kinematics_stand_pose_and_matches_arm_chain():
+    P = link_poses(STAND)
     for side, sign in (("left", 1.0), ("right", -1.0)):
-        p = link_pose(f"{side}_ankle_roll_link", STAND)[1]
+        p = P[f"{side}_ankle_roll_link"][1]
         assert -0.85 < p[2] < -0.65 and sign * p[1] > 0.03 and abs(p[0]) < 0.1
         k = G1ArmKinematics(side, use_waist=True, margin_rad=0.0)
         rot, tool, _, _ = k._chain(np.zeros(10))
-        wrist = link_pose(f"{side}_wrist_yaw_link", STAND)[1]
-        assert np.linalg.norm(tool - rot @ np.array([0.10, 0.0, 0.0]) - wrist) < 1e-6
+        wrist = P[f"{side}_wrist_yaw_link"][1]
+        # the arm chain measures from the URDF root, 0.044 m below the pelvis link (imu_joint): a constant offset
+        assert np.linalg.norm(tool - rot @ np.array([0.10, 0.0, 0.0]) - wrist - (-0.0039635, 0.0, 0.044)) < 1e-6
     bent = dict(STAND, left_hip_pitch_joint=-0.6)
-    assert link_pose("left_ankle_roll_link", bent)[1][0] > link_pose("left_ankle_roll_link", STAND)[1][0] + 0.2
+    assert link_poses(bent)["left_ankle_roll_link"][1][0] > P["left_ankle_roll_link"][1][0] + 0.2
 
 
 def test_low_box_at_the_feet_is_seen_with_horizontal_distance():
@@ -85,13 +88,10 @@ def test_floor_offsets_are_not_obstacles_but_a_platform_is():
 
 
 def test_own_arms_and_legs_are_masked_but_a_box_beyond_them_is_not():
-    own = np.vstack([leg_points(STAND, 0.78), arm_points(STAND, 0.78)])
-    own = np.repeat(own, 5, axis=0) + np.random.default_rng(1).normal(0, 0.01, (len(own) * 5, 3))
+    own = surface_points(shapes(STAND)[1], 6000, inside=0.9, seed=1)
     own = own[own[:, 2] > 0.07]
     assert math.isinf(read(np.vstack([floor(), own])))
     assert 0.64 <= read(np.vstack([floor(), own, box(0.7)])) <= 0.76
-    mask, ok = self_mask(own, STAND, FootprintConfig())
-    assert ok and mask.mean() > 0.97
 
 
 @pytest.mark.parametrize("joint,angle", [("waist_yaw_joint", 0.35), ("waist_pitch_joint", -0.1), ("waist_pitch_joint", 0.1)])

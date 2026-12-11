@@ -159,11 +159,15 @@ def test_low1_stopdist_needs_an_explicit_table():
 
 
 # ------------------------------------------------------------------------------------------------------------------- MEDIUM-4
-def test_medium4_self_box_is_not_applied_in_approach_mode():
-    from tests.onboard.test_r22_nav import SELF_BOX, Box, _cells, _run
-    edge = [Box(0.30, 0.42, -0.30, 0.30, 0.75, z0=0.70)]                         # a table edge 0.7-0.75 m high, 0.30 m ahead
-    o, r = _run(edge, costmap_min_obstacle_z_m=0.12, camera_self_box=SELF_BOX)
-    assert _cells(r) is None                                                      # walking: masked (the documented trade-off)
+def test_medium4_own_body_does_not_hide_the_table_edge_in_approach_mode():
+    from humanoid_arc_bme.onboard.sensors.own_body import OwnBody
+    from tests.onboard.test_r22_nav import Box, _cells, _run, _sonic_hanging
+    tr = OwnBody().tracker()
+    tr.update(_sonic_hanging(), 0.78, 0.0)
+    body = tr.update(_sonic_hanging(), 0.78, 0.1)
+    edge = [Box(0.30, 0.42, -0.30, 0.30, 0.75, z0=0.70)]                         # a table edge 0.7-0.75 m high, 0.30 m ahead, across both hands' height
+    o, r = _run(edge, costmap_min_obstacle_z_m=0.12, self_body=body)
+    assert _cells(r) is not None                                                  # walking: the edge between the hands is still an obstacle
     import dataclasses
     from tests.onboard.test_r22_nav import DK, DM, DOWN, noisy, render
     from humanoid_arc_bme.onboard.pipeline.interfaces import DepthFrame
@@ -171,14 +175,13 @@ def test_medium4_self_box_is_not_applied_in_approach_mode():
     from humanoid_arc_bme.onboard.stack import default_runner_config
     from tests.onboard.test_pipeline_runner import tick_in
     rr = PipelineRunner(dataclasses.replace(default_runner_config(), costmap_corridor="footprint", costmap_floor_relative=True,
-                                            near_body_min_z_m=0.12, near_fresh_radius_m=0.6, costmap_min_obstacle_z_m=0.12,
-                                            camera_self_box=SELF_BOX))
+                                            near_body_min_z_m=0.12, near_fresh_radius_m=0.6, costmap_min_obstacle_z_m=0.12))
     rr.set_approach(True)
     o = None
     for i in range(12):
         t = i * 0.1
         fd = DepthFrame(t, noisy(render(DOWN, edge), i), DK, DM)
-        o = rr.tick(tick_in(t, None, cmd=(0.05, 0.0, 0.0), down=fd))
+        o = rr.tick(dataclasses.replace(tick_in(t, None, cmd=(0.05, 0.0, 0.0), down=fd), self_body=body))
     d = o.clearance.distance_positive
     assert math.isfinite(d) and d < 0.45, d                                       # docking: the edge is SEEN by the approach stop
 

@@ -130,7 +130,8 @@ class SimG1:
         accel = quat_rotate_inv(quat, (vel[:3] - prev) / max(dt, 1e-6) + np.array([0.0, 0.0, 9.81]))   # specific force, as an accelerometer reads
         self.tick += 1
         st = LowState(q[self.i_motor].copy(), dq[self.i_motor].copy(), tau[self.i_motor].copy(), quat.copy(), gyro, accel,
-                      (q[self.i_hand[0]].copy(), q[self.i_hand[1]].copy()), self.tick, now)
+                      (q[self.i_hand[0]].copy(), q[self.i_hand[1]].copy()), self.tick, now,
+                      (tau[self.i_hand[0]].copy(), tau[self.i_hand[1]].copy()))
         return st, SimState(lin_b, pos.copy(), now)
 
     # ------------------------------------------------------------------ ground truth (scoring only, never fed to the stack)

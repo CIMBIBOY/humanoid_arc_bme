@@ -161,12 +161,10 @@ class RobotSession:
         cfg.update({"pelvis_height_m": over["pelvis_height_m"], "camera": {**cfg["camera"], **over["camera"]}, "lidar": {**cfg.get("lidar", {}), **over["lidar"]}})
         if not lidar:
             cfg["lidar"]["enabled"] = False                            # else build_autonomy falls back to the robot's ROS LivoxSource
-        self_r = float(mounts.raw.get("self_view_radius_m", {}).get("sim", 0.0))     # the robot's own feet and hands, for camera and lidar alike
-        cfg["runner"] = {**cfg.get("runner", {}), "camera_self_radius_m": self_r, **({"lidar_self_radius_m": self_r} if self_r > 0 else {})}
         self.cfg = cfg
         camera = _Source(lambda: (rig.rgb("d435"), rig.depth("d435")))
         lidar_src = _Source(rig.lidar_frame) if lidar else None
-        hands = _Source(lambda: None if sim.state is None else (tuple(map(float, sim.state.hands_q[0])), tuple(map(float, sim.state.hands_q[1]))))
+        hands = _HandFeed(sim)
         self.loop = build_autonomy(self.rt, cfg, controller=None, camera=camera, lidar=lidar_src, localizer=self.localizer, hands=hands,
                                    semantics=semantics, arm=build_arm() if arm_tasks else None)
         self.loop.clock = clock
@@ -221,3 +219,18 @@ class _Source:
 
     def __init__(self, fn):
         self.latest = fn
+
+
+class _HandFeed:
+    """The simulated Dex3 hand feed (onboard/sensors/hub.HandFeed): joint positions and measured joint torque, as the robot's HandState_ gives them."""
+
+    def __init__(self, sim):
+        self.sim = sim
+
+    def latest(self):
+        st = self.sim.state
+        return None if st is None else (tuple(map(float, st.hands_q[0])), tuple(map(float, st.hands_q[1])))
+
+    def latest_tau(self):
+        st = self.sim.state
+        return None if st is None else (tuple(map(float, st.hands_tau[0])), tuple(map(float, st.hands_tau[1])))

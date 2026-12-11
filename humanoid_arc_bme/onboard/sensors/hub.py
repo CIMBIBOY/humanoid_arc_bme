@@ -19,6 +19,9 @@ class HandFeed(Protocol):
     def latest(self) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
         """(left 7, right 7) Dex3 joint positions in g1_layout order, or None."""
 
+    def latest_tau(self) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
+        """OPTIONAL: (left 7, right 7) measured Dex3 joint torque in N m (rt/dex3/{side}/state HandState_.motor_state[i].tau_est), or None."""
+
 
 def roll_pitch(quat) -> tuple[float, float]:
     """Roll and pitch (rad) of a unit quaternion (w, x, y, z): the attitude the gravity alignment needs."""
@@ -77,5 +80,6 @@ class SensorHub:
         est = self.localizer.estimate(now) if self.localizer is not None else None
         roll, pitch = roll_pitch(state.imu.quat)
         lidar = self.lidar.latest() if self.lidar is not None else None
+        tau_fn = getattr(self.hands, "latest_tau", None)                    # optional: a feed that reports no torque leaves hand_tau None
         return SensorFrame(now, depth, rgb, lidar, est, roll, pitch, self._joints(state), self._measure_speed(est), safe,
-                           joints_stamp=float(state.stamp), yaw_rate=self._yaw_rate(state))   # NB same clock as `now` assumed (checked in stack._camera_in_body)
+                           joints_stamp=float(state.stamp), yaw_rate=self._yaw_rate(state), hand_tau=None if tau_fn is None else tau_fn())   # NB same clock as `now` assumed (checked in stack._camera_in_body)

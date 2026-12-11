@@ -47,6 +47,7 @@ class LowState:
     hands_q: tuple = (np.zeros(N_HAND), np.zeros(N_HAND))
     tick: int = 0
     stamp: float = 0.0                     # simulation time, seconds
+    hands_tau: tuple = (np.zeros(N_HAND), np.zeros(N_HAND))    # (left 7, right 7) measured Dex3 joint torque, N m: HandState_.motor_state[i].tau_est
 
 
 @dataclass

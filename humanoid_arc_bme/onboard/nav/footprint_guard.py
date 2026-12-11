@@ -4,8 +4,8 @@ Why (robot, 2026-12): the lidar-only guard (nav/lidar_distance.py) stopped for p
 drops everything lower than z_min 0.2 m and closer than min_range 0.4 m (that blind radius stood in for a self filter), and the inverted
 head lidar cannot see the floor closer than about 0.8 m at all. This source:
 * fuses the lidar scan with the DOWN depth camera (which sees the floor near the feet);
-* removes returns near the robot's own body, computed from the MEASURED joints (legs by URDF forward kinematics, arms by
-  sensors/self_model.arm_points), instead of blinding a 0.4 m radius;
+* removes returns on the robot's own body (sensors/own_body: link capsules from the MEASURED joints, grown by speed x latency, plus a held
+  object), instead of blinding a 0.4 m radius;
 * levels the points with the IMU roll / pitch and measures heights from the floor actually seen;
 * reports the HORIZONTAL distance along the travel direction (x forward from the body origin; height never enters the distance), the
   same meaning as LidarDistance, so the existing ObstacleStage thresholds keep their meaning;
@@ -28,18 +28,14 @@ from __future__ import annotations
 import math
 import threading
 import time
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from functools import lru_cache
 
 import numpy as np
 
-from ..g1_layout import LEFT_LEG_JOINTS, RIGHT_LEG_JOINTS, WAIST_JOINTS
-from ..manipulation.kinematics import DEFAULT_URDF
+from ..g1_layout import WAIST_JOINTS
 from ..pipeline.perception.ground import gravity_align
-from ..sensors.self_model import arm_points, waist_correct
-
-_PREFIX = "g1_29dof_with_hand_rev_1_0_"
+from ..sensors.own_body import BODY_JOINTS, OwnBody, shared
+from ..sensors.self_model import waist_correct
 
 
 @dataclass(frozen=True)
@@ -50,9 +46,6 @@ class FootprintConfig:
     max_range: float = 3.0
     cell_m: float = 0.05              # horizontal cell; a cell is an obstacle with >= cell_min_points returns
     cell_min_points: int = 3
-    leg_radius: float = 0.11          # m around the leg skeleton (thigh, shin, foot)
-    arm_radius: float = 0.12          # m around the arm skeleton incl. the hand (Dex3 reaches ~0.16 m)
-    core_radius: float = 0.18         # m: vertical cylinder around the body axis (torso, pelvis)
     pelvis_height_m: float = 0.78
     floor_window_m: float = 0.15      # points this close to z = 0 (levelled) vote for the floor height
     floor_clamp_m: float = 0.04       # the floor correction is limited: a platform must never become "the floor"
@@ -65,92 +58,6 @@ class FootprintConfig:
     forget_m: float = 4.0             # cells this far from the robot are dropped
     pose_jump_m: float = 0.2          # a larger step between two updates: localisation jumped
     pose_jump_rad: float = 0.25       # the same for the heading
-
-
-# ------------------------------------------------------------------ own body
-@lru_cache(maxsize=1)
-def _urdf_chains(path: str = str(DEFAULT_URDF)) -> dict:
-    """child link -> (parent link, joint name, kind, origin xyz, origin rotation, axis)."""
-    out = {}
-    for j in ET.parse(path).getroot().findall("joint"):
-        o, a = j.find("origin"), j.find("axis")
-        xyz = np.array([float(v) for v in (o.get("xyz", "0 0 0") if o is not None else "0 0 0").split()])
-        r, p, y = (float(v) for v in (o.get("rpy", "0 0 0") if o is not None else "0 0 0").split())
-        cr, sr, cp, sp, cy, sy = math.cos(r), math.sin(r), math.cos(p), math.sin(p), math.cos(y), math.sin(y)
-        R = np.array([[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
-                      [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
-                      [-sp, cp * sr, cp * cr]])
-        axis = np.array([float(v) for v in (a.get("xyz") if a is not None else "1 0 0").split()])
-        out[j.find("child").get("link")] = (j.find("parent").get("link"), j.get("name"), j.get("type"), xyz, R, axis)
-    return out
-
-
-def link_pose(link: str, joints: dict) -> tuple[np.ndarray, np.ndarray]:
-    """(rotation, position) of a URDF link in the pelvis frame for the measured joints."""
-    chains, path, cur = _urdf_chains(), [], _PREFIX + link
-    while cur in chains:
-        path.append(chains[cur])
-        cur = chains[cur][0]
-    R, t = np.eye(3), np.zeros(3)
-    for _parent, name, kind, xyz, Ro, axis in reversed(path):
-        t = t + R @ xyz
-        R = R @ Ro
-        if kind != "fixed":
-            q = float(joints.get(name, 0.0))
-            x, y, z = axis / np.linalg.norm(axis)
-            c, s = math.cos(q), math.sin(q)
-            R = R @ np.array([[c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s],
-                              [y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s],
-                              [z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c)]])
-    return R, t
-
-
-def _segment(a: np.ndarray, b: np.ndarray, step: float = 0.04) -> list:
-    n = max(1, int(math.ceil(float(np.linalg.norm(b - a)) / step)))
-    return [a + (b - a) * (i / n) for i in range(n + 1)]
-
-
-def leg_points(joints: dict | None, pelvis_height_m: float) -> np.ndarray:
-    """Skeleton points of both legs and feet in the ground-referenced body frame; empty (0, 3) when leg joints are missing."""
-    if not joints or any(n not in joints for n in LEFT_LEG_JOINTS + RIGHT_LEG_JOINTS):
-        return np.zeros((0, 3))
-    out: list = []
-    for side in ("left", "right"):
-        hip = link_pose(f"{side}_hip_yaw_link", joints)[1]
-        knee = link_pose(f"{side}_knee_link", joints)[1]
-        Ra, ankle = link_pose(f"{side}_ankle_roll_link", joints)
-        start = link_pose(f"{side}_hip_pitch_link", joints)[1]
-        for a, b in ((start, hip), (hip, knee), (knee, ankle)):
-            out += _segment(a, b)
-        heel, toe = ankle + Ra @ np.array([-0.05, 0.0, -0.03]), ankle + Ra @ np.array([0.13, 0.0, -0.03])
-        out += _segment(heel, toe)
-    p = np.asarray(out, float)
-    p[:, 2] += float(pelvis_height_m)
-    return p
-
-
-def _near_any(points: np.ndarray, skeleton: np.ndarray, radius: float) -> np.ndarray:
-    """Boolean mask: point within `radius` of any skeleton point. Chunked; a bounding box first keeps it cheap."""
-    near = np.zeros(len(points), dtype=bool)
-    if len(points) == 0 or len(skeleton) == 0:
-        return near
-    lo, hi = skeleton.min(axis=0) - radius, skeleton.max(axis=0) + radius
-    idx = np.nonzero(np.all((points >= lo) & (points <= hi), axis=1))[0]
-    for s in range(0, len(idx), 2000):
-        k = idx[s:s + 2000]
-        d2 = ((points[k, None, :] - skeleton[None, :, :]) ** 2).sum(axis=2).min(axis=1)
-        near[k] = d2 <= radius * radius
-    return near
-
-
-def self_mask(points: np.ndarray, joints: dict | None, cfg: FootprintConfig) -> tuple[np.ndarray, bool]:
-    """(mask of OWN-BODY returns, whether the joints were usable). `points` are in the body frame, ground referenced, NOT levelled."""
-    legs = leg_points(joints, cfg.pelvis_height_m)
-    arms = arm_points(joints, cfg.pelvis_height_m)
-    if len(legs) == 0 or len(arms) == 0:
-        return np.zeros(len(points), dtype=bool), False
-    core = (np.hypot(points[:, 0], points[:, 1]) <= cfg.core_radius) & (points[:, 2] > 0.5 * cfg.pelvis_height_m)
-    return core | _near_any(points, legs, cfg.leg_radius) | _near_any(points, arms, cfg.arm_radius), True
 
 
 # ------------------------------------------------------------------ obstacle cells and distance
@@ -209,7 +116,7 @@ class FootprintGuard:
     """
 
     def __init__(self, lidar, depth=None, joints_fn=None, attitude_fn=None, pose_fn=None, cfg: FootprintConfig = FootprintConfig(),
-                 clock=time.monotonic):
+                 clock=time.monotonic, body: OwnBody | None = None):
         if lidar is None or joints_fn is None or attitude_fn is None:
             raise ValueError("FootprintGuard needs a lidar, joints_fn and attitude_fn")
         if cfg.require_depth and depth is None:
@@ -218,6 +125,7 @@ class FootprintGuard:
             raise ValueError("the obstacle memory needs pose_fn (or set memory=False and accept that low objects vanish when close)")
         self.lidar, self.depth, self.cfg, self.clock = lidar, depth, cfg, clock
         self.joints_fn, self.attitude_fn, self.pose_fn = joints_fn, attitude_fn, pose_fn
+        self._body = (shared() if body is None else body).tracker()    # own-body mask; the shared body carries the held object
         self._lock = threading.Lock()                   # update() (worker) against clear_memory() (operator)
         self.generation = 0                             # bumped by clear_memory: older results are void
         self._key: tuple | None = None
@@ -259,8 +167,8 @@ class FootprintGuard:
             frames.append((name, f))
         joints = self.joints_fn()
         att = self.attitude_fn()
-        if not joints or any(n not in joints for n in WAIST_JOINTS + LEFT_LEG_JOINTS + RIGHT_LEG_JOINTS):
-            return self._fail("no joint state")
+        if not joints or any(n not in joints for n in BODY_JOINTS):
+            return self._fail("no joint state: the own body cannot be masked")
         if att is None:
             return self._fail("no attitude")
         pose = None
@@ -279,6 +187,7 @@ class FootprintGuard:
         if key == self._key:
             return
         waist = [float(joints[n]) for n in WAIST_JOINTS]
+        body = self._body.update(joints, c.pelvis_height_m, self.clock())
         clouds, owns, floors, seen_floor = [], [], {}, []
         for name, f in frames:
             p = np.asarray(f.points, float).reshape(-1, 3)
@@ -287,9 +196,7 @@ class FootprintGuard:
                 return self._fail(f"{name}: blind ({len(p)} returns)")
             p = waist_correct(p, waist, c.pelvis_height_m)
             p = p[np.hypot(p[:, 0], p[:, 1]) <= c.max_range + 0.5]
-            own, ok = self_mask(p, joints, c)
-            if not ok:
-                return self._fail("arm joints missing: own body cannot be masked")
+            own = body.mask(p)
             owns.append(p[own])
             p = gravity_align(p[~own], float(att[0]), float(att[1]))
             fz = floor_height(p, c)                                       # per sensor: their mounts are calibrated separately

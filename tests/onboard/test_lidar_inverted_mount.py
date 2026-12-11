@@ -12,11 +12,12 @@ from humanoid_arc_bme.onboard.g1_layout import LEFT_ARM_JOINTS, RIGHT_ARM_JOINTS
 from humanoid_arc_bme.onboard.manipulation import grasp_search as GS
 from humanoid_arc_bme.onboard.paths import CONFIG_DIR
 from humanoid_arc_bme.onboard.pipeline.interfaces import LocalizerEstimate, Pose
-from humanoid_arc_bme.onboard.pipeline.perception.lidar import lidar_clearance, self_points_keep
+from humanoid_arc_bme.onboard.pipeline.perception.lidar import lidar_clearance
 from humanoid_arc_bme.onboard.sensors import mounts as M
 from humanoid_arc_bme.onboard.sensors.lidar_mount_check import MountGate, check_mount, floor_start_m
 from humanoid_arc_bme.onboard.sensors.livox import LivoxSource, lidar_to_body
-from humanoid_arc_bme.onboard.sensors.self_model import arm_points, waist_correct
+from humanoid_arc_bme.onboard.sensors.own_body import OwnBody
+from humanoid_arc_bme.onboard.sensors.self_model import waist_correct
 from humanoid_arc_bme.onboard.skills.door_frames import SensorMount, mounts_from_config, pelvis_from_lidar, torso_in_pelvis
 
 H = 0.78                                   # pelvis height used for the robot (autonomy.yaml)
@@ -226,19 +227,22 @@ def _joints(reach=True):
 
 
 def test_inverted_lidar_sees_the_hand_and_the_arm_mask_removes_only_the_arm():
-    pts = arm_points(_joints(), H)
-    tip = pts[np.argmax(pts[:, 0])]
+    body = OwnBody()
+    tr = body.tracker()
+    tr.update(_joints(), H, 0.0)
+    shapes = tr.update(_joints(), H, 0.1)
+    ends = np.vstack([shapes.a, shapes.b])
+    tip = ends[np.argmax(ends[:, 0] - 100.0 * (ends[:, 2] < 0.3))]                      # the capsule end that reaches farthest forward (not a foot)
     assert tip[0] > 0.3                                                                # the hand reaches forward
     pose = _robot_pose()
     hand_box = (tuple(tip - 0.04), tuple(tip + 0.04))
-    body = lidar_to_body(scan(pose, [hand_box, box_ahead(1.2, 0.3)], d_az=0.5, d_el=0.5), pose).astype(float)
-    near_hand = np.linalg.norm(body - tip, axis=1) < 0.07
+    cloud = lidar_to_body(scan(pose, [hand_box, box_ahead(1.2, 0.3)], d_az=0.5, d_el=0.5), pose).astype(float)
+    near_hand = np.linalg.norm(cloud - tip, axis=1) < 0.07
     assert near_hand.sum() > 3                                                         # the inverted lidar does see the hand
-    keep = self_points_keep(body, pts, 0.10)
+    keep = ~shapes.mask(cloud)
     assert not (keep & near_hand).any()
-    box = (body[:, 0] > 1.15) & (body[:, 2] > 0.1)
+    box = (cloud[:, 0] > 1.15) & (cloud[:, 2] > 0.1)
     assert box.sum() > 3 and keep[box].all()                                           # the obstacle stays
-    assert self_points_keep(body, pts, 0.0).all() and arm_points({}, H).shape == (0, 3)
 
 
 def test_waist_correction_restores_the_floor():
@@ -260,11 +264,11 @@ def test_waist_correction_restores_the_floor():
     assert np.allclose(waist_correct(naive, (0, 0, 0), H), naive)
 
 
-def test_runner_masks_arm_points_and_uses_the_band(monkeypatch):
+def test_runner_config_and_the_robot_yaml_load():
     from humanoid_arc_bme.onboard.pipeline.runner_config import RunnerConfig, _validate_cfg
 
-    _validate_cfg(RunnerConfig(lidar_near_x=(0.95, 1.65), lidar_arm_radius_m=0.1, lidar_waist_correct=True))
-    for bad in (dict(lidar_near_x=(1.0, 0.5)), dict(lidar_arm_radius_m=-0.1), dict(lidar_waist_correct=1)):
+    _validate_cfg(RunnerConfig(lidar_near_x=(0.95, 1.65), lidar_waist_correct=True))
+    for bad in (dict(lidar_near_x=(1.0, 0.5)), dict(lidar_self_radius_m=-0.1), dict(lidar_waist_correct=1)):
         with pytest.raises(ValueError):
             _validate_cfg(RunnerConfig(**bad))
     from humanoid_arc_bme.onboard.runtime.autonomy_main import build_stack, load_config
@@ -275,7 +279,7 @@ def test_runner_masks_arm_points_and_uses_the_band(monkeypatch):
     cfg.pop("door", None)
     st = build_stack(cfg, semantics=NullSemantics())
     rc = st.runner.cfg
-    assert tuple(rc.lidar_near_x) == (0.95, 1.65) and rc.lidar_arm_radius_m == 0.10 and rc.lidar_waist_correct is True
+    assert tuple(rc.lidar_near_x) == (0.95, 1.65) and rc.lidar_waist_correct is True
 
 
 # ------------------------------------------------------------------------------------------------------------------- (4) floor check

@@ -26,6 +26,7 @@ from humanoid_arc_bme.onboard.pipeline.manipulation.grasp_analytic import Analyt
 from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame
 from humanoid_arc_bme.onboard.pipeline.runner import PipelineRunner, RunnerConfig, TickInput
 from humanoid_arc_bme.onboard.pipeline.stubs import NullSemantics
+from humanoid_arc_bme.onboard.sensors.own_body import shared as shared_body
 from humanoid_arc_bme.onboard.task.arm_task import ArmPickPlace, ArmTargets
 from humanoid_arc_bme.onboard.task.executor import ExecutorConfig, TaskExecutor, TaskObservation, TaskStatus
 
@@ -78,6 +79,8 @@ class SensorFrame:
     held: bool = True                    # the operator's HOLD input (hold-to-run); the door skill pauses while it is released
     joints_stamp: float | None = None    # time of that joint state on the frame's clock; None = unknown (not checked for age)
     yaw_rate: float | None = None        # IMU yaw rate (gyro z, rad/s) of a fresh state; None = unknown (the executor's settle gate then uses the pose)
+    hand_tau: tuple | None = None        # ((left 7), (right 7)) measured Dex3 joint torque, N m, g1_layout order (HandState_ tau_est); None = not reported.
+                                         # Input of manipulation/contact.ContactEstimator
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,8 @@ class RobotStack:
         self._safety, self._reasons = "ok", ()
         self._cands: Sequence = ()
         self._last_stamp: float | None = None
+        self.body = shared_body()                       # the robot's own body, one per process (held object included)
+        self._body_tracker = self.body.tracker()
 
     # ---------------------------------------------------------------- perception
     def _perceive(self, f: SensorFrame) -> None:
@@ -205,29 +210,36 @@ class RobotStack:
         limit would otherwise latch `bad_stamp` and keep the robot stopped for good."""
         self.runner.reset()
         self._scene, self._scene_t, self._last_percept, self._cands = (), -math.inf, -math.inf, ()
+        self._body_tracker.reset()
         self._safety, self._reasons = "ok", ()
 
     def _lidar_in_body(self, f: SensorFrame):
-        """(lidar frame, arm self points). With the runner's lidar_waist_correct the points are re-expressed with the measured waist; with
-        lidar_arm_radius_m > 0 the arms' skeleton points go to the runner's self mask. Without joints both are skipped (the old behaviour).
-        A failure of either drops the lidar for this tick (the runner then treats it as missing: fail closed with require_lidar)."""
+        """(lidar frame, own-body shapes). With the runner's lidar_waist_correct the lidar points are re-expressed with the measured waist. The
+        shapes (sensors/own_body: the robot's links from the measured joints, grown by speed x latency, plus the held object) go to the runner,
+        which masks the robot itself from the camera and the lidar with them. Without joints both are skipped (no mask: the guard then sees
+        the robot's own body and stops, never the reverse). A failure of either drops the lidar for this tick (the runner then treats it as
+        missing: fail closed with require_lidar)."""
         rc = getattr(self.runner, "cfg", None)
         lidar = f.lidar
-        want_pts = rc is not None and (getattr(rc, "lidar_arm_radius_m", 0.0) > 0.0 and lidar is not None
-                                       or getattr(rc, "camera_arm_radius_m", 0.0) > 0.0)
-        if rc is None or not f.joints or (lidar is None and not want_pts):
+        if rc is None or not f.joints:
             return lidar, None
         try:
             from humanoid_arc_bme.onboard.g1_layout import WAIST_JOINTS
-            from humanoid_arc_bme.onboard.sensors.self_model import arm_points, waist_correct
+            from humanoid_arc_bme.onboard.sensors.self_model import waist_correct
 
             h = float(getattr(self.executor.cfg, "pelvis_height_m", 0.78))
             if lidar is not None and getattr(rc, "lidar_waist_correct", False) and all(n in f.joints for n in WAIST_JOINTS):
                 lidar = LidarFrame(lidar.stamp, waist_correct(lidar.points, [f.joints[n] for n in WAIST_JOINTS], h), lidar.n_invalid)
-            pts = arm_points(f.joints, h) if want_pts else None
-            return lidar, pts
+            return lidar, self._body_tracker.update(f.joints, h, f.stamp if f.joints_stamp is None else f.joints_stamp)
         except Exception:  # noqa: BLE001
-            return None, None                         # fail closed: no lidar this tick and no camera self mask (stops on the arm at worst)
+            return None, None                         # fail closed: no lidar this tick and no self mask (stops on the robot's own body at worst)
+
+    def set_held_object(self, shape: str, size, hand: str = "right", offset=(0.0, 0.0, 0.0)) -> None:
+        """The robot carries an object: it is part of the body for every guard from now on (sensors/own_body.OwnBody.set_held_object)."""
+        self.body.set_held_object(shape, size, hand, offset)
+
+    def clear_held_object(self) -> None:
+        self.body.clear_held_object()
 
     def _camera_in_body(self, f: SensorFrame) -> DepthFrame | None:
         """The down depth frame with its pose re-expressed with the MEASURED waist (the camera is rigid with the torso; cam_to_body is for the

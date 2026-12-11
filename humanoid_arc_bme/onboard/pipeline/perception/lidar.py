@@ -92,24 +92,6 @@ def self_exclusion_keep(points, plane_or_none=None, radius: float = 0.25, z_lo: 
     return ~inside
 
 
-def self_points_keep(points, self_points, radius: float) -> np.ndarray:
-    """Boolean keep-mask (N,): False for returns within `radius` of any of `self_points` (M, 3) (the robot's arms, same frame).
-    radius <= 0 or no self points: keep everything."""
-    p = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    s = np.asarray(self_points, dtype=np.float64).reshape(-1, 3)
-    keep = np.ones(len(p), dtype=bool)
-    if radius <= 0.0 or not len(s) or not len(p):
-        return keep
-    lo, hi = s.min(axis=0) - radius, s.max(axis=0) + radius          # only points in the arms' bounding box are tested
-    cand = np.flatnonzero(np.all((p >= lo) & (p <= hi), axis=1))
-    r2 = radius * radius
-    for i0 in range(0, len(cand), 4096):
-        idx = cand[i0:i0 + 4096]
-        d2 = ((p[idx, None, :] - s[None, :, :]) ** 2).sum(axis=2)
-        keep[idx[(d2 <= r2).any(axis=1)]] = False
-    return keep
-
-
 def corridor_mask(p: np.ndarray, half_width: float, min_range: float) -> np.ndarray:
     """Forward corridor: |y| <= half_width, x > 0 and range > min_range (the one definition `lidar_clearance` uses)."""
     return (np.abs(p[:, 1]) <= half_width) & (p[:, 0] > 0.0) & (np.hypot(p[:, 0], p[:, 1]) > min_range)

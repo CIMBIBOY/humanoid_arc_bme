@@ -1,6 +1,6 @@
-"""Sim click-to-go 2026-11-28: the lidar sees SONIC's own hanging hands. Side-band self-hit mask (nav/self_bands.py) for the runner's
-lidar path (on in autonomy.yaml) and the guard process (OFF by default on the teleop path), never the centre line; plus the floor-fit
-hysteresis and the SONIC pelvis height that caused the ground_not_ok flapping."""
+"""Sim click-to-go 2026-11-28: the lidar sees SONIC's own hanging hands. Side-band self-hit mask (nav/self_bands.py) for the guard process
+(OFF by default on the teleop path, which has no joints), never the centre line; plus the floor-fit hysteresis and the SONIC pelvis height
+that caused the ground_not_ok flapping. (The pipeline runner masks its own body with sensors/own_body instead: tests/onboard/test_own_body.py.)"""
 from __future__ import annotations
 
 import dataclasses
@@ -14,14 +14,11 @@ from _lidar_render import LidarSpec, scan
 from humanoid_arc_bme.onboard.nav.guard_process import Corridor, corridor_distances
 from humanoid_arc_bme.onboard.nav.self_bands import HAND_BANDS, band_keep, parse_bands
 from humanoid_arc_bme.onboard.pipeline.interfaces import DepthFrame
-from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame
 from humanoid_arc_bme.onboard.pipeline.runner import PipelineRunner, RunnerConfig
-from test_pipeline_lidar import _tick
 
 SP = LidarSpec(pitch_deg=70.0)
 # the Isaac hand hits, moved just beyond the teleop guard's 0.4 m min_range so both paths are exercised (worst case for the real robot)
 HANDS = [Box(0.42, 0.50, 0.15, 0.30, 0.95, z0=0.60), Box(0.42, 0.50, -0.30, -0.15, 0.95, z0=0.60)]
-SIM_HANDS = [Box(0.30, 0.38, 0.14, 0.27, 0.95, z0=0.60), Box(0.30, 0.38, -0.27, -0.14, 0.95, z0=0.60)]   # where Isaac saw them
 
 
 def _pts(boxes, seed=0):
@@ -42,8 +39,6 @@ def test_bands_never_mask_the_centre_line():
                 [[0.0, 0.55, 0.12, 0.35, 0.05, 1.4]], [[0.0, 0.55, 0.12]]):
         with pytest.raises(ValueError):
             parse_bands(bad)
-    with pytest.raises(ValueError):
-        PipelineRunner(RunnerConfig(lidar_self_bands=((0.0, 0.55, 0.0, 0.35, 0.45, 1.4),)))
     assert parse_bands([[0.0, 0.55, 0.12, 0.35, 0.45, 1.40]]) == HAND_BANDS
     p = np.array([[0.4, 0.0, 0.8], [0.4, 0.2, 0.8], [0.4, -0.2, 0.8], [0.4, 0.2, 0.3], [0.7, 0.2, 0.8], [0.4, 0.4, 0.8]])
     assert band_keep(p, HAND_BANDS).tolist() == [True, False, False, True, True, True]
@@ -84,28 +79,12 @@ def test_guard_status_shows_the_nearest_reading_point_and_side():
     assert 0.4 <= x <= 0.55 and 0.12 <= abs(y) <= 0.35 and 0.55 <= z <= 1.0    # a self-hit is visible as such in the status
 
 
-def _runner_lidar(boxes, bands, n=5):
-    cfg = dataclasses.replace(RunnerConfig(), lidar_self_bands=bands)
-    r = PipelineRunner(cfg)
-    for i in range(n):
-        t = i * 0.1
-        r.tick(_tick(t, noisy(render(CFG, []), i), LidarFrame(t, _pts(boxes, seed=i))))
-    return r._parts["lidar"]
-
-
-def test_runner_lidar_path_masks_the_sim_hand_hits_but_not_a_centre_box():
-    assert _runner_lidar(SIM_HANDS, ()) not in (None, "inf")                # the Isaac case: a near lidar reading from the hands
-    assert _runner_lidar(SIM_HANDS, HAND_BANDS) == "inf"
-    d = _runner_lidar(SIM_HANDS + [Box(0.50, 0.60, -0.10, 0.10, 0.80)], HAND_BANDS)
-    assert d not in (None, "inf") and d == pytest.approx(0.5, abs=0.08)
-
-
 def test_shipped_defaults():
     from humanoid_arc_bme.onboard.paths import CONFIG_DIR
     from humanoid_arc_bme.onboard.runtime.autonomy_main import load_config
     assert Corridor().self_bands == ()                                       # teleop guard: OFF (see docs: Monday step 1 decides)
     cfg = load_config(CONFIG_DIR / "autonomy.yaml")
-    assert parse_bands(cfg["runner"]["lidar_self_bands"]) == HAND_BANDS       # runner / autonomy path: on
+    assert parse_bands(cfg["runner"]["lidar_self_bands"]) == HAND_BANDS       # still in the yaml; the runner IGNORES it (own-body model, sensors/own_body)
     assert cfg["runner"]["ground_fail_ticks"] == 3 and cfg["runner"]["ground_recover_ticks"] == 3
     assert RunnerConfig().ground_fail_ticks == 1 and RunnerConfig().lidar_self_bands == ()   # class defaults: the old behaviour
 
