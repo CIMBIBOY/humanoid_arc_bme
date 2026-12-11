@@ -166,6 +166,9 @@ class MapView:
         return out
 
 
+TURNING_RAD_S, TURN_SETTLE_S = 0.2, 0.4
+
+
 class MapService:
     """Polls lidar + localizer, feeds the MapView, and gives the pose to the navigation module."""
 
@@ -175,6 +178,8 @@ class MapService:
         self.view, self.lidar, self.localizer, self.nav, self.nav_lock = view, lidar, localizer, nav, nav_lock
         self.period, self.clock = 1.0 / hz, clock
         self._last_scan = None
+        self._prev_yaw: tuple | None = None      # (stamp, yaw) of the previous estimate
+        self._turned_at = -math.inf
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_error = ""
@@ -197,7 +202,13 @@ class MapService:
                 else:
                     self.nav.external_pose(est.stamp, p.position[0], p.position[1], p.yaw())
                 self.pose_fixes += 1
+            if self._prev_yaw is not None and est.stamp > self._prev_yaw[0]:
+                if abs(math.remainder(est.pose.yaw() - self._prev_yaw[1], 2 * math.pi)) / (est.stamp - self._prev_yaw[0]) > TURNING_RAD_S:
+                    self._turned_at = est.stamp
+            self._prev_yaw = (est.stamp, est.pose.yaw())
             frame = self.lidar.latest() if self.lidar is not None else None
+            if est.stamp - self._turned_at < TURN_SETTLE_S:
+                return                           # while turning, scan and pose do not line up: walls smeared over free floor
             if (frame is not None and est.healthy and frame.stamp != self._last_scan
                     and abs(frame.stamp - est.stamp) <= MAX_SCAN_AGE_POSE_S):
                 self._last_scan = frame.stamp

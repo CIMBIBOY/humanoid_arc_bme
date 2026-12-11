@@ -273,7 +273,10 @@ def build_operator(args, clock=time.monotonic):
             from .planner2d import connect
             connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
             rt.nav.lock = rt.lock
-            from humanoid_arc_bme.onboard.runtime.path_follow import set_goal_speed
+            from humanoid_arc_bme.onboard.runtime.path_follow import set_goal_speed, set_walk_floor
+
+            # on unless G1_WALK_FLOOR=0: below 0.3 m/s the robot stands, so a turn must not slow under it (page: Walking card)
+            set_walk_floor(os.environ.get("G1_WALK_FLOOR", "") != "0")
             print(f"click-to-go speed: {set_goal_speed(rt.sup.lim.vx_max, rt.sup.lim.wz_max):.2f} m/s", flush=True)
             if rt.sup.lim.vx_max < 0.32:
                 print("click-to-go WILL NOT WALK: the limits file allows less than the robot's walking speed (use g1_limits_today.yaml)", flush=True)
@@ -339,12 +342,16 @@ def serve(args) -> int:
         rt.sensors.spinner.start()
     if getattr(rt, "mapsvc", None) is not None:
         rt.mapsvc.start()
+    from .stall_trace import StallTracer
+
+    tracer = StallTracer(lambda: rt.ticks, rt._safe_log).start()      # names what ran when the loop stalls (run log: loop_stall)
     t_start = time.monotonic()
     try:
         while not done.wait(0.5):
             if args.seconds and time.monotonic() - t_start > args.seconds:
                 break
     finally:
+        tracer.close()
         if getattr(rt, "mapsvc", None) is not None:
             rt.mapsvc.close()
         for close in reversed(getattr(rt, "footprint_closers", ()) or ()):
