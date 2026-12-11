@@ -407,7 +407,7 @@
     scanBusy = false;
     drawMap();
   }
-  setInterval(pollScan, 500);
+  setInterval(pollScan, 1000);
   const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : (scan && scan.stale ? "NO READING" : "clear"));
   function showScanInfo() {
     if (!scan || !scan.scan) { $("scaninfo").textContent = "no lidar scan yet"; return; }

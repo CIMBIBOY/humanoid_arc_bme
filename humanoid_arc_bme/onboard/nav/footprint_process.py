@@ -15,8 +15,9 @@ from types import SimpleNamespace
 
 from .footprint_guard import DepthPoints, FootprintConfig, FootprintGuard
 
-VIEW_PERIOD_S = 0.4          # the operator page's view of the guard is sent at most this often, and only while someone looks
-VIEW_WANTED_S = 2.0
+VIEW_PERIOD_S = 1.0          # the operator page's view of the guard is sent at most this often, and only while someone looks
+VIEW_WANTED_S = 2.5
+VIEW_OLD_S = 2.5             # a view older than this (page just reopened, child stuck) is shown as stale
 
 
 def realsense_camera(cfg: dict):
@@ -76,7 +77,7 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
                     out["result"] = (guard.clock(), stamp, fwd, rear)
                 if msg["view"] and time.monotonic() - last_view >= VIEW_PERIOD_S:
                     last_view = time.monotonic()
-                    out["view"] = (guard._stamp, guard.view3d(*msg["view"]))
+                    out["view"] = (time.monotonic(), guard.view3d(*msg["view"]))       # its age_s / stale are as of now
             except Exception as e:  # noqa: BLE001 - any failure means no reading
                 out["result"], out["error"] = None, f"{type(e).__name__}: {e}"
             out["info"] = guard.info
@@ -103,7 +104,7 @@ class ProcessGuardWorker:
         self.info: dict = {"reason": "no update yet"}
         self.error: str | None = None
         self._result: tuple | None = None                  # (computed at, input stamp, forward, rear, generation)
-        self._view: tuple | None = None                    # (input stamp, view dict)
+        self._view: tuple | None = None                    # (made at, view dict)
         self._view_args, self._view_until = (12000, 0.03), 0.0
         self._sent_stamp = None
         self._stop = threading.Event()
@@ -181,10 +182,9 @@ class ProcessGuardWorker:
         if v is None:
             return {"scan": False, "zone": {"half_width": c.half_width, "z_min": c.z_min, "z_max": c.z_max, "min_range": 0.0,
                                             "max_range": c.max_range, "min_hits": c.cell_min_points}}
-        stamp, out = v[0], dict(v[1])
-        age = None if stamp is None else self.clock() - stamp
-        out["age_s"] = 0.0 if age is None else round(float(age), 3)
-        out["stale"] = stamp is None or age > self.max_input_age_s
+        made, out = v[0], dict(v[1])
+        # age_s = how old the data was when the view was made; the 1 s refresh of the page must not make a good reading look stale
+        out["stale"] = bool(out.get("stale")) or self.clock() - made > VIEW_OLD_S
         if out["stale"]:
             for k in ("fwd", "rear"):
                 out[k] = {**out.get(k, {}), "distance": None}
