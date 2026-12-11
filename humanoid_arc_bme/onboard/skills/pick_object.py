@@ -49,8 +49,8 @@ HAND_HULL_PATH = CONFIG_DIR / "dex3_right_hand_hull.json"   # measured Dex3 hand
 # Where the object's centre stands before the arm moves, per grasp style: (ahead of the pelvis, toward the grasping arm's side), metres.
 # One table for the robot executor and the Isaac harness. top: the old demo's stance, solvable with the waist pitch held (SONIC) and
 # validated under SONIC in Isaac (cup / mug, 2026-12-11); side: the offline reach sweep's dock pose (joint margin 0.049).
-STANCE_M = {"top": (0.42, 0.18), "side": (0.275, 0.35)}
-TIMEOUTS = {"plan": 2.0, "ready": 12.0, "pregrasp": 12.0, "approach": 10.0, "close": 4.0, "grip": 4.0, "lift": 8.0, "place": 15.0, "release": 4.0, "retreat": 8.0,
+STANCE_M = {"top": (0.43, 0.21), "side": (0.275, 0.35)}   # top: the deepest stance of the mug's reach set (4 cm from its edge; 0.42/0.18: 3 cm)
+TIMEOUTS = {"plan": 8.0, "ready": 12.0, "pregrasp": 12.0, "approach": 10.0, "close": 4.0, "grip": 4.0, "lift": 8.0, "place": 15.0, "release": 4.0, "retreat": 8.0,
             "home": 8.0}
 HELD = ("lift", "rise", "carry", "place")
 
@@ -120,7 +120,9 @@ class PickConfig:
     top_grip_q: tuple = (0.0, -0.6, -0.9, 0.9, 0.9, 0.9, 0.9)
     top_held_short_rad: float = 0.10            # held = some index/middle joint stopped this far short of top_grip_q (blocked by the object)
     top_grasp_dz_m: tuple = (0.0, 0.02, -0.02)
-    top_wrist_yaw_rad: tuple = (0.0, -0.26, 0.26, -0.52)   # cylinder: wrist yaws (about the vertical, from the heading) tried in order
+    top_wrist_yaw_rad: tuple = (0.0, -0.13, 0.13, -0.26, 0.26, -0.39, 0.39, -0.52)   # cylinder: wrist yaws (about the vertical, from the
+                                                # heading) tried in order of size. 7.5 deg steps close the gaps 15 deg steps leave in the reach set
+                                                # (mug, pitch held: 236 -> 303 of 368 stances on the 1 cm grid; stance_centre sweep 2026-12-11)
     waist_pitch_tracked: bool = True            # does the whole-body controller follow a commanded waist pitch? SONIC does NOT: commanded -0.132,
                                                 # measured 0.004-0.025 through a whole pick (Isaac i1_mug_s2, 2026-12-11; yaw and roll follow), so a plan
                                                 # that leans with it puts the hand short and the servo makes it up with roll and yaw at their bounds.
@@ -216,8 +218,8 @@ def _rz(a):
 
 @functools.lru_cache(maxsize=256)
 def pocket_for(hull_path: str, fp: "HH.Footprint"):
-    """Cached pocket per (hull file, footprint). A solve takes seconds (2.5 s on the desktop), longer than the plan phase's budget, so the
-    objects the robot knows are solved at start-up (warm_pockets); a plan then only looks its pocket up."""
+    """Cached pocket per (hull file, footprint). A solve takes seconds (2.5 s on the desktop, more on the Jetson) on top of the plan's own IK,
+    so the objects the robot knows are solved at start-up (warm_pockets); a plan then only looks its pocket up."""
     return HH.solve_pocket(HH.cached_hull(hull_path), fp, x_range=(0.08, 0.20), y_range=(0.0, 0.12), z_range=(-0.06, 0.04))
 
 
