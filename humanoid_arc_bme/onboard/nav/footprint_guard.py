@@ -278,6 +278,8 @@ class FootprintGuard:
         key = tuple(f.stamp for _n, f in frames)
         if key == self._key:
             return
+        t_work = time.perf_counter()
+        ages = {name: round(1000 * (self.clock() - f.stamp)) for name, f in frames}      # input age when the work starts (ms)
         waist = [float(joints[n]) for n in WAIST_JOINTS]
         clouds, owns, floors, seen_floor = [], [], {}, []
         for name, f in frames:
@@ -309,6 +311,7 @@ class FootprintGuard:
         self._stamp, self._key = min(key), key
         self.info = {"reason": "ok", "floor_z": floors, "own_returns": int(len(self._own)), "cells": int(len(cells)),
                      "remembered": int(len(self._mem))}
+        self.info.update(input_age_ms=ages, update_ms=round(1000 * (time.perf_counter() - t_work)))
 
     def _remember(self, now_cells: np.ndarray, floor_pts: np.ndarray, pose) -> np.ndarray:
         """Merge this update into the odom memory, drop cells now seen free or far away; returns all cells in the body frame."""
