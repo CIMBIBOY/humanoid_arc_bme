@@ -43,6 +43,17 @@ AUTH_FAIL_PER_S = 5  # failed-auth requests per second per client IP
 CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
 
 
+def _finite(o):
+    """The same structure with every non-finite float replaced by None (JSON has no Infinity or NaN)."""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite(v) for v in o]
+    return o
+
+
 def png_from_frame(fr, max_width: int = 320) -> bytes:
     """CameraFrame (rgb8 / bgr8 / mono8) -> PNG bytes, downscaled by striding to <= max_width. Standard library only."""
     ch = {"rgb8": 3, "bgr8": 3, "mono8": 1}.get(fr.encoding)
@@ -144,7 +155,11 @@ class WebApp:
             return 400, "application/json", json.dumps({"error": f"{type(e).__name__}: {e}"}).encode()
 
     def _json(self, obj, code=200):
-        return code, "application/json", json.dumps(obj, default=str).encode()
+        try:
+            body = json.dumps(obj, default=str, allow_nan=False)
+        except ValueError:                       # an infinity or NaN (obstacle stage: "nothing in range") is not JSON: a browser cannot parse it
+            body = json.dumps(_finite(obj), default=str, allow_nan=False)
+        return code, "application/json", body.encode()
 
     def _route(self, method, path, query, p, client):
         rt = self.rt

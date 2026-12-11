@@ -33,7 +33,7 @@ run() { if [ "$DRY" = 1 ]; then echo "+ $*"; else "$@"; fi; }
 deploy_running() { pgrep -f g1_deploy_onnx_ref >/dev/null 2>&1; }
 has_window() { tmux has-session -t "$SONIC_TMUX" 2>/dev/null && tmux list-windows -t "$SONIC_TMUX" -F '#W' | grep -qx "$1"; }
 # environment for the tmux window: tmux windows do NOT inherit this shell's variables when the tmux server already runs
-env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
+env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S G1_WALK_START G1_WALK_FLOOR; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
 open_window() {   # name, command
     if tmux has-session -t "$SONIC_TMUX" 2>/dev/null; then run tmux new-window -t "$SONIC_TMUX" -n "$1" "$2"
     else run tmux new-session -d -s "$SONIC_TMUX" -n "$1" "$2"; fi

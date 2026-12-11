@@ -246,6 +246,23 @@ def build_operator(args, clock=time.monotonic):
         rt.obstacle.distance = LidarDistance(src.hub.lidar, clock=clock, **{k: v for k, v in oc.items() if k != "source"})
         rt.obstacle_info = None
 
+    # Someone moving the robot (nav/disturbance_guard): the odometry pose does not match the walking command -> zero and stand (inhibit).
+    # OFF unless G1_PUSH_GUARD=1: on Isaac click-to-go routes it still stops some walks that nobody touched (docs/ROBOT_MERGE_WEDNESDAY.md section 19).
+    # The pose carries DlioSource's own stamp (time.monotonic, the clock used here); the guard ignores a pose older than 0.3 s.
+    if src is not None and src.hub.localizer is not None and os.environ.get("G1_PUSH_GUARD", "0") == "1":
+        from humanoid_arc_bme.onboard.nav.disturbance_guard import DisturbanceGuard
+
+        _loc = src.hub.localizer
+
+        def _push_pose():
+            est = _loc.estimate(clock())
+            return None if est is None or not est.healthy else (est.pose.position[0], est.pose.position[1], est.pose.yaw(), est.stamp)
+
+        rt.push_guard, rt.push_pose = DisturbanceGuard(), _push_pose
+        print("push guard: ON (G1_PUSH_GUARD=1): walking that does not match the command stops the robot", flush=True)
+    else:
+        print("push guard: off (set G1_PUSH_GUARD=1 to turn on)", flush=True)
+
     rt.resources = ResourceMonitor()
     rt.mapview = rt.mapsvc = None
     if os.environ.get("G1_NO_MAP") == "1":      # the map is advisory; this frees CPU for the 50 Hz control loop

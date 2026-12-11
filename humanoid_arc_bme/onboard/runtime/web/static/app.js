@@ -409,7 +409,7 @@
     drawMap();
   }
   setInterval(pollScan, 500);
-  const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : "clear");
+  const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : (scan && scan.stale ? "NO READING" : "clear"));
   function showScanInfo() {
     if (!scan || !scan.scan) { $("scaninfo").textContent = "no lidar scan yet"; return; }
     const z = scan.zone, ob = status && status.obstacle;
@@ -454,7 +454,7 @@
       dot(g.used, "#ffffff", 9); dot(g.used, "#ff1f1f", 6);                          // the returns the reading is made of
       const u = g.used[g.used.length - 1], w = W(u[0] / 100, u[1] / 100, u[2] / 100), a = W(0.2, 0, u[2] / 100), q = proj(w[0], w[1], w[2]);
       line3([a, w], "#ff1f1f", 2, [4, 4]);
-      if (q) { mctx.fillStyle = "#ffffff"; mctx.font = "bold 13px system-ui"; mctx.fillText(g.distance.toFixed(2) + " m", q[0] + 8, q[1] - 8); }
+      if (q && g.distance !== null && g.distance !== undefined) { mctx.fillStyle = "#ffffff"; mctx.font = "bold 13px system-ui"; mctx.fillText(g.distance.toFixed(2) + " m", q[0] + 8, q[1] - 8); }
     }
   }
 

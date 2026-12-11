@@ -33,7 +33,7 @@ if [ "${SONIC_GUARD_KIND:-lidar}" = footprint ]; then   # the footprint guard re
     CAM=(-v /dev/bus/usb:/dev/bus/usb -v /run/udev:/run/udev:ro --device-cgroup-rule='c 189:* rmw' --device-cgroup-rule='c 81:* rmw')
     echo "Footprint guard: the depth camera must be FREE (this script does not stop other programs)."
 fi
-docker run --rm $([ -t 0 ] && echo -it || echo -i) "${CAM[@]}" -e G1_NO_MAP=${G1_NO_MAP:-0} -e G1_GOAL_SPEED=${G1_GOAL_SPEED:-} -e G1_STEER_DELAY=${G1_STEER_DELAY:-} -e G1_MESSAGE_HOLD=${G1_MESSAGE_HOLD:-} -e G1_TURN_LEAD_S=${G1_TURN_LEAD_S:-} --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
+docker run --rm $([ -t 0 ] && echo -it || echo -i) "${CAM[@]}" -e G1_NO_MAP=${G1_NO_MAP:-0} -e G1_GOAL_SPEED=${G1_GOAL_SPEED:-} -e G1_STEER_DELAY=${G1_STEER_DELAY:-} -e G1_MESSAGE_HOLD=${G1_MESSAGE_HOLD:-} -e G1_TURN_LEAD_S=${G1_TURN_LEAD_S:-} -e G1_WALK_START=${G1_WALK_START:-} -e G1_WALK_FLOOR=${G1_WALK_FLOOR:-} --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
     -e LD_LIBRARY_PATH=/home/unitree/cyclonedds/install/lib -e CYCLONEDDS_HOME=/home/unitree/cyclonedds/install -v "$REPO:/work" -w /work -e PYTHONPATH=/work \
     g1_slam:latest bash -lc '.venv/bin/python -m humanoid_arc_bme.onboard.runtime serve --io unitree --iface enP8p1s0 --camera none --groot \
     "$@"' bash "${SERVE[@]}" "$@"
