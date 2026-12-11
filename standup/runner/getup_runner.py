@@ -63,6 +63,9 @@ from pathlib import Path
 
 import numpy as np
 
+import gate_spec as GS
+from gate_spec import SONIC_DEFAULT  # the one copy of SONIC's default pose
+
 # ----------------------------------------------------------------------------------------------------------- robot constants
 MOTOR_JOINTS = (
     "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint", "left_knee_joint", "left_ankle_pitch_joint",
@@ -93,8 +96,6 @@ _MOTOR = ([("7520_22", 1), ("7520_22", 1), ("7520_14", 1), ("7520_22", 1), ("502
 VELOCITY = np.array([{"7520_22": 20.0, "7520_14": 32.0, "5020": 37.0, "4010": 22.0}[m] for m, _ in _MOTOR])
 
 # SONIC deploy default pose and gains (policy_parameters.hpp: kp = armature w^2, kd = 4 armature w, w = 2 pi 10 Hz).
-SONIC_DEFAULT = np.array([-0.312, 0, 0, 0.669, -0.363, 0, -0.312, 0, 0, 0.669, -0.363, 0, 0, 0, 0,
-                          0.2, 0.2, 0, 0.6, 0, 0, 0, 0.2, -0.2, 0, 0.6, 0, 0, 0], dtype=float)
 _W = 2.0 * math.pi * 10.0
 _ARM = {"5020": 0.003609725, "7520_14": 0.010177520, "7520_22": 0.025101925, "4010": 0.00425}
 SONIC_KP = np.array([_ARM[m] * _W * _W * k for m, k in _MOTOR])
@@ -200,16 +201,21 @@ class SafetyCfg:
 
 @dataclasses.dataclass
 class DoneCfg:
-    """'Get-up finished' = handover/PROTOCOL.md section 2 (= handover_common.FinishedCheck, read 04:12). Used for done AND for
-    the gate: all must hold continuously for hold_s."""
-    tilt_deg: float = 3.0              # 4.5 deg lean at the hand-over swung to 22-28 deg, 6 deg fell (agent 2, Isaac)
-    gyro_rad_s: float = 0.25           # |pelvis gyro|
-    dq_legs_rad_s: float = 0.3         # largest LOW-PASSED joint speed, legs + waist (motors 0-14)
-    dq_arms_rad_s: float = 0.6         # the same, arms (motors 15-28)
-    dq_lowpass: float = 0.2            # EMA factor per 50 Hz tick (about 0.1 s); a raw limit never passed (joint jitter)
-    height_m: float = 0.70             # FK pelvis height, this file's scale (agent 2's FK now uses the same scale)
-    leg_err_rad: float = 0.15          # largest leg joint distance from SONIC's default angles
-    hold_s: float = 0.5
+    """'Get-up finished' = handover/PROTOCOL.md section 2. The values are gate_spec.GATE (the one definition shared with the
+    harness and the docs); a layout may override them (tests only). Used for done AND for the gate: all must hold for hold_s."""
+    tilt_deg: float = GS.GATE.tilt_deg
+    gyro_rad_s: float = GS.GATE.gyro_rad_s
+    dq_legs_rad_s: float = GS.GATE.dq_legs_rad_s     # largest LOW-PASSED joint speed, legs + waist (motors 0-14)
+    dq_arms_rad_s: float = GS.GATE.dq_arms_rad_s     # the same, arms (motors 15-28)
+    dq_lowpass: float = GS.GATE.dq_lowpass           # EMA factor per 50 Hz tick (about 0.09 s); a raw limit never passed (joint jitter)
+    height_m: float = GS.GATE.height_m               # FK pelvis height (estimate_height; within 7 mm of the MuJoCo collision geometry)
+    leg_err_rad: float = GS.GATE.leg_err_rad         # largest joint distance from SONIC's default angles, per group; tolerance =
+    waist_err_rad: float = GS.GATE.waist_err_rad     # dq limit x the shortest ramp (0.5 s), see gate_spec.py
+    arm_err_rad: float = GS.GATE.arm_err_rad
+    hold_s: float = GS.GATE.hold_s
+
+    def spec(self) -> "GS.GateSpec":
+        return GS.GateSpec(**{f.name: getattr(self, f.name) for f in dataclasses.fields(GS.GateSpec)})
 
 
 @dataclasses.dataclass
@@ -217,9 +223,9 @@ class HandoverCfg:
     """handover/PROTOCOL.md: the get-up policy balances until the finished check (DoneCfg) holds; then the runner STOPS
     publishing, touches the gate, and SONIC's first rt/lowcmd must follow before sonic_wait_s of silence, else the runner
     takes back over (policy). Never two writers on purpose."""
-    post_log_s: float = 10.0           # keep logging lowstate after release
-    sonic_wait_s: float = 0.08         # longest silence from our LAST command to taking back over if SONIC has not written
-                                       # (PROTOCOL section 4 says 0.1 s after the gate; the sim's motors go passive after 0.1 s)
+    post_log_s: float = GS.HANDOVER.post_log_s   # keep logging (and watching, read only) after release
+    sonic_wait_s: float = GS.HANDOVER.sonic_wait_s  # longest silence from our LAST command to taking back over if SONIC has not
+                                       # written (= 60 ms after the touch; gate_spec.py says why not 0.1 s)
 
 
 @dataclasses.dataclass
@@ -624,7 +630,7 @@ def decide_estop(reason: str, posture: str, phase: str = "POLICY") -> str:
 
 
 class FinishedCheck:
-    """PROTOCOL.md section 2, the same rule as handover_common.FinishedCheck: update every tick with a fresh sample."""
+    """PROTOCOL.md section 2 = gate_spec (the same functions the Isaac harness uses): update every 50 Hz tick with a fresh sample."""
 
     def __init__(self, cfg: DoneCfg):
         self.c = cfg
@@ -637,16 +643,11 @@ class FinishedCheck:
 
     def update(self, t: float, s: Sample, height: float, tilt: float) -> bool:
         c = self.c
-        dq = np.asarray(s.dq, float)
-        self.dq_f = dq.copy() if self.dq_f is None else self.dq_f + c.dq_lowpass * (dq - self.dq_f)
-        v = {"tilt": tilt, "gyro": float(np.linalg.norm(s.gyro)), "dq_legs": float(np.max(np.abs(self.dq_f[:15]))),
-             "dq_arms": float(np.max(np.abs(self.dq_f[15:]))), "height": height,
-             "leg_err": float(np.max(np.abs(np.asarray(s.q[:12]) - SONIC_DEFAULT[:12])))}
-        good = (v["tilt"] <= c.tilt_deg and v["gyro"] <= c.gyro_rad_s and v["dq_legs"] <= c.dq_legs_rad_s
-                and v["dq_arms"] <= c.dq_arms_rad_s and v["height"] >= c.height_m and v["leg_err"] <= c.leg_err_rad)
-        v["good"] = good
+        self.dq_f = GS.lowpass(self.dq_f, s.dq, c.dq_lowpass)
+        v = GS.gate_values(self.dq_f, s.q, s.gyro, tilt, height)
+        v["good"] = GS.gate_good(c, v)
         self.last = v
-        if not good:
+        if not v["good"]:
             self.since = None
             return False
         if self.since is None:
@@ -1162,12 +1163,9 @@ class Runner:
             self.last_print = t
             self.out(f"[{t - self.t_start:7.2f}s] {self.phase:14s} tilt {tilt:5.1f} deg  height {height:5.3f} m  posture {self.posture:8s} "
                   f"clamps {self.counts}  compute {self.last_compute * 1e3:4.1f} ms")
-            v, c = self.done_det.last, self.lay.done
+            v = self.done_det.last
             if v and self.phase in ("POLICY", "HOLD_FOR_SONIC") and not v.get("good"):
-                blocking = [f"{k} {v[k]:.3f}" for k, lim, up in (("tilt", c.tilt_deg, 1), ("gyro", c.gyro_rad_s, 1),
-                            ("dq_legs", c.dq_legs_rad_s, 1), ("dq_arms", c.dq_arms_rad_s, 1), ("height", c.height_m, 0),
-                            ("leg_err", c.leg_err_rad, 1)) if (v[k] > lim if up else v[k] < lim)]
-                self.out(f"          finished check blocked by: {', '.join(blocking)}")
+                self.out(f"          finished check blocked by: {', '.join(GS.blocking(self.lay.done.spec(), v))}")
 
     def policy_step(self, s: Sample) -> tuple[np.ndarray, np.ndarray]:
         lay = self.lay
@@ -1216,7 +1214,7 @@ class Runner:
                 v = self.done_det.last
                 self.say(t, f"DONE (PROTOCOL check held {self.lay.done.hold_s} s): height {v['height']:.3f} m, tilt "
                             f"{v['tilt']:.1f} deg, gyro {v['gyro']:.2f}, dq legs {v['dq_legs']:.2f} arms {v['dq_arms']:.2f}, "
-                            f"leg err {v['leg_err']:.2f} rad")
+                            f"leg err {v['leg_err']:.2f}, waist err {v['waist_err']:.2f}, arm err {v['arm_err']:.2f} rad")
                 if self.handover:
                     self.set_phase(t, "HOLD_FOR_SONIC", "(the policy keeps balancing until SONIC's first rt/lowcmd)")
                 else:

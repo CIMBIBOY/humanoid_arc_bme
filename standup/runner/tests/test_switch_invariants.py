@@ -108,25 +108,27 @@ def _hc():
 
 
 def test_gate_values_runner_layout_harness_docs_agree(slay):
+    """ONE source (gate_spec.GATE): runner defaults, both layouts, the harness thresholds and the generated docs tables agree."""
+    import gate_spec as gsp
+    G = gsp.GATE
     d = g.DoneCfg()
     hc = _hc()
     th = hc.THRESH
-    for cfg in (d, slay.done):
-        assert (cfg.tilt_deg, cfg.gyro_rad_s, cfg.dq_legs_rad_s, cfg.dq_arms_rad_s, cfg.height_m, cfg.leg_err_rad, cfg.hold_s) == \
-            (3.0, 0.25, 0.3, 0.6, 0.70, 0.15, 0.5)
-    assert (th["tilt_deg_max"], th["gyro_max"], th["dq_max"], th["dq_max_arms"], th["height_min"], th["leg_err_max"], th["hold_s"]) == \
-        (3.0, 0.25, 0.3, 0.6, 0.70, 0.15, 0.5)
-    assert d.dq_lowpass == 0.2                    # handover_common.FinishedCheck: EMA 0.2 per 50 Hz update
-    txt = PROTOCOL.read_text()
-    row = {k: next(ln for ln in txt.splitlines() if ln.startswith("| " + k)) for k in
-           ("IMU tilt", "gyro norm", "largest joint speed", "pelvis height", "largest leg joint")}
-    assert "<= 3 deg" in row["IMU tilt"] and "<= 0.25 rad/s" in row["gyro norm"]
-    assert "<= 0.3" in row["largest joint speed"] and "<= 0.6" in row["largest joint speed"]
-    assert ">= 0.70 m" in row["pelvis height"] and "<= 0.15 rad" in row["largest leg joint"]
-    plan = PLAN.read_text()
-    assert "tilt\n<= 3 deg" in plan or "tilt <= 3 deg" in plan
-    for s in ("0.25 rad/s", "0.3 rad/s", "0.6 rad/s", "0.70 m", "0.15 rad"):
-        assert s in plan or s.replace(" rad/s", "") in plan, s
+    lay2 = g.load_layout(RUNNER_DIR / "layout_standup_g1.yaml")
+    want = (G.tilt_deg, G.gyro_rad_s, G.dq_legs_rad_s, G.dq_arms_rad_s, G.height_m, G.leg_err_rad, G.waist_err_rad, G.arm_err_rad, G.hold_s)
+    assert want == (3.0, 0.25, 0.3, 0.6, 0.70, 0.15, 0.15, 0.30, 0.5)
+    for cfg in (d, slay.done, lay2.done):
+        assert (cfg.tilt_deg, cfg.gyro_rad_s, cfg.dq_legs_rad_s, cfg.dq_arms_rad_s, cfg.height_m, cfg.leg_err_rad, cfg.waist_err_rad,
+                cfg.arm_err_rad, cfg.hold_s) == want
+        assert cfg.dq_lowpass == G.dq_lowpass == 0.2
+    assert (th["tilt_deg_max"], th["gyro_max"], th["dq_max"], th["dq_max_arms"], th["height_min"], th["leg_err_max"], th["waist_err_max"],
+            th["arm_err_max"], th["hold_s"]) == want
+    for rel in gsp.DOCS:                      # the docs tables ARE the generated text
+        assert gsp.docs_block(STANDUP / rel) == gsp.markdown_table(), rel + ": run gate_spec.py --update-docs"
+    # the tolerance rule stated in gate_spec: dq limit x the shortest ramp
+    assert G.leg_err_rad == pytest.approx(G.dq_legs_rad_s * gsp.RAMP_S_MIN) == pytest.approx(G.waist_err_rad)
+    assert G.arm_err_rad == pytest.approx(G.dq_arms_rad_s * gsp.RAMP_S_MIN)
+    assert G.leg_err_rad < 1.0 and G.waist_err_rad < 1.0 and G.arm_err_rad < 1.0      # inside the deploy's own 1 rad refusal
 
 
 def test_tilt_height_and_check_agree_numerically_runner_vs_harness(slay):
@@ -138,8 +140,8 @@ def test_tilt_height_and_check_agree_numerically_runner_vs_harness(slay):
         q = g.SONIC_DEFAULT.copy()
         q[:12] += rng.uniform(-0.05, 0.05, 12)
         assert abs(g.tilt_deg(quat) - hc.tilt_deg(quat)) < 1e-9
-        # the two FK implementations (runner's own chain vs the repo's link_pose): the height gate at 0.70 m agree within 3 cm near the default pose (SWITCH_REVIEW N3: the runner reads higher, up to 4 cm at +-0.15 rad)
-        assert abs(g.estimate_height(q, quat)[0] - hc.fk_pelvis_height(q, quat)) < 3e-2   # measured (legs +-0.05 rad): runner - harness in [-0.2, +21] mm, +-0.15 rad up to +42 mm
+        # b4 resolved: the harness uses the runner's FK (one implementation; test_fk_truth_mujoco.py: within 7 mm of the true height)
+        assert g.estimate_height(q, quat)[0] == hc.fk_pelvis_height(q, quat)
 
 
 def test_pose_check_constants_of_the_patch_match_the_docs():
@@ -149,19 +151,30 @@ def test_pose_check_constants_of_the_patch_match_the_docs():
     assert "1 rad" in txt and "50 ms" in txt and "20 ms" in txt
 
 
-@pytest.mark.xfail(strict=True, reason="SWITCH_REVIEW S1: the runner's gate checks leg angles only (0.15 rad); arms and waist may be up to "
-                   "1 rad off SONIC's default (the patch's limit) and the gate still opens")
-def test_gate_refuses_arm_far_from_sonic_default(slay, tmp_path):
+@pytest.mark.parametrize("joint, off, opens", [(15, 0.9, False), (15, 0.35, False), (22, -0.35, False), (15, 0.25, True),
+                                              (12, 0.3, False), (14, 0.2, False), (14, 0.10, True), (19, 0.31, False)])
+def test_gate_checks_arm_and_waist_angles(slay, tmp_path, joint, off, opens):
+    """SWITCH_REVIEW S1 (fixed): arm tolerance 0.30 rad, waist 0.15 rad (gate_spec). 0.9 rad is what the patch would still accept."""
     tr = concat(standing(0, 7.0))
-    tr["q"][:, 15] += 0.9               # left shoulder pitch 0.9 rad off SONIC's default: the 0.5 s ramp must move it at 1.8 rad/s
+    tr["q"][:, joint] += off
     r, link, code = srun(tr, slay, make_traj(), handover=True, gate_file=str(tmp_path / "gate"), starter=FakeStarter())
-    assert r.gate_t is None
+    assert (r.gate_t is not None) == opens, (joint, off, r.done_det.last)
+    if not opens:
+        assert not (tmp_path / "gate").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="SWITCH_REVIEW N2: HandoverCfg.sonic_wait_s is 0.08 s from our last command; PROTOCOL.md section 4 "
-                   "says 0.1 s after the gate (ROBOT_TEST_PLAN says 80 ms)")
+def test_gate_blocking_message_names_the_arm(slay):
+    import gate_spec as gsp
+    v = {"tilt": 1.0, "gyro": 0.0, "dq_legs": 0.0, "dq_arms": 0.0, "height": 0.75, "leg_err": 0.0, "waist_err": 0.0, "arm_err": 0.5}
+    assert gsp.blocking(slay.done.spec(), v) == ["arm_err 0.500"]
+
+
 def test_silence_limit_matches_protocol_text():
-    assert g.HandoverCfg().sonic_wait_s == pytest.approx(0.1)
+    """b3 resolved: 0.08 s from the runner's LAST command (= 60 ms after the touch). Not 0.1 s: measured from the touch that is 0.12 s of
+    silence, longer than the 0.1 s the simulator holds a last command (gate_spec.py)."""
+    assert g.HandoverCfg().sonic_wait_s == pytest.approx(0.08)
+    txt = PROTOCOL.read_text()
+    assert "80 ms after the runner's LAST command" in txt and "gate + 0.1 s" not in txt
 
 
 # ----------------------------------------------------------------------------------------------- (c) timing budget

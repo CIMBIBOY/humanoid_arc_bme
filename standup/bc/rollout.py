@@ -13,6 +13,8 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "runner"))
+import gate_spec as GS  # noqa: E402
 import common as C  # noqa: E402  (also puts scripted/ and policy/ on sys.path)
 from gsim import Sim, EFF, KP0 as GKP0, KD0 as GKD0  # noqa: E402
 from opt_stage import sample_cond  # noqa: E402
@@ -45,11 +47,9 @@ def group_gain(kp_over_kp0):
 
 
 def _runner_gate_step(state, dq, q, gyro, tilt, z):
-    """runner FinishedCheck (DoneCfg defaults) for one tick -> good flag."""
-    state["f"] = dq.copy() if state["f"] is None else state["f"] + 0.2 * (dq - state["f"])
-    f = state["f"]
-    return bool(tilt <= 3.0 and np.linalg.norm(gyro) <= 0.25 and np.abs(f[:15]).max() <= 0.3 and np.abs(f[15:]).max() <= 0.6
-                and z >= 0.70 and np.abs(q[:12] - C.Q0[:12]).max() <= 0.15)
+    """The hand-over gate (runner/gate_spec.py: the one definition) for one 50 Hz tick -> good flag."""
+    state["f"] = GS.lowpass(state["f"], dq, GS.GATE.dq_lowpass)
+    return GS.gate_good(GS.GATE, GS.gate_values(state["f"], q, gyro, tilt, z))
 
 
 def run_episode(cond, yaw, traj, model=None, sigma=0.0, noise_seed=0, hold=C.HOLD_S, record=False, rho=0.8, honor_abort=True):
