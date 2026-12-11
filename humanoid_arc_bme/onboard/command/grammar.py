@@ -1,14 +1,15 @@
-"""Deterministic grammar: one operator sentence in, one typed Command out. No model, no network, stdlib only.
+"""Deterministic grammar: one operator sentence in, one typed Command out. No model, no network; stdlib plus the vocabulary file.
 
 A sentence is folded (NFKC, lower case, single spaces), checked for characters outside plain ASCII and basic
-punctuation, stripped of polite prefixes, tokenised, and matched to one action: move, turn, pick, place or a status
-question. A STOP word wins over everything else in the sentence. `parse` always returns a Command. Whatever the
+punctuation, stripped of polite prefixes, tokenised, and matched to one action: move, turn, pick, fetch, place, release or a
+status question. The object words and the colours come from config/vocabulary.yaml (vocabulary.py). A STOP word wins over everything else in the sentence. `parse` always returns a Command. Whatever the
 grammar does not accept is a `Reject` with a reason. Numbers are read from the sentence and never clamped: a distance
 or angle above `CommandLimits` is rejected.
 
 Accepted examples: "go forward 2 meters", "walk 50 cm back", "move two meters to the left", "turn left 90 degrees",
-"turn around", "pick up the red cup", "grab a bottle", "put it down", "place it on the left", "stop", "what do you see",
-"open the door", "pull the door open", "push the door open". A door sentence must name the door; push / pull, when said, must agree
+"turn around", "pick up the red cup" (pick it up where it is), "bring me the red mug" / "fetch the bottle" / "get me a cup" /
+"give me the box" / "hand me the can" (Fetch: search for it, pick it, bring it back), "put it down", "place it on the left",
+"release", "let go", "open your hand", "drop it" (open the hand), "stop", "what do you see", "open the door", "pull the door open", "push the door open". A door sentence must name the door; push / pull, when said, must agree
 with the operator's door task (the executor checks that).
 """
 
@@ -21,19 +22,14 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
-from .types import PLACE_SIDES, Command, CommandLimits, Move, OpenDoor, Pick, Place, Reject, Status, Stop, Turn, intent_of
+from .types import PLACE_SIDES, Command, CommandLimits, Fetch, Move, OpenDoor, Pick, Place, Reject, Release, Status, Stop, Turn, intent_of
+from .vocabulary import load_vocabulary
 
 MAX_CHARS = 300
 STOP_SCAN_CHARS = 100_000   # bound on the text scanned for a stop word (the scan is linear)
 
-DEFAULT_LABELS: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "cup": ("cup", "mug"),
-    "bottle": ("bottle",),
-    "bowl": ("bowl",),
-    "box": ("box", "cube", "block"),
-    "can": ("can", "tin"),
-})
-DEFAULT_COLORS = ("red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "white", "gray", "black")
+DEFAULT_LABELS: Mapping[str, tuple[str, ...]] = load_vocabulary().labels   # config/vocabulary.yaml: add an object there, nowhere else
+DEFAULT_COLORS: tuple[str, ...] = load_vocabulary().colors
 _COLOR_ALIASES = MappingProxyType({"grey": "gray"})
 
 _ALLOWED = frozenset(string.ascii_lowercase + string.digits + " .,!?'")
@@ -72,10 +68,13 @@ _TURN_SIGN = MappingProxyType({"left": 1, "right": -1})
 _VERB_ACTION = MappingProxyType({
     **dict.fromkeys(("go", "move", "walk", "step", "drive", "advance", "come", "back"), "move"),
     **dict.fromkeys(("turn", "rotate", "spin", "face"), "turn"),
-    **dict.fromkeys(("pick", "grab", "grasp", "take", "get", "fetch", "lift", "bring"), "pick"),
+    **dict.fromkeys(("pick", "grab", "grasp", "take", "lift"), "pick"),
+    **dict.fromkeys(("bring", "fetch", "get", "give", "hand"), "fetch"),
     **dict.fromkeys(("put", "place", "set", "drop", "release", "lay"), "place"),
     **dict.fromkeys(("open", "pull", "push"), "door"),
 })
+_FETCH_ALONE = frozenset({"bring", "fetch"})   # the fetch verbs that need no "me": "get" / "give" / "hand" alone are not a delivery
+_FETCH_TAIL = frozenset({"here", "over"})      # "bring it here", "bring it over"
 _DOOR_MODE_WORD = MappingProxyType({"pull": "pull", "push": "push"})
 _DOOR_WORDS = frozenset({"door", "doors"})
 _FILLER = frozenset({"a", "an", "the", "to", "by", "on", "onto", "it", "up", "down", "now", "just", "some",
@@ -84,6 +83,7 @@ _POLITE_WORDS = frozenset({"please", "robot", "hey"})
 _NEGATION = frozenset({"not", "no", "never", "dont", "don", "cant", "wont", "without", "nothing", "nobody", "instead"})
 _POLITE_PAIRS = frozenset({("can", "you"), ("could", "you"), ("would", "you"), ("will", "you")})
 _STATUS_PHRASES = frozenset({"status", "what do you see", "what can you see", "list objects", "where are you"})
+_RELEASE_PHRASES = frozenset({"release", "release it", "drop it", "let go", "let it go", "let go of it", "open your hand", "open the hand", "open hand"})
 
 
 def _fold(text: str) -> str:
@@ -245,6 +245,8 @@ class LocalGrammarParser:
             return self._turn(tokens, text)
         if action == "pick":
             return self._pick(tokens, text)
+        if action == "fetch":
+            return self._fetch(tokens, text)
         if action == "place":
             return self._place(tokens, text)
         if action == "door":
@@ -258,9 +260,13 @@ class LocalGrammarParser:
             return tokens
         if " ".join(tokens) in _STATUS_PHRASES:
             return Status()
+        if " ".join(tokens) in _RELEASE_PHRASES:
+            return Release()
         actions = {_VERB_ACTION[tok] for tok in tokens if tok in _VERB_ACTION}
         if len(actions) > 1:
             return Reject("one command at a time")
+        if actions == {"fetch"} and not _FETCH_ALONE & set(tokens) and "me" not in tokens:
+            return Reject("to have it brought say 'bring me the <object>', to pick it up where it is say 'pick up the <object>'")
         return self._dispatch(next(iter(actions), "move"), tokens, text)
 
     def parse_as(self, intent: str, text: object) -> Command:
@@ -273,19 +279,21 @@ class LocalGrammarParser:
             return Stop()
         if intent == "status":
             return Status()
-        if intent not in ("move", "turn", "pick", "place"):
+        if intent not in ("move", "turn", "pick", "fetch", "place", "release"):
             return Reject(f"unknown intent {intent!r}")
         if _NEGATION & set(tokens):
             return Reject("negated sentences are not accepted: say what you want done")
         # The intent is given, so filler words ("me", "over there") may be skipped. Only words the grammar knows are kept:
         # every number, unit, direction, label and colour still comes from the sentence through the same rules.
+        if intent == "release":
+            return Release()
         known = self._known_words()
         return self._dispatch(intent, [t for t in tokens if t in known or t[0] in _NUMERIC_START], text)
 
     def _known_words(self) -> frozenset:
         return frozenset(self._label_of) | frozenset(self._color_of) | frozenset(_VERB_ACTION) | _FILLER | frozenset(PLACE_SIDES) \
             | frozenset(_MOVE_DIRECTION) | frozenset(_TURN_SIGN) | frozenset(_NUMBER_WORDS) | frozenset(_DIGIT_WORDS) \
-            | _AMOUNT_WORDS | frozenset(_METRES) | _DEGREES | _RADIANS | frozenset({"around", "point", "and"})
+            | _AMOUNT_WORDS | _FETCH_TAIL | frozenset(_METRES) | _DEGREES | _RADIANS | frozenset({"around", "point", "and"})
 
     def _move(self, tokens: list[str], raw: str) -> Command:
         direction: tuple[str, int] | None = None
@@ -359,7 +367,8 @@ class LocalGrammarParser:
             return Reject("which way? say turn left or turn right")
         return _checked_turn(sign * (math.pi / 2 if angle is None else angle), limit)
 
-    def _pick(self, tokens: list[str], raw: str) -> Command:
+    def _object(self, tokens: list[str], raw: str, extra: frozenset = frozenset()) -> "tuple[str, str | None] | Reject":
+        """The (label, colour) a pick or fetch sentence names, or the Reject. `extra`: words besides the verbs and fillers that the sentence may contain."""
         labels: list[str] = []
         colors: list[str] = []
         unknown = False
@@ -368,7 +377,7 @@ class LocalGrammarParser:
                 labels.append(self._label_of[tok])
             elif tok in self._color_of:
                 colors.append(self._color_of[tok])
-            elif tok not in _VERB_ACTION and tok not in _FILLER:
+            elif tok not in _VERB_ACTION and tok not in _FILLER and tok not in extra:
                 unknown = True
         if len(set(labels)) > 1:
             return Reject("one object at a time")
@@ -378,7 +387,15 @@ class LocalGrammarParser:
             return Reject(f"which object? I know: {', '.join(self._labels)}")
         if unknown:
             return _unknown(raw)
-        return Pick(label=labels[0], color=colors[0] if colors else None)
+        return labels[0], colors[0] if colors else None
+
+    def _pick(self, tokens: list[str], raw: str) -> Command:
+        out = self._object(tokens, raw)
+        return out if isinstance(out, Reject) else Pick(*out)
+
+    def _fetch(self, tokens: list[str], raw: str) -> Command:
+        out = self._object(tokens, raw, _FETCH_TAIL)
+        return out if isinstance(out, Reject) else Fetch(*out)
 
     def _door(self, tokens: list[str], raw: str) -> Command:
         if _NEGATION & set(tokens):

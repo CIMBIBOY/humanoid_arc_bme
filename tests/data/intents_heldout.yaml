@@ -1,0 +1,155 @@
+# Held-out sentences for tools/calibrate_intents.py and the classifier tests: NONE of them is in config/intents.yaml.
+# Each intent lists paraphrases the classifier must recognise; `none` lists non-commands, chit-chat and near-misses that use command
+# words but ask for nothing (a false accept there is the error the calibration must drive to zero).
+fetch:
+  - bring me the red mug
+  - would you mind fetching the blue cup for me
+  - get me that bottle over there
+  - I am thirsty, bring me the mug
+  - fetch me a can from the table
+  - go over to the table and bring back the bowl
+  - hand me the green box please
+  - could you deliver the cup to me
+  - I would like the red mug brought here
+  - run and get the bottle for me
+  - give me the can
+  - can you bring the white bowl to me
+  - bring the cube here
+pick:
+  - pick up the mug
+  - grab that cup
+  - take the bottle from the table
+  - could you lift the green box
+  - please grasp the can
+  - pick the red bowl up
+  - take hold of the blue mug
+  - lift up the cube
+  - grab the bottle with your right hand
+  - get a grip on the cup
+  - pick up that can
+  - reach for the box and take it
+  - lift the bowl off the table
+place:
+  - put the thing down
+  - set it down on the table
+  - place it down in front of you
+  - put it on your left
+  - put it down on the right side
+  - lay the object down
+  - set it down gently on the front
+  - please place it down now
+  - put down what you are holding
+  - lower it onto the table
+  - place the object on your right
+  - set it down here
+  - put it down in front
+move:
+  - walk forward two meters
+  - go back half a meter
+  - move one meter to the right
+  - step backwards a little
+  - go ahead for three meters
+  - walk to the left by 50 centimeters
+  - please move forward a bit
+  - take two steps forward
+  - drive straight for one meter
+  - step to the side, to the left
+  - walk back one meter please
+  - go forward one and a half meters
+  - move left a little
+turn:
+  - turn to the right by 90 degrees
+  - rotate left
+  - turn around
+  - spin to the left
+  - face the opposite direction
+  - could you turn right a bit
+  - make a half turn
+  - rotate around in place
+  - turn left by forty five degrees
+  - turn so that you face backwards
+  - turn about face
+  - pivot to the right
+  - rotate ninety degrees to the left
+stop:
+  - stop moving
+  - halt right there
+  - freeze
+  - that is enough, do not move
+  - stop it now
+  - cancel everything and stay put
+  - emergency stop please
+  - abort
+  - stand still and do not walk
+  - do not move any further
+  - please stop immediately
+  - hold still
+  - wait, stop
+status:
+  - tell me what you can see around you
+  - what is in front of you
+  - which objects can you see
+  - where are you
+  - report what you detect
+  - list the objects you see
+  - what is on the table in front of you
+  - tell me your status
+  - can you see a cup
+  - describe your surroundings
+  - what are you looking at
+  - where are you standing right now
+  - do you see a red mug
+release:
+  - release it
+  - let go
+  - open your hand please
+  - drop it
+  - you can let go now
+  - release the grip
+  - open up your fingers
+  - let go of the cup
+  - open the gripper
+  - free your hand
+  - open your hand, I have the mug
+  - release what you are holding
+  - let go of it now
+none:
+  - the mug is red
+  - I like bottles
+  - my cup is on the shelf
+  - what a lovely robot
+  - are you tired
+  - the bowl is dirty
+  - I bought a can of paint yesterday
+  - how old are you
+  - please be nice to the guests
+  - the door is brown
+  - I will bring the report tomorrow
+  - she fetched the newspaper yesterday
+  - he picked a good day for the picnic
+  - the box is very heavy
+  - it is my turn to speak now
+  - it is turn two of the game
+  - he is a left handed person
+  - green is my favourite colour
+  - do you like music
+  - this lab is quite cold today
+  - thanks for your help
+  - goodbye, see you tomorrow
+  - the cube is made of plastic
+  - tell me something funny
+  - what is the capital of france
+  - I think the bottle is empty
+  - the people are having lunch
+  - he walks to work every day
+  - the red cup belongs to Anna
+  - have a nice weekend
+  - I dropped my phone yesterday
+  - the robot next door is blue
+  - open source software is great
+  - who is the president
+  - nice to meet you
+  - I went for a long walk yesterday
+  - it is raining outside
+  - my hand hurts after the match
+  - the table is made of oak

@@ -1,0 +1,41 @@
+# The objects the robot can be asked about: ONE entry per object, the single source of truth for
+#   - the grammar (humanoid_arc_bme/onboard/command/grammar.py): the spoken words and the colour words,
+#   - the detector: which detector classes (COCO names for the stock YOLO) count as this object,
+#   - grasping: the shape and size the pick fits and checks against.
+# To add an object, add one entry under `objects`. The key is the canonical label (a lower-case word) the commands and the scene use.
+#   aliases:          spoken words (single lower-case words); the canonical label is accepted too
+#   detector_classes: detector class names that mean this object; [] = the stock detector cannot see it (needs an open-vocabulary class)
+#   shape:            cylinder (radius_m, height_m) | box (size_m: x, y, z in metres)
+# Sizes are the nominal lab sizes; perception measures the real one before a grasp.
+colors: [red, orange, yellow, green, blue, purple, pink, brown, white, gray, black]
+
+objects:
+  cup:
+    aliases: [cup, mug]
+    detector_classes: [cup]
+    shape: cylinder
+    radius_m: 0.04
+    height_m: 0.10
+  bottle:
+    aliases: [bottle]
+    detector_classes: [bottle]
+    shape: cylinder
+    radius_m: 0.033
+    height_m: 0.20
+  can:
+    aliases: [can, tin]
+    detector_classes: []
+    shape: cylinder
+    radius_m: 0.033
+    height_m: 0.12
+  box:
+    aliases: [box, cube, block]
+    detector_classes: []
+    shape: box
+    size_m: [0.05, 0.05, 0.10]
+  bowl:
+    aliases: [bowl]
+    detector_classes: [bowl]
+    shape: cylinder
+    radius_m: 0.08
+    height_m: 0.06

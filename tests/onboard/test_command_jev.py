@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from humanoid_arc_bme.onboard.command import INTENTS, CompositeParser, LocalGrammarParser, Pick, Reject, Stop
+from humanoid_arc_bme.onboard.command import INTENTS, CompositeParser, Fetch, LocalGrammarParser, Pick, Reject, Stop
 from humanoid_arc_bme.onboard.command.jev import (FakeJev, JevClassifier, JevConfig, JevUnavailable, ReplayJev, build_request,
                                                   parse_response, record)
 
@@ -117,14 +117,14 @@ def test_circuit_breaker_opens_stays_silent_and_closes_after_the_cooldown():
 def test_fake_jev_modes_and_clock():
     clock = Clock()
     fake = FakeJev(clock_advance=lambda s: setattr(clock, "t", clock.t + s))
-    assert fake.classify("Fetch it", OPTS, {}) == ("pick", 0.9) and fake.classify("halt", OPTS, {})[0] == "stop"
+    assert fake.classify("Fetch it", OPTS, {}) == ("fetch", 0.9) and fake.classify("halt", OPTS, {})[0] == "stop"
     assert fake.classify("hello", OPTS, {})[0] == "none" and abs(clock.t - 100.6) < 1e-9 and len(fake.calls) == 3
     with pytest.raises(TimeoutError):
         FakeJev(mode="timeout").classify("x", OPTS, {})
     with pytest.raises(ConnectionError):
         FakeJev(mode="error").classify("x", OPTS, {})
     assert FakeJev(mode="malformed").classify("x", OPTS, {}) == "pick"
-    assert FakeJev(mode="low_prob").classify("fetch", OPTS, {}) == ("pick", 0.3)
+    assert FakeJev(mode="low_prob").classify("fetch", OPTS, {}) == ("fetch", 0.3)
     out = FakeJev(mode="outage_after:1")
     out.classify("fetch", OPTS, {})
     with pytest.raises(ConnectionError):
@@ -152,8 +152,8 @@ def test_replay_round_trip(tmp_path):
     path = str(tmp_path / "rec.json")
     record(path, FakeJev(), ["fetch the red mug", "hello"], OPTS)
     replay = ReplayJev(path)
-    assert replay.classify("fetch the red mug", OPTS, {}) == ("pick", 0.9)
+    assert replay.classify("fetch the red mug", OPTS, {}) == ("fetch", 0.9)
     with pytest.raises(KeyError):
         replay.classify("unrecorded", OPTS, {})
     assert isinstance(CompositeParser(classifier=replay).parse("unrecorded sentence"), Reject)
-    assert CompositeParser(classifier=replay).parse("fetch the red mug") == Pick("cup", "red")
+    assert CompositeParser(classifier=replay).parse("fetch the red mug") == Fetch("cup", "red")

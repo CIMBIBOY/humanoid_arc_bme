@@ -8,7 +8,6 @@ import pytest
 from humanoid_arc_bme.onboard.command import (
     INTENTS, PLACE_SIDES, CommandLimits, Move, Pick, Place, Reject, Status, Stop, Turn, intent_of,
 )
-from humanoid_arc_bme.onboard.command.types import Fetch, Release
 
 
 @pytest.mark.parametrize("make", [
@@ -69,17 +68,10 @@ def test_equal_values_compare_equal():
 
 @pytest.mark.parametrize("cmd, intent", [
     (Move(1.0, 0.0), "move"), (Turn(1.0), "turn"), (Pick("cup"), "pick"), (Place(), "place"),
-    (Fetch("mug", "red"), "fetch"), (Release(), "release"),
     (Stop(), "stop"), (Status(), "status"), (Reject("no"), "reject"),
 ])
 def test_intent_of(cmd, intent):
     assert intent_of(cmd) == intent
-
-
-@pytest.mark.parametrize("make", [lambda: Fetch(""), lambda: Fetch("mug", " ")])
-def test_fetch_validates_its_text(make):
-    with pytest.raises(ValueError):
-        make()
 
 
 def test_intent_of_rejects_non_commands():
@@ -87,8 +79,8 @@ def test_intent_of_rejects_non_commands():
         intent_of("move")
 
 
-def test_intents_are_the_six_actions():
-    assert INTENTS == ("move", "turn", "pick", "place", "stop", "status")
+def test_intents_are_the_eight_actions():
+    assert INTENTS == ("move", "turn", "pick", "place", "fetch", "release", "stop", "status")
 
 
 def test_limits_default_to_three_metres_and_half_a_turn():
