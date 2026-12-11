@@ -59,7 +59,7 @@ def sha256_file(path) -> str:
 
 class ScriptedRunner(G.Runner):
     traj: dict | None = None        # set by main() (or tests) before construction
-    reposition_default = "on"       # the demo path: the limbs are anywhere, so move them to the plan's row 0 first (reposition.py)
+    reposition_default = "off"      # MuJoCo N=200: reposition 176 stood vs 183 without; --reposition on/only enables it (reposition.py)
     supports_reposition = True
     floor_soft_faults = True
 

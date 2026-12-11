@@ -1,4 +1,5 @@
 """Reposition phase (reposition.py + ScriptedRunner): invariants R1-R5 of the module doc. MuJoCo evidence: handover/reposition_eval.py."""
+from pathlib import Path
 import math
 
 import numpy as np
@@ -264,3 +265,14 @@ def test_scripted_ramp_only_holds_instead_of_raising(slay):
     r = gs.ScriptedRunner(slay, None, link, live=True, handover=False, verbose=False, ramp_only=True)
     r.run()
     assert phases(r)[:2] == ["RAMP", "ESTOP_HOLD"] and not any("EXCEPTION" in m for _t, m in r.events)
+
+
+def test_reposition_is_off_by_default_and_flags_exclude_each_other(capsys):
+    # decision 2026-12-11: MuJoCo N=200 gave 176 stood with reposition vs 183 without, so the default is off
+    src = (Path(gs.__file__)).read_text()
+    assert 'reposition_default = "off"' in src
+    for combo in (["--reposition", "--no-reposition"], ["--reposition", "--reposition-only"]):
+        with pytest.raises(SystemExit):
+            g.main(["check", "--layout", "x.yaml", *combo])
+    with pytest.raises(SystemExit):
+        g.main(["check", "--layout", "x.yaml", "--reposition"])     # plain runner: only the scripted runner repositions

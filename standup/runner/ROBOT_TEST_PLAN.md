@@ -168,14 +168,14 @@ configurations on the back, 1.35 rad median / 2.03 max from row 0, damped for 1.
 | mode | v9 stood | not stood | notes |
 |---|---|---|---|
 | nominal start (as `scripted/evaluate.py`) | 189/200 | 11 plan deviations | the reference (the plan's own 183/200 is `evaluate.py`'s harness; the closed loop here gives 189) |
-| random supine, NO reposition (`--no-reposition`: the plan's 1 s blend from the measured pose) | 183/200 | 15 plan_deviation, 2 joint_range | |
-| random supine, WITH reposition (default) | 176/200 | 18 plan_deviation, 1 joint_range, 5 REPOSITION ABORTS | reposition reached row 0 within 0.25 rad in 183/200 (195/200 within the 0.35 hard limit; end error median 0.18, p95 0.26, max 0.32; never within 0.10: the shoulders rest on the floor 0.15-0.19 rad off row 0); body roll median 4.2, p95 12.6, max 18.9 deg; time median 4.8, max 9.0 s |
+| random supine, NO reposition (default: the plan's 1 s blend from the measured pose) | 183/200 | 15 plan_deviation, 2 joint_range | |
+| random supine, WITH reposition (`--reposition`; off by default since 2026-12-11) | 176/200 | 18 plan_deviation, 1 joint_range, 5 REPOSITION ABORTS | reposition reached row 0 within 0.25 rad in 183/200 (195/200 within the 0.35 hard limit; end error median 0.18, p95 0.26, max 0.32; never within 0.10: the shoulders rest on the floor 0.15-0.19 rad off row 0); body roll median 4.2, p95 12.6, max 18.9 deg; time median 4.8, max 9.0 s |
 
 The honest reading: reposition does NOT raise the v9 success rate in simulation (paired: 8 starts stood without it and not with it, 1 the other way; 4 of the 8 are the
 5 aborts, where an arm is blocked [shoulder roll / elbow, joints 18-27 off by 0.5-1.1 rad]: the robot is damped on the floor and the operator frees the arm, which is a refusal, not a
 fall; without reposition the blend forced it through in 4 of 5). Excluding the refusals, 176/195 = 90 % against 183/200 = 92 %. What it buys is the motion
 itself: at most 0.5 rad/s per joint at half gains, aborting on body roll, instead of the plan's blend that moves a limb 1.35 rad (median) in 1 s at row-0 gains, which
-simulation cannot judge for hands, Dex3 and people. `--no-reposition` remains for a start that is already near row 0. Limits chosen from these runs: roll abort 25 deg, gyro 1.5 rad/s (completed runs peaked at 12.6 / 1.06).
+simulation cannot judge for hands, Dex3 and people. Decision 2026-12-11: reposition is OFF by default (`--reposition` turns it on; `--reposition-only` = S2b). Limits chosen from these runs: roll abort 25 deg, gyro 1.5 rad/s (completed runs peaked at 12.6 / 1.06).
 
 **Alarms after the release** (all read only, loud, status file `alarms`; the runner sends nothing): `no_control` (no CONTROL line within 0.60 s of SONIC's
 first command), `post_release_fall` (tilt > 20 deg or height < 0.6 m for 60 ms), `writer_stalled`, `no_lowstate`, `deploy_safety_stop`,

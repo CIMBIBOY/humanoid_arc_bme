@@ -2045,6 +2045,7 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
     ap.add_argument("--allow-lowcmd", action="store_true")
     ap.add_argument("--ramp-only", action="store_true", help="run: ramp the gains on the lying robot, then freeze (no policy); 'd' ends")
     ap.add_argument("--no-reposition", action="store_true", help="scripted get-up: start the plan from where the limbs are (no REPOSITION phase)")
+    ap.add_argument("--reposition", action="store_true", help="scripted get-up: move every joint to the plan's row 0 first (REPOSITION phase; off by default)")
     ap.add_argument("--reposition-only", action="store_true", help="scripted get-up (S2b): ramp, move every joint to the plan's row 0, hold; 'd' ends")
     ap.add_argument("--no-handover", action="store_true", help="at done: the policy keeps balancing, no hand-over (S3)")
     ap.add_argument("--sonic-gate-file", help="run: touch this file when the default-pose hold is steady (SONIC deploy with "
@@ -2086,11 +2087,11 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
         print(f"saved {len(ss)} samples to {a.out}; foreign rt/lowcmd messages seen: {link.foreign_lowcmd()}")
         return 0
 
-    if (a.no_reposition or a.reposition_only) and not runner_cls.supports_reposition:
-        ap.error("--no-reposition / --reposition-only exist only in the scripted runner (getup_scripted.py)")
-    if a.no_reposition and a.reposition_only:
-        ap.error("--no-reposition with --reposition-only makes no sense")
-    reposition = "off" if a.no_reposition else "only" if a.reposition_only else None
+    if (a.no_reposition or a.reposition or a.reposition_only) and not runner_cls.supports_reposition:
+        ap.error("--reposition / --no-reposition / --reposition-only exist only in the scripted runner (getup_scripted.py)")
+    if sum(map(bool, (a.no_reposition, a.reposition, a.reposition_only))) > 1:
+        ap.error("--reposition, --no-reposition and --reposition-only exclude each other")
+    reposition = "off" if a.no_reposition else "on" if a.reposition else "only" if a.reposition_only else None
     if not a.layout:
         ap.error("--layout is required")
     lay = load_layout(a.layout)
