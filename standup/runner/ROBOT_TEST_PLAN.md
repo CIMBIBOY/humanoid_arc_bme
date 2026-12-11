@@ -81,8 +81,8 @@ trip means the real contact differs from the sim: stop and inspect, do not widen
 
 ## People and places (all stages with motion)
 
-Run the runner inside `tmux` on the machine wired to the robot (a dropped ssh session then does not kill it; if the terminal
-is lost anyway, the runner treats it as an operator stop).
+Run the runner inside `tmux` ON THE JETSON, the same host as the deploy (PROTOCOL section 6, SWITCH_REVIEW B1): `ssh unitree@<jetson>`, then `tmux`. A dropped ssh session then does not kill it; if the terminal
+is lost anyway, the runner treats it as an operator stop. Running it on a laptop is not possible for the hand-over (it refuses a non-loopback ZMQ bind, a gate file on a network file system and a remote deploy).
 
 * **Operator** at the laptop, 3 m from the robot, clear view of the whole robot, hands on the keyboard. Any key (and
   Ctrl-C) = stop. What a stop does depends on the robot:
@@ -145,6 +145,42 @@ notebook: time, stage, outcome, what you saw, max motor temperature from the sum
 | all of the above held continuously for | 0.5 s | then the next 50 Hz tick opens the gate |
 | silence limit after the touch | 80 ms after the runner's LAST command (= 60 ms after the touch) | if the deploy has not written by then the runner takes back over; the simulator's motors go passive 0.1 s after the last command |
 <!-- gate-table:end -->
+
+### Demo path (scripted v9) as of the 2026-12-11 review fixes: what each stage is now, and what changed
+
+The robot is placed on its back by people; the runner moves the limbs to the plan's row 0 (REPOSITION), plays the get-up, and at
+the gate hands over to the patched SONIC deploy. Everything runs ON THE JETSON (PROTOCOL section 6). Exit codes: 0 done / hand-over,
+2 fault, 3 deploy refused, 4 foreign writer not a hand-over, 5 post-release alarm (read the status file `alarms`).
+
+| stage | command (from `runner/`, on the Jetson) | what changed | go / no-go |
+|---|---|---|---|
+| S0 desk | `pytest -q runner/tests handover/tests bc/tests`; `python3 runner/gate_spec.py --update-docs` must leave `git diff` empty; `sha256sum scripted/traj/getup_v9.npz` = layout `traj_sha256`; `python3 -c "import numpy, yaml, zmq, unitree_sdk2py"` and `python3 --version` (3.10) on the Jetson | one gate definition (`gate_spec.py`), new tests (topology, post-release, reposition); no `getup.npz` alias exists: the name is `getup_v9.npz` everywhere | all pass; imports work on the Jetson |
+| S1 read only | `getup_scripted.py --traj ../scripted/traj/getup_v9.npz dry-run --layout layout_scripted_g1.yaml --iface <robot port> --seconds 30` | the precheck now says FRONT / LEFT SIDE / RIGHT SIDE / upright in words when the robot is not on its back (cone 25 deg); summary shows `compute_ms` (budget: 20 ms tick, desk 0.5 ms) | precheck passes on the back and REFUSES with the right words when the robot is turned (try it on the front and a side: nothing moves in dry-run) |
+| S2 ramp only | `... run --allow-lowcmd --ramp-only` | unchanged (plain gains ramp, no reposition) | as before |
+| S2b reposition only (NEW) | `... run --allow-lowcmd --reposition-only` | NEW: ramp, then every joint moves from the measured pose to row 0 at <= 0.5 rad/s peak with half gains, then holds at the row-0 gains; `d` ends | ends "REPOSITION done" in <= 15 s, largest joint error < 0.25 rad, body roll < 10 deg, no abort; watch both hands and the elbows (floor contact); two clean runs. An abort says why and damps (lying: safe) |
+| S3a sit-up only, WITH FRAME | `... run --allow-lowcmd --no-handover`, key `x` | the plan clock now starts after REPOSITION, so the key goes at 7-8 s AFTER the `-> POLICY` line (the sit-up ends at plan time 7 s), not at "9-10 s runner time" | as in the table above; frame mandatory |
+| S3b full get-up, WITH FRAME | `... run --allow-lowcmd --no-handover` | soft faults on the floor (joint speed, overrun, leg tracking) are noted within a finite budget instead of damping at once (S6); hard faults still damp; the retry window (rows 734-784) can now run | as in the table above |
+| S4 hand-over, WITH FRAME | `... run --allow-lowcmd --sonic-gate-file /tmp/sonic_gate --sonic-log sonic.log --status-file status.json` then the deploy (`--zmq-host 127.0.0.1`) | same host enforced (B1); gate also needs arm and waist within 0.30 / 0.15 rad of SONIC default; the gate waits while rt/lowstate had a > 20 ms gap (S4); a hand-started deploy is no hand-over (S3); the runner watches read-only after the release (S2) and alarms | exit 0 and NO alarm; any alarm (exit 5) is a finding even if the robot stands |
+
+**Reposition, MuJoCo evidence (`handover/reposition_eval.py`, N=200 = seeds 7 and 11, 100 each; the real ScriptedRunner closed loop; random limb
+configurations on the back, 1.35 rad median / 2.03 max from row 0, damped for 1.5 s, cone-checked; the same 200 conditions in every mode):**
+
+| mode | v9 stood | not stood | notes |
+|---|---|---|---|
+| nominal start (as `scripted/evaluate.py`) | 189/200 | 11 plan deviations | the reference (the plan's own 183/200 is `evaluate.py`'s harness; the closed loop here gives 189) |
+| random supine, NO reposition (`--no-reposition`: the plan's 1 s blend from the measured pose) | 183/200 | 15 plan_deviation, 2 joint_range | |
+| random supine, WITH reposition (default) | 176/200 | 18 plan_deviation, 1 joint_range, 5 REPOSITION ABORTS | reposition reached row 0 within 0.25 rad in 183/200 (195/200 within the 0.35 hard limit; end error median 0.18, p95 0.26, max 0.32; never within 0.10: the shoulders rest on the floor 0.15-0.19 rad off row 0); body roll median 4.2, p95 12.6, max 18.9 deg; time median 4.8, max 9.0 s |
+
+The honest reading: reposition does NOT raise the v9 success rate in simulation (paired: 8 starts stood without it and not with it, 1 the other way; 4 of the 8 are the
+5 aborts, where an arm is blocked [shoulder roll / elbow, joints 18-27 off by 0.5-1.1 rad]: the robot is damped on the floor and the operator frees the arm, which is a refusal, not a
+fall; without reposition the blend forced it through in 4 of 5). Excluding the refusals, 176/195 = 90 % against 183/200 = 92 %. What it buys is the motion
+itself: at most 0.5 rad/s per joint at half gains, aborting on body roll, instead of the plan's blend that moves a limb 1.35 rad (median) in 1 s at row-0 gains, which
+simulation cannot judge for hands, Dex3 and people. `--no-reposition` remains for a start that is already near row 0. Limits chosen from these runs: roll abort 25 deg, gyro 1.5 rad/s (completed runs peaked at 12.6 / 1.06).
+
+**Alarms after the release** (all read only, loud, status file `alarms`; the runner sends nothing): `no_control` (no CONTROL line within 0.60 s of SONIC's
+first command), `post_release_fall` (tilt > 20 deg or height < 0.6 m for 60 ms), `writer_stalled`, `no_lowstate`, `deploy_safety_stop`,
+`writer_not_gated_deploy`, `unexpected_writer`. Only when the robot is DOWN (tilt > 60 or height < 0.4 for 0.5 s) does the runner send the deploy's own stop
+once. The frame is therefore mandatory: the alarm tells the operator, the frame catches.
 
 ### S0 - Software check at the desk (no robot)
 `getup_runner.py check --layout layout_standup_g1.yaml` with agent 1's ONNX and the layout updated from agent 1's
@@ -220,7 +256,7 @@ Follows agent 2's `standup_overnight/handover/PROTOCOL.md` (it wins where this d
 
 **The stock deploy cannot take over a free standing robot** (agent 2, simulated: 0 of 18; its INIT ramp starts from
 near-zero stiffness and the robot folds 1.0-2.7 s after its first command). S4 needs ONE of these two; nothing else:
-* **A. The patched deploy, patch v3 (fail-closed; recommended).** Build it on the Jetson per PROTOCOL section 6
+* **A. The patched deploy, patch v3 (fail-closed; recommended).** Build it on the Jetson per PROTOCOL section 7
   (`handover/sonic_standing_start_v3.patch`; the older `sonic_standing_start.patch` is not enough: the runner needs v3's
   log lines and status file,
   `patch --dry-run` first, `just build`). Before S4, all of these:
@@ -249,7 +285,7 @@ Steps with A (order: the RUNNER first, then the deploy; the runner enforces it):
    runs, or pyzmq is missing. It binds the ZMQ start sender on port 5556 (planner IDLE at 20 Hz), runs the precheck,
    then prints "NOW start the patched deploy" and waits (Ctrl-C aborts, nothing sent).
 3. Start the patched deploy with `SONIC_START_GATE_FILE=/tmp/sonic_gate SONIC_STANDING_START_RAMP_S=0.5`,
-   `--input-type zmq_manager --zmq-host <runner machine> --zmq-port 5556`, output to the file given as `--sonic-log`
+   `--input-type zmq_manager --zmq-host 127.0.0.1 --zmq-port 5556` (the runner is on the same Jetson; any other host is refused), output to the file given as `--sonic-log`
    (`... 2>&1 | tee sonic.log`). The runner waits until (a) the log has, written after the runner started and in this
    order, `[standing-start] config: ...`, `[standing-start] mode: standing start, INIT ramp 0.5... s, gated` and
    `[start-gate] loaded` (a missing or stock `mode:` line = refused: that is the stock ramp), (b) it can read the deploy's `/proc/<pid>/environ` and both variables are right (gate path; ramp 0.5-3 s;

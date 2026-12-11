@@ -112,3 +112,14 @@ Pass criteria for C:
 
 What this campaign cannot show: the Jetson's timing (model load, thread start, TensorRT first inference), real motor behaviour after
 the last command (hold or passive), real friction, Dex3. Those are S1/S4 measurements on the robot (SWITCH_REVIEW section 2).
+
+## Changes since this file was written (2026-12-11, branch standup-demo; read before running S or C)
+
+* The gate now also checks arm (0.30 rad) and waist (0.15 rad) distance from SONIC's default and uses the runner's FK for the height; the harness
+  `handover_common.py` takes both from `runner/gate_spec.py`. The Isaac stand-in "gate-time state" therefore differs slightly from the earlier S runs
+  (FK height reads up to a few cm higher than before for large leg deviations). Re-run Campaign S with the new code; do not compare to old numbers.
+* Campaign C: `scripted/handover_runner.py` runs the new runner. REPOSITION is OFF there by default (`STANDUP_REPOSITION=off`: the Isaac start is the plan's own
+  lying pose and the validated plan clock is kept). To exercise it too: `STANDUP_REPOSITION=on PAIRS= ./run_isaac_runner.sh chain_v9_rep $TRAJ 25 "" 5003`.
+* The runner now alarms after the release (exit 5, `alarms` in the status file): add "no alarm" to the criteria of C; `no_control` appears when the deploy
+  log has no CONTROL line within 0.60 s of its first command.
+

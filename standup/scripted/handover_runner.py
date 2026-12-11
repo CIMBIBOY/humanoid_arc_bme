@@ -262,7 +262,10 @@ def main() -> dict:
             GS.ScriptedRunner.traj = _tr
             self.log_path = f"/var/lib/sim-cache/work/standup_overnight/scripted/isaac/{os.environ.get('RUNNER_NAME', 'runner')}_runner_k{k}.npz"
             self.r = GS.ScriptedRunner(G.load_layout(_LAY), None, self.link, live=True, handover=True, log_path=self.log_path,
-                                       verbose=False, gate_file=gate, sonic_log=dlog, starter=self.starter)
+                                       verbose=False, gate_file=gate, sonic_log=dlog, starter=self.starter,
+                                       # the Isaac start pose is the plan's own lying pose, not a random supine one: no reposition by default
+                                       # (keeps the validated plan clock); STANDUP_REPOSITION=on exercises the REPOSITION phase in Isaac too
+                                       reposition=os.environ.get("STANDUP_REPOSITION", "off"))
             self.th = None
             self.t_tick = 0
             self.code = None

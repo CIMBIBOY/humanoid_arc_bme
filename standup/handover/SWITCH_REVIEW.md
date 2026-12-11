@@ -105,7 +105,7 @@ command, from the deploy's own timestamps.
 ### Notes
 * N1. Between the deploy's ReleaseMode and the first ramp command the robot is lying and owned by the runner: ReleaseMode runs in the
   constructor (`upstream :2356`), minutes before the gate, and is a no-op once the runner released the vendor mode. Do not start the
-  patched deploy while a vendor mode holds a standing robot (PROTOCOL section 6).
+  patched deploy while a vendor mode holds a standing robot (PROTOCOL section 7).
 * N2. Gain step: the get-up holds the stand with legs 2x, waist 4x, arms 3x SONIC kp (`getup_v9` last row), and the ramp starts from the
   MEASURED angles at 1x gains. At capture the static error is zero, so the joint torque that held the robot drops to zero and the robot sags
   until the PD builds torque back up. MuJoCo: at CONTROL entry the pelvis is 2.2-4.0 cm lower, tilted 0-7.5 deg (median 3.3) with
@@ -176,3 +176,22 @@ bounds the switch is the state SONIC receives. 0/501 outside the Isaac go limits
 balancer on top of SONIC gains (`--post balancer`, N=87, NOT SONIC) also fell in 87/87 (0.76-1.52 s). Gate coverage in B: tilt up to 2.99,
 gyro up to 0.10 (limit 0.25), leg error up to 0.097 (limit 0.15), dq 0.28: the gate's gyro and leg-error edges are NOT covered; use the Isaac
 campaign (CAMPAIGN.md) for those.
+
+## 6. Resolution (2026-12-11, branch standup-demo): each finding, the invariant restored, the test
+
+| id | status | invariant now held | test |
+|---|---|---|---|
+| B1 topology | fixed (enforced) | runner and deploy on ONE host (Jetson): ZMQ sender binds loopback, deploy cmdline `--zmq-host` must be loopback and the port must match, gate dir not on a network FS, refusal text says so; PROTOCOL section 6 and ROBOT_TEST_PLAN corrected | `runner/tests/test_topology.py` (28) |
+| S1 gate arm/waist | fixed | the gate is ONE definition (`runner/gate_spec.py`) used by runner, harness (`handover_common.py`), `bc/rollout.py` and the generated doc tables; arm 0.30, waist/legs 0.15 rad from MuJoCo v9 N=200 (max 0.058/0.018/0.052) | `test_gate_mujoco.py`, `test_switch_invariants.py` |
+| b2 dq definition | resolved | EMA alpha 0.2 per tick of |dq| per group (legs+waist 0.3, arms 0.6 rad/s); raw 0.25 in `bc/rollout.gate_task` is informational only | gate_spec tests |
+| b3 silence 0.08 vs 0.1 s | resolved | 80 ms after the runner's LAST command (= 60 ms after the touch); 0.1 s after the touch would be 0.12 s of silence, longer than the sim's 0.1 s hold | `test_silence_*` |
+| b4 FK height offset | resolved | harness FK is the runner's `estimate_height` (MuJoCo truth: runner reads 0.1-6.5 mm LOW, conservative; the old harness read up to 39 mm low); NOTE for Isaac: the stand-in `root_height` moves by < 1 mm at the default pose | `test_gate_mujoco.py::fk_truth` |
+| S2 post-release | fixed | after RELEASED the runner never publishes (send guard, `sent_after_release`); it watches read only: CONTROL within ramp + 0.10 s, tilt < 20 deg / height > 0.6 m, writer alive, no deploy safety stop; violation = alarm + exit 5; only action: the deploy's own stop, once, only when the robot is down and the gate was ours | `test_post_release.py` (one test per branch, fake deploy) |
+| S3 hand-started deploy | fixed | a writer with a gate file and no touch = exit 4 + alarm `unexpected_writer`; a writer without a `pose captured` log line = alarm `writer_not_gated_deploy`; the no-gate stock-deploy path B is unchanged (exit 0) | `test_post_release.py` |
+| S4 lost lowstate sample | partly (runner side only) | the gate is not touched while rt/lowstate had a gap > 20 ms in the last 0.5 s, so the deploy's 50 ms refusal cannot be triggered by a gap we already saw. NOT done: a gap AFTER the touch still kills the deploy (patch unchanged: its 10 x 2 ms retry must stay inside the 60 ms take-back budget and the binary cannot be built here); exit 3 still means restart the deploy | `test_post_release.py::test_s4_*` |
+| S5 | open (analysis, section 4) | unchanged | |
+| S6 fault on a not-yet-upright robot | fixed (scripted runner) | on the floor in the plan phase joint-speed, overrun and leg-tracking faults are noted for at most 25 (75) ticks per 3 s, then damp; all hard faults damp at once; an upright robot is never touched | `test_scripted.py::test_s6_*` |
+| S7 sonic_running false positive | fixed | own pid and ancestors are excluded; deploys are found by binary name | `test_sonic_running_does_not_see_itself_or_its_ancestors` |
+| S8 getup.npz | fixed | there is no alias: docs, layout comment, plugin default and the robot-day commands name `getup_v9.npz` (pinned sha) | `test_no_default_or_command_points_at_the_missing_alias_S8` |
+| S9 wait_for_deploy hang | fixed | a deploy that exits before `loaded` (seen process gone, or config line and no process for 2 s) ends the wait at once; remote-configured deploy refused | `test_topology.py` |
+

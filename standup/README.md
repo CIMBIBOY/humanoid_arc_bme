@@ -16,3 +16,13 @@ behind (they stay on Ramszesz). The first commit is the import untouched; every 
 Read first: `OPUS_REVIEW.md` (independent review, GO/NO-GO per robot stage), `scripted/STATUS.md`, `handover/STATUS.md`,
 `runner/STATUS.md`, `runner/ROBOT_TEST_PLAN.md`. Paths inside the imported files are Ramszesz paths; they are replaced as the
 files are touched.
+
+## Demo path, as changed on branch `standup-demo` (2026-12-11)
+
+* The robot is placed on its back; `runner/reposition.py` moves the limbs to the plan's row 0 (slow, low gains, bounded time, aborts if the body rolls,
+  refuses front/side), then the plan runs, then the hand-over. Read `handover/SWITCH_REVIEW.md` section 6 (what was fixed) and
+  `runner/ROBOT_TEST_PLAN.md` "Demo path" (the stages S0-S4).
+* The runner and the SONIC deploy run on the SAME host, the Jetson (PROTOCOL section 6); the runner enforces it.
+* One gate definition: `runner/gate_spec.py` (docs tables are generated: `python3 runner/gate_spec.py --update-docs`).
+* After the release the runner only watches (alarms, exit code 5); it never publishes again.
+

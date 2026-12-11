@@ -81,8 +81,13 @@ The get-up process may also announce "done, holding" (for example a file or ZMQ 
 | before the gate | last `$GATE.status` line is `pose-bad: ...` | Do not open the gate. The stance is too far from SONIC's default (for example r7's twisted hip, -2.4 rad); the get-up must stand properly first. |
 | 80 ms after the runner's LAST command (= 60 ms after the touch) | no rt/lowcmd from the deploy | The deploy is dead: nobody is commanding the robot. The get-up controller must take back over at once. |
 | at once (the runner reads the log every tick in the window) | deploy exited with code 3 (`refused: ...` in `$GATE.status`) | The pose went bad between `pose-ok` and the gate (a race). The deploy sent NOTHING. The get-up must resume holding at once: it is the same situation as "no rt/lowcmd" above. v3 no longer falls back to the stock ramp in any case. Chosen on purpose: sending a damping command instead would drop a standing robot (hf4). |
-| gate + 1.5 s | no `transitioning to CONTROL state` in the log | The policy is not balancing: the robot will fall. Same as a fall. |
-| 0-10 s after the gate | IMU tilt > 20 deg or FK height < 0.6 m | Treat as falling. See below. |
+| before the gate | rt/lowstate had a gap > 20 ms in the last 0.5 s (S4) | Do not touch the gate yet; the deploy refuses a sample older than 50 ms and is then gone. The get-up keeps balancing; the gate waits until the gap has left the 0.5 s window. |
+| before the gate | a writer appears on rt/lowcmd although the gate was never touched (S3: a deploy started by hand) | The runner stops publishing (never fights a writer), exit 4, alarm `unexpected_writer`. It is NOT a hand-over. Only with no gate file at all (stock deploy, path B, section 5) is the first foreign writer the expected hand-over. |
+| ramp time + 0.10 s (0.60 s) after SONIC's first command | no `transitioning to CONTROL state` in the log (the old "gate + 1.5 s" is gone: the deploy's ramp is read from its own `mode:` line, CONTROL follows `Init Done` at the next tick) | Alarm `no_control` (exit 5). The runner sends nothing; see "after the release" below. |
+| from the release, every tick | IMU tilt > 20 deg or FK height < 0.6 m for 3 ticks (60 ms) | Alarm `post_release_fall` (exit 5). Read only, see "after the release" below. |
+| from the release | no new rt/lowcmd for 0.5 s; no rt/lowstate; `[ERROR] Safety check failed` in the deploy log; no `pose captured` line before SONIC's first command (the writer is not our gated deploy) | Alarms `writer_stalled`, `no_lowstate`, `deploy_safety_stop`, `writer_not_gated_deploy`. Read only. |
+
+**After the release (S2).** The one-writer invariant: from the first foreign rt/lowcmd the runner NEVER publishes again (`send()` drops everything in RELEASED and counts it in `sent_after_release`; a test spies on the publisher). The runner may only have commanded again if SONIC had provably never sent, which is the take-back inside the 80 ms window and nowhere else. After the release the runner keeps watching, read only: the deploy's log (`Init Done`, CONTROL line, safety stop), rt/lowcmd arrival, rt/lowstate. A violation sets exit code 5 and a loud alarm (status file `alarms`) for the operator, who has the frame. The only action on the robot is the deploy's OWN stop (ZMQ `stop=1`, sent once, through the starter we started), and only when the robot is DOWN (tilt > 60 deg or height < 0.4 m for 0.5 s) and only for a deploy whose gate we touched: it is the same stop `O` would give, on a robot that is already on the floor. An upright or tilting robot is never given a stop: the stop is damping, damping is a fall.
 
 **On a fall during the hand-over:**
 - Recommended: do NOT press `O` (damping) while the robot is still upright or merely tilting. Leave the SONIC policy running.
@@ -102,7 +107,14 @@ The get-up process may also announce "done, holding" (for example a file or ZMQ 
 - Send the ZMQ start message during INIT. It is latched, and the planner initialises meanwhile. The policy then starts on the tick after Init Done, with no wait.
 - Measured with a rigid hold until Init Done: 4 of 4 valid trials survived. No balance exists before that point: release the hold only after `transitioning to CONTROL state`.
 
-## 6. Build on the robot (Jetson, the deploy's own build)
+## 6. Where it runs: the runner and the deploy on the SAME host (the Jetson)
+
+This is a hard requirement (SWITCH_REVIEW B1), not a preference. The gate is a file (`touch`) and the status file and the deploy log are read from disk, the deploy's `/proc/<pid>/environ` and command line are checked, and the take-back window is 80 ms: none of that works across machines (a network file system adds latency and caching; a remote deploy cannot be inspected).
+* Run the runner in `tmux` on the Jetson (`ssh unitree@<jetson>`, `tmux`), `--iface` = the robot's own network port there (eth0 on the PC2/Jetson, to be confirmed on the day with `ip a`), not a laptop link.
+* The deploy is started on the same Jetson with `--zmq-host 127.0.0.1 --zmq-port 5556`. The runner's ZMQ start sender binds 127.0.0.1 only (`--sonic-zmq-bind`), and refuses a non-loopback bind, a gate file on a network file system (nfs, cifs, sshfs...), a deploy whose command line has another `--zmq-host` or port, and a deploy that exits before its `loaded` line (no 600 s wait). The refusal text says "the runner and the deploy must run on the SAME host" and the wait-timeout message names this host.
+* Assumed on the Jetson (JetPack, aarch64, Python 3.10.12; measured in `runner/tests/test_topology.py`): only stdlib, numpy, pyyaml, pyzmq and unitree_sdk2py are imported by the scripted runner (onnxruntime only for the RL runner); all runner files parse as Python 3.10; one control tick costs 0.37 ms median / 0.49 ms max on the workstation, and the test requires that even 8x slower would stay below 40 ms. NOT measured on the Jetson itself: do `getup_scripted.py ... dry-run` there first and read `compute_ms` in the summary.
+
+## 7. Build on the robot (Jetson, the deploy's own build)
 
 The deploy on the robot is NVIDIA's `gear_sonic_deploy`, built with `just build` (that is what `deploy.sh` runs; CMake, TensorRT, CUDA from JetPack). See day1/INSTALL_CHECKLIST.md for the paths (`SONIC` = the gear_sonic_deploy folder on the Jetson).
 
@@ -139,7 +151,7 @@ SONIC_START_GATE_FILE=/tmp/sonic_gate bash deploy.sh ...     # must print [stand
   - A file with a future mtime opens the gate early: delete it first.
   - Ctrl-C during the wait is safe: nothing has been sent.
 
-## 7. Files (standup_overnight/handover/)
+## 8. Files (standup_overnight/handover/)
 
 | file | what |
 |---|---|
