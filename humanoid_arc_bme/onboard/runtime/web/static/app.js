@@ -446,6 +446,7 @@
       for (const [x, y] of lo.slice(0, 4)) wl([[x, y, z0.z_min], [x, y, z0.z_max]]);
     }
     const dot = (arr, col, size) => { mctx.fillStyle = col; for (const h of arr || []) { const w = W(h[0] / 100, h[1] / 100, h[2] / 100), q = proj(w[0], w[1], w[2]); if (q) mctx.fillRect(q[0] - size / 2, q[1] - size / 2, size, size); } };
+    if (scan.cells) dot(scan.cells.flat(), "#ffa500", 3);                           // depth guard: every cell it treats as an obstacle (remembered ones too)
     dot(scan.ignored_near, "#e879f9", 4);                                           // returns inside min_range: ignored by the guard
     for (const g of [scan.fwd, scan.rear]) if (g) dot(g.hits, "#ff6b6b", 5);        // returns in the zone
     for (const g of [scan.fwd, scan.rear]) {
