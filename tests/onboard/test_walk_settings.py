@@ -62,7 +62,7 @@ def test_controller_messages_per_kind_and_reset_on_disarm():
 
     sent = []
     c = GrootPlannerController(SimpleNamespace(send=sent.append), enabled=True, select_planner=False, threaded=False, clock=lambda: 0.0)
-    for mode, cmd, expect in ((18, (0.4, 0, 0), 18), (18, (0.0, 0, 0), 0), (4, (0.4, 0, 0), 4), (8, (0.0, 0, 0), 8)):
+    for mode, cmd, expect in ((18, (0.4, 0, 0), 18), (18, (0.0, 0, 0), 0), (4, (0.4, 0, 0), 4)):
         c.set_mode(mode)
         c._cmd = cmd
         c._planner_msg()
@@ -90,3 +90,19 @@ def test_walk_is_refused_without_the_guard(rt):
     with pytest.raises(PermissionError, match="guard"):
         rt.set_walk_settings({"mode": 2, "confirm": "MODE WALK"})
     assert rt.lim.vx_max == 0.4
+
+
+@pytest.mark.parametrize("mode", [5, 6, 7, 8, 14])
+def test_floor_modes_are_gone(mode, rt):
+    """Removed 2026-12-11: standing up out of them is not safe."""
+    with pytest.raises(ValueError):
+        rt.set_walk_settings({"mode": mode, "confirm": "MODE LIE FACE DOWN"})
+    assert mode not in [m["id"] for m in rt.walk_settings()["modes"]]
+
+
+def test_squat_does_not_go_below_its_floor():
+    from humanoid_arc_bme.onboard.runtime.groot_controller import GrootPlannerController
+
+    c = GrootPlannerController(SimpleNamespace(send=lambda m: None), enabled=True, select_planner=False, threaded=False, clock=lambda: 0.0)
+    c.set_mode(4, 0.2)
+    assert c.mode_height == 0.55

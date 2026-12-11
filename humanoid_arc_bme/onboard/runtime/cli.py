@@ -337,8 +337,9 @@ def build_operator(args, clock=time.monotonic):
     if os.environ.get("G1_NO_MAP") == "1":      # the map is advisory; this frees CPU for the 50 Hz control loop
         pass
     elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
-        # kept 10 minutes (operator 2026-12-11: "should not forget"): with 15 s the floor seen earlier turned unknown again and routes ended elsewhere
-        rt.mapview = MapView(keep_s=float(os.environ.get("G1_MAP_KEEP_S") or 600.0), level_floor=True)
+        # 60 s: with 15 s the floor seen earlier turned unknown again and routes ended elsewhere; with 10 min (tried 2026-12-11) stale points
+        # turned the map red and planning slow. Longer needs erasing what the lidar sees through.
+        rt.mapview = MapView(keep_s=float(os.environ.get("G1_MAP_KEEP_S") or 60.0), level_floor=True)
         if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
             from .planner2d import connect
             connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)

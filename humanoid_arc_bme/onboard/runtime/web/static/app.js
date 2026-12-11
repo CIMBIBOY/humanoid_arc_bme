@@ -588,7 +588,7 @@
     const cur = w.modes.find((m) => m.id === w.mode);
     $("wwarn").textContent = cur ? cur.warn : "";
     $("wheightrow").hidden = !(cur && cur.height);
-    if (cur && cur.height) { $("wheight").value = w.height; $("wheightval").textContent = Number(w.height).toFixed(2) + " m"; }
+    if (cur && cur.height) { $("wheight").min = cur.height[0]; $("wheight").max = cur.height[1]; $("wheight").value = w.height; $("wheightval").textContent = Number(w.height).toFixed(2) + " m"; }
     for (const [id, v, lo, hi, unit] of [["wspeed", w.speed, w.speed_min, w.speed_max, "m/s"], ["wturn", w.turn, w.turn_min, w.turn_max, "rad/s"]]) {
       $(id).min = lo; $(id).max = hi; $(id).value = v; $(id + "val").textContent = `${Number(v).toFixed(2)} ${unit} (max ${Number(hi).toFixed(2)})`;
     }

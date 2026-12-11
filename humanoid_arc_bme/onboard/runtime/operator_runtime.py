@@ -527,6 +527,9 @@ class OperatorRuntime:
             return {"code": code, "expires_in_s": self.lim.arm_challenge_ttl_s, "type_this": f"ARM {code}"}
 
     def confirm_arm(self, text: str, client: str = "local") -> tuple[bool, str]:
+        prepare = getattr(self.controller, "prepare_arm", None)
+        if prepare is not None:
+            prepare()                       # slow work first, so the control loop keeps ticking
         with self._locked():
             now = self.clock()
             checks = self.preflight(now)

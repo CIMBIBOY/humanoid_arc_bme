@@ -87,6 +87,7 @@ if os.environ.get("G1_MESSAGE_HOLD") == "1":
 GOAL_START_S = 60.0                      # a goal not started within this is dropped
 MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 30, 0.8, 0.5, 60.0      # twice as quick to react since 2026-12-11
 REPLAN_PERIOD_S = 0.25
+PARTIAL_GAIN_M = 0.3        # a new goal's part route must end at least this much nearer to the goal than the robot is
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
 TRAVEL_FACTOR, TRAVEL_EXTRA_M = 3.0, 10.0   # a goal is dropped after walking this much more than its straight distance (exploring in circles)
 
@@ -174,6 +175,13 @@ class NavSessionAdapter:
             raise
         if self.navlog is not None:
             self.navlog.plan(why, (fix[1], fix[2], fix[3]), asked, path, None, 1000 * (time.perf_counter() - t0), self.replans)
+        # A NEW goal's part route must lead toward it. 2026-12-11 on the robot: goal 1.5 m away, the route went the other way to the edge of
+        # the seen floor and ended 1.7 m from the goal. (Replans keep exploring: going round something may lead away for a while.)
+        if why == "new goal" and path.partial and math.dist(path[-1], asked[-1]) > math.dist(path[0], asked[-1]) - PARTIAL_GAIN_M:
+            msg = "no way toward the goal on the floor seen so far (the only part route leads away): choose a nearer point, or look around first"
+            if self.navlog is not None:
+                self.navlog.plan(why, (fix[1], fix[2], fix[3]), asked, None, msg, 1000 * (time.perf_counter() - t0), self.replans)
+            raise ValueError(msg)
         path.gen, path.goals = gen, [(float(g[0]), float(g[1])) for g in goals]
         return path
 

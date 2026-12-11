@@ -630,9 +630,25 @@ class GrootPlannerController(Controller):
             self.yaw = 0.0
             self._write_state(None, None, cleared)
 
+    _prescan = None                          # (clock, deploy identity) found by prepare_arm
+    PRESCAN_MAX_AGE_S = 3.0
+
+    def prepare_arm(self) -> None:
+        """Call WITHOUT the runtime lock, just before on_arm: the /proc scan for the deploy takes over a second in the busy runtime
+        (2026-12-11: under the lock it stalled the control loop at every ARM, `watchdog:control_loop_stalled`)."""
+        self._prescan = None
+        if self.deploy_identity is not None:
+            try:
+                self._prescan = (self.clock(), self.deploy_identity())
+            except Exception:  # noqa: BLE001 - on_arm scans again and reports it
+                pass
+
     def _current_deploy(self):
         if self.deploy_identity is None:
             return None
+        pre, self._prescan = self._prescan, None
+        if pre is not None and 0.0 <= self.clock() - pre[0] <= self.PRESCAN_MAX_AGE_S:
+            return None if pre[1] is None else tuple(pre[1])
         try:
             v = self.deploy_identity()
         except MultipleDeploys:

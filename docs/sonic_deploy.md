@@ -34,9 +34,54 @@ The speed slider is a **fraction of the forward cap** in the limits file (`confi
 The robot **does not step below 0.3 m/s** (slow-walk planner), so below ~60 % it just stands: the label turns red and the header's
 "sending" field says "below 0.3: idle". The turn slider is a fraction of the turn cap (0.5 rad/s). The planner also logs what it sent.
 
+## The `sonic` command
+Settings come from `config/sonic.yaml`; this page and `deploy/sonic --help` list everything it takes.
+
+| command | what it does | needs |
+|---|---|---|
+| `sonic --deploy` | start the SONIC deploy (the walking policy) in tmux `deploy:sonic`; wait for **Init Done** | |
+| `sonic --ui` | lidar + DLIO + web page in tmux `deploy:runtime`, prints the address | |
+| `sonic --ui --deploy-restarted` | the same, **once after restarting the deploy**: the next ARM takes a new heading reference. Cures "facing reference unknown" | a freshly started deploy |
+| `sonic --stop` | stop the web page and lidar containers; the deploy is **not** touched (`O` in its window stops it: the robot goes limp) | |
+| `sonic --status` | deploy, containers, tmux windows, vendor mode | |
+| `sonic heading` | 30 s with the robot standing still: does the localiser's heading hold? OK / FAIL | `--ui` |
+| `sonic stoptest` | watches while you drive: speed, stopping distance, braking rate. Sends nothing | `--ui` and the deploy; hold W for 3 s, release |
+| `sonic devoff` (`sonic --off`) | leave developer mode: the vendor's own control takes the robot back. Asks if the robot is supported | deploy stopped |
+| `sonic --send [RUN...]` | copy the latest (or named) run folders to `send.target` | |
+
+Options: `--config FILE`, `--dry-run` (print only), `--yes` (no questions).
+
+### Switches for one run (put them before `sonic --ui`)
+| switch | default | effect |
+|---|---|---|
+| `G1_DEPTH=1` / `0` | from `ui.obstacle_guard` | depth guard / lidar guard |
+| `G1_HEADING_FOLLOW=1` | off | walk where the body points (see below) |
+| `G1_MAP_KEEP_S=<s>` | 60 | how long the map remembers a point |
+| `G1_LEVEL=0` | on | stop levelling the lidar by torso tilt |
+| `G1_WALK_FLOOR=0` | on | let a goal slow below walking speed in turns (the robot then stands) |
+| `G1_NO_MAP=1` | off | no map, no goals (saves CPU) |
+| `G1_GOAL_SPEED`, `G1_STEER_DELAY`, `G1_MESSAGE_HOLD`, `G1_TURN_LEAD_S`, `G1_WALK_START` | unset | command timing experiments |
+
+`SONIC_*` variables are set from `config/sonic.yaml` and overwrite anything exported in the shell.
+
+## Open problems (2026-12-11, end of day)
+- **Control loop stalls** (`control loop silent`, limit 0.15 s): it shares one Python process with the web page, map and planner. Fix: move
+  map + costmap + planner to their own process. Until then: one browser tab, untick costmap / live scan when not needed.
+- **Red map from stale points**: one point marks a cell until it expires. Fix: erase cells the lidar sees through, then keep the map longer.
+- **Sideways drift**: not settled. Compare 4 m straight walks with and without `G1_HEADING_FOLLOW=1`.
+- **Overheating in postures**: squat and kneel heated the waist to 75 C. Kneeling is removed; keep squats short.
+- **Hands and the deploy's safety stop**: a joint over 35 rad/s makes the deploy exit and the robot goes limp (2026-12-11, getting up from
+  face down). Check the right wrist and hand before the next run. Keep the rope able to catch the robot.
+- **Squat floor 0.55 m is a guess**: set the height the operator trusts (`SQUAT_MIN_M` in `runtime/sonic_modes.py`).
+- **Not yet tried on the robot**: depth guard walking, `sonic stoptest`, the route-leading-away refusal, the ARM stall fix beyond two ARMs,
+  `facing_resync`.
+- **Depth camera** sometimes delivers no frames (the depth guard then blocks walking): replug its USB cable.
+- **Tests**: `test_nav_doorway.py::test_floored_move_holds_its_line_against_sideways_drift` fails (0.112 m, limit 0.1).
+
 ## Navigation log, costmap and map memory
 Each run folder gets `nav.jsonl` (every plan with its reason, route and planning time; stops; position and the three headings twice a second)
-and `nav_maps/goal_NNN.npz`. The costmap shows never-seen floor in grey. The map is kept 10 minutes (`G1_MAP_KEEP_S`); **Clear map** empties it.
+and `nav_maps/goal_NNN.npz`. The costmap shows never-seen floor in grey. The map is kept 60 s (`G1_MAP_KEEP_S`); **Clear map** empties it.
+(10 minutes was tried on 2026-12-11: stale points turned it red and slowed planning.)
 Replanning reacts in about half the time it did.
 
 ## Walking sideways: heading follow (`G1_HEADING_FOLLOW=1`, off by default)
@@ -53,7 +98,7 @@ The run log gets a `lidar_level` line each second: torso tilt, floor slope befor
 All planner modes of the deploy are listed (walking, styled gaits, postures, floor gaits, boxing). **Only slow walk has been run on this robot.**
 Any other mode: Joystick tab only, a typed `MODE <NAME>` confirmation, only while standing; arm, disarm and STOP go back to slow walk.
 **Walk** (starts at 0.8 m/s) raises the forward limit to 1.0 m/s only while it is selected; it needs the obstacle guard, which stops it about 1.6 m short.
-Run and the 0.7 m/s modes stay disabled by the 0.5 m/s limit. STOP in a posture makes the robot stand up. Lying and crawling may damage the Dex3 hands.
+Run and the 0.7 m/s modes stay disabled by the 0.5 m/s limit. STOP in a posture makes the robot stand up. The lying, crawling and kneeling modes were removed and the squat stops at 0.55 m (2026-12-11: standing up from face down made the robot fall).
 
 ## What `config/sonic.yaml` switches
 | key | meaning |

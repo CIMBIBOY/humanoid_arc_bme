@@ -24,10 +24,10 @@ class Mode:
 
 
 _ARMS = "The arms swing hard: nobody within reach."
-_FLOOR = "Goes down on the floor: may damage the Dex3 hands; the lidar guard is meaningless in this pose; getting up again is UNTESTED."
 _POSE = "Posture change: the lidar guard assumes a standing robot. STOP makes it stand up."
 _STYLE = "Styled gait: its real speed is not known."
 
+SQUAT_MIN_M = 0.55         # lowest squat offered: the operator says it is safe only down to some height (2026-12-11, not measured)
 MODES = (
     Mode(1, "slow walk", "walking", vmin=0.1, vmax=0.8),
     Mode(2, "walk", "walking", vmin=0.8, vmax=2.5, warn="Faster than anything tried on this robot."),
@@ -42,12 +42,11 @@ MODES = (
     Mode(25, "gun walk", "styles", warn=_STYLE),
     Mode(26, "scare walk", "styles", warn=_STYLE),
     Mode(17, "forward jump", "styles", warn="A JUMP. Never on a rope that can snag; never near people."),
-    Mode(4, "squat", "postures", kind="posture", height=(0.2, 0.8), warn=_POSE),
-    Mode(5, "kneel on two knees", "postures", kind="posture", height=(0.2, 0.8), warn=_POSE),
-    Mode(6, "kneel", "postures", kind="posture", height=(0.2, 0.8), warn=_POSE),
-    Mode(7, "lie face down", "floor", kind="posture", warn=_FLOOR),
-    Mode(8, "crawl on hands", "floor", kind="ground", vmin=0.4, vmax=1.0, warn=_FLOOR),
-    Mode(14, "crawl on elbows", "floor", kind="ground", vmin=0.7, vmax=1.0, warn=_FLOOR),
+    Mode(4, "squat", "postures", kind="posture", height=(SQUAT_MIN_M, 0.8), warn=_POSE),
+    # 5 kneel on two knees, 6 kneel: removed 2026-12-11 (operator): a STOP or fault stands the robot straight up out of the posture, and
+    # kneeling overheated the waist.
+    # 7 lie face down, 8 crawl on hands, 14 crawl on elbows: removed 2026-12-11 (operator). Lying face down, then standing up, made the
+    # robot fall on its face. Not selectable and refused by the server.
     Mode(9, "boxing stance", "boxing", kind="posture", warn=_ARMS),
     Mode(10, "boxing walk", "boxing", vmin=0.7, vmax=1.5, warn=_ARMS),
     Mode(11, "left punch", "boxing", vmin=0.7, vmax=1.5, warn=_ARMS),

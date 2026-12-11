@@ -3,6 +3,8 @@
 #
 #   sonic --deploy    start the SONIC deploy (the walking policy) in tmux window <session>:sonic
 #   sonic --ui        start lidar + DLIO + the web client (runtime) in tmux window <session>:runtime and print the address
+#                     add --deploy-restarted once after restarting the deploy (new heading reference at ARM)
+#   G1_HEADING_FOLLOW=1 sonic --ui   walk where the body points; G1_MAP_KEEP_S=<s> map memory (default 60). All switches: docs
 #   sonic heading     30 s standing still: does the localiser's heading hold?
 #   G1_DEPTH=1 sonic --ui   this run only: depth guard (G1_DEPTH=0: lidar guard; default from sonic.yaml)
 #   sonic stoptest    watches while you drive: how far and how fast the robot stops
@@ -15,7 +17,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 RUNS="$HOME/g1_runs"
 CFG="$REPO/config/sonic.yaml"; DRY=0; YES=0; ACTION=""; ARGS=()
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR>1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; }   # the header comment
 while [ $# -gt 0 ]; do
     case "$1" in
         --deploy|--ui|--off|--stop|--send|--status) ACTION="$1" ;;
@@ -24,6 +26,7 @@ while [ $# -gt 0 ]; do
         stoptest|--stoptest) ACTION="--stoptest" ;;
         --config) CFG="$2"; shift ;;
         --dry-run) DRY=1 ;;
+        --deploy-restarted) RESTARTED=1 ;;     # with --ui, once, right after restarting the deploy: new heading reference at ARM
         --yes|-y) YES=1 ;;
         -h|--help) usage; exit 0 ;;
         -*) echo "unknown option $1" >&2; usage >&2; exit 2 ;;
@@ -33,6 +36,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$ACTION" ] || { usage >&2; exit 2; }
 eval "$("$REPO/.venv/bin/python" "$REPO/deploy/sonic_tools/sonic_config.py" "$CFG")" || exit 2
+[ "${RESTARTED:-0}" = 1 ] && SONIC_EXTRA="$SONIC_EXTRA --deploy-restarted"
 [ "${G1_DEPTH:-0}" = 1 ] && SONIC_GUARD=1 SONIC_GUARD_KIND=footprint SONIC_SENSORS=config/autonomy_footprint.yaml   # one run with the depth guard
 [ "${G1_DEPTH:-}" = 0 ] && [ "$SONIC_GUARD_KIND" = footprint ] && SONIC_GUARD_KIND=lidar SONIC_SENSORS=config/autonomy_lidar.yaml   # one run without the depth camera
 mkdir -p "$RUNS"
