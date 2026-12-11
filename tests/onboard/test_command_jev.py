@@ -124,7 +124,7 @@ def test_fake_jev_modes_and_clock():
     with pytest.raises(ConnectionError):
         FakeJev(mode="error").classify("x", OPTS, {})
     assert FakeJev(mode="malformed").classify("x", OPTS, {}) == "pick"
-    assert FakeJev(mode="low_prob").classify("fetch", OPTS, {}) == ("pick", 0.3)
+    assert FakeJev(mode="low_prob").classify("fetch", OPTS, {}) == ("fetch", 0.3)
     out = FakeJev(mode="outage_after:1")
     out.classify("fetch", OPTS, {})
     with pytest.raises(ConnectionError):
