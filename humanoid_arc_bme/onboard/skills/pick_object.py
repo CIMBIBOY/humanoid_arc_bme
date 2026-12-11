@@ -46,6 +46,10 @@ RUNNING, SUCCEEDED, FAILED = "running", "succeeded", "failed"
 ZERO = (0.0, 0.0, 0.0)
 LEFT_DEFAULT = (0.2, 0.2, 0.0, 0.6, 0.0, 0.0, 0.0)
 HAND_HULL_PATH = CONFIG_DIR / "dex3_right_hand_hull.json"   # measured Dex3 hand (scripts/isaac/hand_hull_dump.py)
+# Where the object's centre stands before the arm moves, per grasp style: (ahead of the pelvis, toward the grasping arm's side), metres.
+# One table for the robot executor and the Isaac harness. top: the old demo's stance, solvable with the waist pitch held (SONIC) and
+# validated under SONIC in Isaac (cup / mug, 2026-12-11); side: the offline reach sweep's dock pose (joint margin 0.049).
+STANCE_M = {"top": (0.42, 0.18), "side": (0.275, 0.35)}
 TIMEOUTS = {"plan": 2.0, "ready": 12.0, "pregrasp": 12.0, "approach": 10.0, "close": 4.0, "grip": 4.0, "lift": 8.0, "place": 15.0, "release": 4.0, "retreat": 8.0,
             "home": 8.0}
 HELD = ("lift", "rise", "carry", "place")
