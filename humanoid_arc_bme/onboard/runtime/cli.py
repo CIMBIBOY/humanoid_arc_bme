@@ -359,7 +359,10 @@ def serve(args) -> int:
         if getattr(rt, "mapsvc", None) is not None:
             rt.mapsvc.close()
         for close in reversed(getattr(rt, "footprint_closers", ()) or ()):
-            close()
+            try:
+                close()
+            except Exception as e:  # noqa: BLE001 - one failed close must not skip the others, the disarm or the logs
+                print(f"shutdown: {type(e).__name__}: {e}")
         if rt.autonomy is not None:
             rt.autonomy.close()
         if getattr(rt, "sensors", None) is not None:

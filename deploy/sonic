@@ -95,7 +95,7 @@ case "$ACTION" in
     run vendor_tool select "$SONIC_VENDOR_MODE"
     ;;
 --stop)
-    run docker stop g1_runtime g1_slam 2>/dev/null || true
+    run docker stop -t 25 g1_runtime g1_slam 2>/dev/null || true
     has_window runtime && run tmux kill-window -t "$SONIC_TMUX:runtime" || true
     echo "web client and lidar container stopped. The SONIC deploy is NOT touched (O in its window)."
     ;;

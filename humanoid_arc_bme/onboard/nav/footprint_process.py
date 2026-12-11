@@ -27,7 +27,19 @@ def realsense_camera(cfg: dict):
     c = cfg["camera"]
     ground_z = float(cfg.get("pelvis_height_m", 0.78)) + float(c["mount_torso_xyz"][2])
     mount = camera_pose_from_mount((c["mount_torso_xyz"][0], c["mount_torso_xyz"][1], ground_z), math.radians(float(c["pitch_down_deg"])))
-    return RealSenseSource(mount, width=int(c.get("width", 640)), height=int(c.get("height", 480)), fps=int(c.get("fps", 15)))
+    def open_():
+        return RealSenseSource(mount, width=int(c.get("width", 640)), height=int(c.get("height", 480)), fps=int(c.get("fps", 15)))
+
+    try:
+        return open_()
+    except RuntimeError as e:                # the firmware can stop answering after an unclean stop: reset the device, try once more
+        print(f"depth camera did not open ({e}); resetting it once")
+        import pyrealsense2 as rs
+
+        for dev in rs.context().query_devices():
+            dev.hardware_reset()
+        time.sleep(8.0)
+        return open_()
 
 
 def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) -> None:
@@ -83,7 +95,7 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
 class ProcessGuardWorker:
     def __init__(self, lidar, joints_fn, attitude_fn, pose_fn, fcfg: FootprintConfig, stride: int, cfg: dict,
                  camera_factory=realsense_camera, rate_hz: float = 10.0, max_input_age_s: float = 0.45, max_result_age_s: float = 0.3,
-                 start_timeout_s: float = 40.0, clock=time.monotonic):
+                 start_timeout_s: float = 60.0, clock=time.monotonic):
         self.lidar, self.joints_fn, self.attitude_fn, self.pose_fn = lidar, joints_fn, attitude_fn, pose_fn
         self.cfg, self.period, self.clock = fcfg, 1.0 / rate_hz, clock
         self.max_input_age_s, self.max_result_age_s = max_input_age_s, max_result_age_s
@@ -195,5 +207,5 @@ class ProcessGuardWorker:
                 self._conn.send(None)                      # the child closes the camera and exits
         except (OSError, ValueError, BrokenPipeError):
             pass
-        self._proc.join(5.0)
+        self._proc.join(12.0)                              # the child waits for its camera reader first
         self._kill()

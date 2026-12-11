@@ -451,8 +451,10 @@ class DepthPoints:
         self._frame = None
         self.error: str | None = None
         self._stop = threading.Event()
+        self._thread = None
         if start:
-            threading.Thread(target=self._run, daemon=True, name="footprint-depth").start()
+            self._thread = threading.Thread(target=self._run, daemon=True, name="footprint-depth")
+            self._thread.start()
 
     def capture(self) -> None:
         """Read one frame (blocks as long as the camera does)."""
@@ -479,3 +481,5 @@ class DepthPoints:
 
     def close(self) -> None:
         self._stop.set()
+        if self._thread is not None:
+            self._thread.join(6.0)          # the camera must not be closed under a thread still reading it (a frame wait is at most 5 s)

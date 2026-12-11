@@ -133,4 +133,7 @@ class _RealSensePipeline:
 
     def stop(self) -> None:
         if self._pipe is not None:
-            self._pipe.stop()
+            try:
+                self._pipe.stop()
+            except RuntimeError as e:       # a pipeline librealsense already stopped (device reset) must not abort the shutdown
+                print(f"depth camera stop: {e}")

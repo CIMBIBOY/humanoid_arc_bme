@@ -69,3 +69,23 @@ def test_a_camera_that_cannot_open_refuses_to_start():
     src = SimpleNamespace(hub=SimpleNamespace(lidar=Lidar(floor()), localizer=None))
     with pytest.raises(RuntimeError, match="No device connected"):
         build_footprint_worker(rt_with_state(), src, cfg(require_depth=True), separate_process=True, camera_factory=no_camera)
+
+
+def test_closing_the_depth_reader_waits_for_a_read_in_progress():
+    import threading
+
+    from humanoid_arc_bme.onboard.nav.footprint_guard import DepthPoints
+
+    reading, done = threading.Event(), threading.Event()
+
+    class Slow:
+        def latest(self):
+            reading.set()
+            time.sleep(0.5)
+            done.set()
+            return None
+
+    d = DepthPoints(Slow())
+    assert reading.wait(2)
+    d.close()
+    assert done.is_set() and not d._thread.is_alive()
