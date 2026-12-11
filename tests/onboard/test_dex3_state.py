@@ -68,3 +68,18 @@ def test_the_robot_configs_ask_for_the_dds_hand_feed():
 
     for name in ("autonomy.yaml", "autonomy_footprint.yaml", "autonomy_lidar.yaml", "autonomy_noguard.yaml"):
         assert yaml.safe_load((CONFIG_DIR / name).read_text())["hands"]["source"] == "dds", name
+
+
+def test_language_minilm_wraps_the_grammar_and_falls_back_to_it(monkeypatch):
+    from humanoid_arc_bme.onboard.command import embed_intent
+    from humanoid_arc_bme.onboard.command.composite import CompositeParser
+    from humanoid_arc_bme.onboard.command.types import Fetch
+    from humanoid_arc_bme.onboard.paths import CONFIG_DIR
+    from humanoid_arc_bme.onboard.runtime.autonomy_main import build_stack, load_config
+
+    monkeypatch.setattr(embed_intent, "load_classifier", lambda *a, **k: None)      # the model is not on this machine: grammar only
+    cfg = load_config(CONFIG_DIR / "autonomy.yaml")
+    assert cfg["language"]["classifier"] == "minilm"
+    stack = build_stack(cfg, arm=object())
+    assert isinstance(stack.parser, CompositeParser) and stack.parser.classifier is None
+    assert stack.parse("bring me the red mug") == Fetch("cup", "red")

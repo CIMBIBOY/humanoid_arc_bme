@@ -26,6 +26,7 @@ targets on any failure (opening the hand would drop a held object).
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 import uuid
 import traceback
@@ -51,11 +52,30 @@ PHASE_TIMEOUT_S = {"stop_settle": 10.0, "turn": 60.0, "go": 240.0, "path": 400.0
 WALKING_COMMANDS = ("Move", "Pick", "Route", "Fetch")      # the commands that walk the base with the pick / servo machinery
 # Fetch stage shown to the operator (TaskStatus.phase) for each internal phase; "turn" and "go" depend on the leg (search turn or the way back).
 FETCH_STAGE = {"search": "searching", "approach": "going", "settle": "picking", "plan": "picking", "grasp": "picking", "grasp_obj": "picking",
-               "return": "returning", "present": "handing over", "handover": "handing over", "release": "handing over",
+               "return": "returning", "backoff": "returning", "present": "handing over", "handover": "handing over", "release": "handing over",
                "open_wait": "handing over", "rest": "arm home", "home": "arm home"}
 IDLE, RUNNING, SUCCEEDED, FAILED = "idle", "running", "succeeded", "failed"
 ZERO = (0.0, 0.0, 0.0)
 ZERO_CMD = ZERO
+
+
+@functools.lru_cache(maxsize=1)
+def _vocabulary():
+    from humanoid_arc_bme.onboard.command.vocabulary import load_vocabulary
+
+    return load_vocabulary()
+
+
+def grasp_spec(label: str, pos: tuple):
+    """pick_object's ObjectSpec for a vocabulary object at `pos` (its nominal shape and size from config/vocabulary.yaml), None if unknown."""
+    from humanoid_arc_bme.onboard.skills.pick_object import ObjectSpec
+
+    v = _vocabulary().objects.get(label)
+    if v is None:
+        return None
+    if v.shape == "cylinder":
+        return ObjectSpec("cylinder", pos, radius_m=float(v.radius_m), height_m=float(v.height_m))
+    return ObjectSpec("box", pos, size_m=tuple(float(x) for x in v.size_m))
 
 
 @dataclass(frozen=True)
@@ -226,6 +246,14 @@ class ExecutorConfig:
     search_dwell_s: float = 1.0           # still at each heading: 5 perception frames at 5 Hz, enough for 3 of 5 (memory.k / memory.n)
     search_timeout_s: float = 300.0       # the whole sweep: 9 headings, each turn takes ~12 s when only 25% of the yaw command is delivered
     # Hand-over: stop handover_standoff_m short of the operator (P0) on the way back, facing P0; hold the object out at handover_tool_m.
+    # Back-off after the pick (operator decision 2026-12-11): docked, the pelvis is 0.11-0.17 m from the table and the guard refuses an in-place
+    # turn with anything within turn_clearance_m (0.45), so the return starts with a straight walk back of fetch_backoff_m (>= 0.45 - 0.11),
+    # along the path the robot just came in on. Reverse is allowed by the runner only under the rear exemption: a fresh lidar costmap with a
+    # clear rear corridor (skill_exemption.py); otherwise it stays stopped (reverse_unsensed / rear_blocked) and the leg fails with the reason.
+    fetch_backoff_m: float = 0.40
+    held_mask_margin_m: float = 0.03     # own-body mask of the held object: grown by this (wrist turns after the grasp, size spread)
+    fetch_backoff_mps: float = 0.30       # SONIC's gait floor (min_walk_mps); the runner caps it at the exemption's rear_speed_max
+    fetch_backoff_timeout_s: float = 8.0
     handover_standoff_m: float = 0.6      # arm reach (~0.3 m) + room for the operator's hand, and the operator keeps a person-sized gap
     handover_tool_m: tuple = (0.32, 0.18, 0.20)   # wrist, pelvis frame: ahead, sideways toward the holding arm, above the pelvis (chest height); IK-reachable
     handover_timeout_s: float = 60.0      # then FAILED "no one took it", the object stays held
@@ -233,10 +261,9 @@ class ExecutorConfig:
     arm_still_rad: float = 0.002          # arm joint targets that change by less than this per tick count as settled (IK noise is ~1e-4)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
     pick_plan_in_thread: bool = True
-    pick_object_reach: tuple = (0.275, 0.35)   # pick_object, right hand: the best standing pose of the offline reach sweep
-                                               # (skills/pick_object.reach_sweep: joint margin 0.049; table-height cup, kinematic model only)
-    object_sizes: tuple = (("cup", "cylinder", 0.04, 0.10), ("bottle", "cylinder", 0.035, 0.22), ("can", "cylinder", 0.033, 0.12),
-                           ("box", "box", 0.20, 0.26, 0.15))   # GUESSES until perception measures sizes: (label, kind, r|l, h|w[, h])
+    pick_grasp_style: str = "top"              # pick_object: "top" (validated under SONIC in Isaac 2026-12-11) | "side". The stand-off comes
+                                               # from pick_object.STANCE_M for the style, the object's shape and size from config/vocabulary.yaml
+    pick_waist_pitch_tracked: bool = False     # SONIC holds the waist pitch itself (PickConfig.waist_pitch_tracked); True for a controller that tracks it
 
     def __post_init__(self):
         if not is_num(self.min_walk_mps) or self.min_walk_mps < 0 or not is_num(self.stop_lead_m) or self.stop_lead_m <= 0:
@@ -280,6 +307,8 @@ class ExecutorConfig:
                 and 0.0 < self.walk_hold_hard_err_rad <= 1.57):
             raise ValueError("settle_gate_hold_s 0..5 (0 = off), settle_gate_yaw_rate (0, 1], settle_gate_heading_tol_rad (0, 0.5], "
                              "settle_gate_timeout_s > hold, walk_hold_s 0..5, walk_hold_hard_err_rad (0, 1.57]")
+        if self.pick_grasp_style not in ("top", "side"):
+            raise ValueError(f"pick_grasp_style: 'top' or 'side', not {self.pick_grasp_style!r}")
         if self.pick_skill not in ("arm_task", "pick_object"):
             raise ValueError("pick_skill: arm_task | pick_object")
         if not isinstance(self.avoid_enabled, bool):
@@ -294,6 +323,7 @@ class ExecutorConfig:
                 and self.handover_tool_m[1] > 0 and self.search_step_deg <= 90.0 and self.search_step_deg <= self.search_total_deg):
             raise ValueError("handover_tool_m: (ahead > 0, sideways > 0, up), search_step_deg <= 90 and <= search_total_deg")
         for n in ("search_step_deg", "search_total_deg", "search_dwell_s", "search_timeout_s", "handover_standoff_m", "handover_timeout_s",
+                  "fetch_backoff_mps", "fetch_backoff_timeout_s",
                   "handover_open_s", "arm_still_rad"):
             if not is_num(getattr(self, n)) or getattr(self, n) <= 0:
                 raise ValueError(f"{n}: must be a finite number > 0")
@@ -404,6 +434,11 @@ class TaskExecutor:
     def __init__(self, arm: ArmPickPlace | None = None, cfg: ExecutorConfig | None = None, clock: Callable[[], float] | None = None,
                  door=None, walk_profile=None, pull_detector: Callable[[], bool] | None = None):
         self.cfg = cfg or ExecutorConfig()
+        if self.cfg.pick_skill == "pick_object" and self.cfg.pick_grasp_style == "top":
+            from humanoid_arc_bme.onboard.skills.pick_object import warm_pockets
+
+            # the grasp pockets of every vocabulary object, solved once in the background now: a solve takes seconds, the plan phase has 2 s
+            self._pocket_warm = warm_pockets([grasp_spec(k, (0.0, 0.0, 0.0)) for k in _vocabulary().objects])
         self.arm = arm
         self.door = door               # skills.door_runner.DoorRunner, or None: "open the door" is refused
         self.walk_profile = walk_profile   # S1 profile (Limits) for gait-floor walking under a nav permit; None: the door runner's profile
@@ -887,7 +922,9 @@ class TaskExecutor:
     def _reach(self) -> tuple:
         """Where the object's centre must stand in the body frame (x ahead, |y| on the arm side) before the arm moves."""
         if self.cfg.pick_skill == "pick_object":
-            return self.cfg.pick_object_reach
+            from humanoid_arc_bme.onboard.skills.pick_object import STANCE_M
+
+            return STANCE_M[self.cfg.pick_grasp_style]
         return self.cfg.reach_x_m, self.cfg.reach_y_m
 
     def _obj_obs(self, obs):
@@ -899,12 +936,7 @@ class TaskExecutor:
         from humanoid_arc_bme.onboard.skills.pick_object import ObjectSpec
 
         label, color, pos = self._target
-        for row in self.cfg.object_sizes:
-            if row[0] == label:
-                if row[1] == "cylinder":
-                    return ObjectSpec("cylinder", tuple(pos), radius_m=row[2], height_m=row[3])
-                return ObjectSpec("box", tuple(pos), size_m=tuple(row[2:5]))
-        return None
+        return grasp_spec(label, tuple(pos))
 
     def _p_grasp_obj(self, obs, dt):
         from humanoid_arc_bme.onboard.skills.pick_object import PickConfig, PickObjectSkill
@@ -913,9 +945,10 @@ class TaskExecutor:
         if self._obj_skill is None:
             spec = self._object_spec()
             if spec is None:
-                self._finish(FAILED, f"no grasp for a {self._target[0]} (known: {', '.join(r[0] for r in self.cfg.object_sizes)})")
+                self._finish(FAILED, f"no grasp for a {self._target[0]} (known: {', '.join(_vocabulary().objects)})")
                 return ZERO, None
-            self._obj_skill = PickObjectSkill(spec, PickConfig(carry=True, plan_in_thread=self.cfg.pick_plan_in_thread,
+            self._obj_skill = PickObjectSkill(spec, PickConfig(carry=True, plan_in_thread=self.cfg.pick_plan_in_thread, grasp_style=self.cfg.pick_grasp_style,
+                                                               waist_pitch_tracked=self.cfg.pick_waist_pitch_tracked,
                                                                pelvis_height_m=self.cfg.pelvis_height_m), default_limits())
             st = self._obj_skill.start(obs.stamp, self._obj_obs(obs))
         else:
@@ -1139,8 +1172,40 @@ class TaskExecutor:
             return getattr(self, "_nav_permit", None)
         return None
 
+    def held_object(self):
+        """The object in the hand for the own-body mask (sensors/own_body: every guard then ignores it): (shape, size, hand, offset) or None.
+        Shape and size from the vocabulary; offset = the object centre from the hand's tool point in the body frame. For a pick_object grasp it
+        is exact at the grasp (R_wrist (pocket - tool offset), the wrist turned by the planned wrist yaw); the radius grows by
+        held_mask_margin_m for the wrist's later turns. Unknown geometry (arm_task): centred on the tool point, grown the same way."""
+        sk = self._carry or self._obj_skill
+        holding = (self.arm is not None and self.arm.holding) or self._carry is not None or (sk is not None and getattr(sk, "holding", False))
+        if not holding or self._target is None:
+            return None
+        v = _vocabulary().objects.get(self._target[0])
+        if v is None:
+            return None
+        m = self.cfg.held_mask_margin_m
+        offset = (0.0, 0.0, 0.0)
+        pocket = getattr(sk, "pocket", None)
+        if pocket is not None:
+            from humanoid_arc_bme.onboard.manipulation.kinematics import DEFAULT_TOOL_OFFSET
+
+            psi = math.radians(float(getattr(sk, "plan_info", {}).get("wrist_yaw_deg", 0.0)))
+            d = [float(pocket[i]) - DEFAULT_TOOL_OFFSET[i] for i in range(3)]
+            offset = (round(d[0] * math.cos(psi) - d[1] * math.sin(psi), 4), round(d[0] * math.sin(psi) + d[1] * math.cos(psi), 4), round(d[2], 4))
+        hand = self._side if self._side in ("left", "right") else "right"
+        if v.shape == "cylinder":
+            return ("cylinder", (float(v.radius_m) + m, float(v.height_m) + 2 * m), hand, offset)
+        return ("box", tuple(float(x) + 2 * m for x in v.size_m), hand, offset)
+
     def skill_exemption(self):
-        """The runner's door exemption while a relaxed (confirmed) door task runs, else None."""
+        """The runner's door exemption while a relaxed (confirmed) door task runs; the rear-only exemption while a Fetch steps back from
+        the table (reverse at most fetch_backoff_mps, rear corridor checked in the lidar costmap); else None."""
+        if self.busy() and self._phase == "backoff":
+            from humanoid_arc_bme.onboard.pipeline.perception.skill_exemption import SkillExemption
+
+            return SkillExemption(task_id="fetch_backoff", rear_allowed=True, rear_speed_max=self.cfg.fetch_backoff_mps,
+                                  rear_range_m=self.cfg.fetch_backoff_m + 1.0)
         if self.permit is None or self._door_skill is None:
             return None
         return self.door.make_exemption(self._door_skill, self._door_permit)
@@ -2046,11 +2111,38 @@ class TaskExecutor:
         if why:
             self._finish(FAILED, why, "return_refused")
             return ZERO, None
+        if cfg.fetch_backoff_m > 0.0 and not getattr(fx, "backed_off", False):
+            # step back from the table first (the turn needs room, see fetch_backoff_m), then plan this return again from there
+            fx.backed_off = True
+            self._steps[1:1] = [("backoff", (x, y, obs.pose[2])), ("return",)]
+            self._next(obs)
+            return ZERO, None
         legs = [("turn", bearing)] + ([("go", (x + walk * math.cos(bearing), y + walk * math.sin(bearing)), bearing)] if walk > self._lim().pos_tol else [])
         self._steps[1:1] = legs
         fx.returning = True
         self._next(obs)
         return ZERO, None
+
+    def _p_backoff(self, obs, dt):
+        """Walk straight back fetch_backoff_m from the docked pose (x0, y0, yaw0), closed loop on the localizer. The runner lets the reverse
+        command through only under the rear exemption (skill_exemption) with a clear lidar rear corridor; else the base stays put and the
+        leg fails on its timeout with that reason."""
+        cfg = self.cfg
+        x0, y0, yaw0 = self._steps[0][1]
+        back = -((obs.pose[0] - x0) * math.cos(yaw0) + (obs.pose[1] - y0) * math.sin(yaw0))
+        if back >= cfg.fetch_backoff_m - self._lim().pos_tol:
+            self._brake = cfg.arrival_brake == "idle"
+            self.why = "backoff:done %.2f m" % back
+            self._next(obs)
+            return ZERO, None
+        if obs.stamp - self._t_phase > cfg.fetch_backoff_timeout_s:
+            self._finish(FAILED, f"could not step back from the table: {back:.2f} of {cfg.fetch_backoff_m:.2f} m in {cfg.fetch_backoff_timeout_s:.0f} s "
+                                 "(the rear must be clear in the lidar)", "backoff_failed")
+            return ZERO, None
+        yaw_err = wrap(yaw0 - obs.pose[2])                                    # keep the heading: a straight line back
+        lim = self._lim()
+        self.why = "backoff:%.2f of %.2f m" % (back, cfg.fetch_backoff_m)
+        return (-cfg.fetch_backoff_mps, 0.0, max(-lim.wz_max, min(lim.wz_max, lim.k_yaw * yaw_err))), None
 
     def _p_present(self, obs, dt):
         """Hold the object out at the hand-over pose, hand closed, once the base stands still. The arm skill that picked it (or carries it,

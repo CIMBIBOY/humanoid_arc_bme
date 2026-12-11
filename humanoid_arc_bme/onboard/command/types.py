@@ -96,8 +96,11 @@ class Fetch:
 
     label: str
     color: str | None = None
+    relax: bool = False      # True only when the operator accepted the walking profile at Confirm (SONIC's minimum walk for its walking legs)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.relax, bool):
+            raise ValueError("Fetch: relax must be a bool")
         _text("label", self.label)
         if self.color is not None:
             _text("color", self.color)

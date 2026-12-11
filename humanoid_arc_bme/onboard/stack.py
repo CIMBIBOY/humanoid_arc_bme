@@ -119,6 +119,7 @@ class RobotStack:
         self._cands: Sequence = ()
         self._last_stamp: float | None = None
         self.body = shared_body()                       # the robot's own body, one per process (held object included)
+        self.body.clear_held_object()                   # a new stack holds nothing yet (the executor sets it after a grasp)
         self._body_tracker = self.body.tracker()
 
     # ---------------------------------------------------------------- perception
@@ -286,6 +287,13 @@ class RobotStack:
             self.runner.set_approach(out.approach)
             if hasattr(self.runner, "set_skill_exemption"):
                 self.runner.set_skill_exemption(self.executor.skill_exemption())
+            held = self.executor.held_object() if hasattr(self.executor, "held_object") else None
+            if held != getattr(self, "_held_set", None):            # the object in the hand is part of the body for every guard
+                if held is None:
+                    self.clear_held_object()
+                else:
+                    self.set_held_object(*held)
+                self._held_set = held
             if hasattr(self.runner, "set_speed_permit"):
                 self.runner.set_speed_permit(getattr(self.executor, "permit", None))   # None: the runner's own envelope
             want = out.want_grasp

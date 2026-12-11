@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from humanoid_arc_bme.onboard.command.grammar import MAX_CHARS
-from humanoid_arc_bme.onboard.command.types import Command, Move, OpenDoor, Pick, Reject, Route, Status, Stop, intent_of
+from humanoid_arc_bme.onboard.command.types import Command, Fetch, Move, OpenDoor, Pick, Reject, Route, Status, Stop, intent_of
 from humanoid_arc_bme.onboard.stack import RobotStack, SensorFrame
 from humanoid_arc_bme.onboard.task.executor import FAILED, TaskStatus
 
@@ -93,8 +93,9 @@ class StackCommandService:
         self._lock = lock
 
     def parse(self, text: str) -> Command:
-        with self._lock:
-            return self._stack.parse(text)
+        # no lock: the parser holds no robot state (grammar + vocabulary, the intent classifier's ONNX session is thread-safe), and a
+        # classifier call (ms on a CPU core) must never hold up the control loop's tick
+        return self._stack.parse(text)
 
     def submit(self, cmd: Command) -> TaskStatus:
         with self._lock:
@@ -354,9 +355,13 @@ def create_app(service: CommandService, token: str, *, confirm_ttl_s: float = 20
                                                        "slow; the lidar costmap still stops for tall obstacles behind; "
                                                        "LOW obstacles behind are NOT seen: you vouch for them"] if cmd.rear_clear_m else [])
             out["confirm_with"] = {"id": pending.id, "accept_relaxations": True}
-        elif isinstance(cmd, (Move, Pick, Route)):
+        elif isinstance(cmd, (Move, Pick, Route, Fetch)):
             out["relaxations"] = ["walk at SONIC's minimum walking speed (executor.min_walk_mps, above the global S1 cap) for this command "
                                   "only; the obstacle guard and the stop are unchanged"]
+            if isinstance(cmd, Fetch):
+                out["relaxations"].append("after the pick: a straight step back from the table (executor.fetch_backoff_m) so it can turn; "
+                                          "the lidar costmap still stops for tall obstacles behind; LOW obstacles behind are NOT seen: "
+                                          "you vouch for them (it retraces the way it came in)")
             out["confirm_with"] = {"id": pending.id, "accept_relaxations": True}
         return out
 
@@ -378,9 +383,9 @@ def create_app(service: CommandService, token: str, *, confirm_ttl_s: float = 20
     def post_confirm(body: _IdBody) -> dict[str, Any]:
         _require_ready(service)
         cmd = gateway.take(body.id)
-        if isinstance(cmd, (OpenDoor, Move, Pick, Route)):
+        if isinstance(cmd, (OpenDoor, Move, Pick, Route, Fetch)):
             cmd = dataclasses.replace(cmd, relax=bool(body.accept_relaxations))   # off unless accepted for THIS task
-            log.warning("door task confirmed, relaxations %s", "ACCEPTED" if cmd.relax else "declined")
+            log.warning("%s confirmed, relaxations %s", type(cmd).__name__, "ACCEPTED" if cmd.relax else "declined")
         return {"executed": True, "status": _status_view(service.submit(cmd))}
 
     @app.post("/api/cancel", dependencies=auth)

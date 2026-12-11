@@ -169,8 +169,14 @@ def build_stack(cfg: dict, semantics=None, arm=None, door=None) -> RobotStack:
 
         q = Path(ex["walk_profile"]).expanduser()
         walk = load_limits(q if q.is_absolute() else CONFIG_DIR / q)
-    return RobotStack(semantics=semantics, arm=arm if arm is not None else build_arm(), runner=runner, executor_cfg=exec_cfg,
+    stack = RobotStack(semantics=semantics, arm=arm if arm is not None else build_arm(), runner=runner, executor_cfg=exec_cfg,
                       door=door if door is not None else build_door(cfg), walk_profile=walk)
+    if (cfg.get("language") or {}).get("classifier") == "minilm":    # the grammar first; the MiniLM intent classifier only for what it rejects
+        from humanoid_arc_bme.onboard.command.composite import CompositeParser
+        from humanoid_arc_bme.onboard.command.embed_intent import load_classifier
+
+        stack.parser = CompositeParser(stack.parser, classifier=load_classifier())   # None (model / onnxruntime missing): grammar alone, logged
+    return stack
 
 
 def build_autonomy(runtime, cfg: dict, controller=None, camera=None, lidar=None, localizer=None, hands=None, semantics=None,

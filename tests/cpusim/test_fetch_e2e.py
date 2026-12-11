@@ -28,14 +28,16 @@ def world_ahead(*mugs):
     return World(boxes=[Box(0.95, 1.6, -0.5, 0.5, 0.72)], cylinders=list(mugs))
 
 
-# OPEN GUARD ISSUE (reported): docked, the pelvis stands ~0.11-0.17 m from the table edge. The guard's turn-in-place exception refuses while a
-# raw obstacle is within turn_clearance_m (0.45 m, a placeholder) and the base never reverses, so with the stack's default config the robot cannot
-# leave the table it picked from. These tests lower the clearance so the rest of the Fetch can be checked; the decision belongs to the guard owner.
+# Docked, the pelvis stands ~0.11-0.17 m from the table edge and the guard refuses an in-place turn within turn_clearance_m (0.45 m). On the robot
+# the return starts with a straight back-off (ExecutorConfig.fetch_backoff_m) that the runner allows only with a clear lidar rear corridor. The
+# CPU sim has no lidar, so these tests switch the back-off off and lower the clearance to check the rest of the Fetch; the back-off itself is
+# checked in test_backoff_without_a_lidar_fails_closed below and in Isaac.
 LEAVE_TABLE = dataclasses.replace(default_runner_config(), turn_clearance_m=0.05)
 
 
 def start(world, **kw):
-    s = make_session(world, runner_cfg=LEAVE_TABLE, **kw)
+    kw["executor_cfg"] = dataclasses.replace(kw.get("executor_cfg") or ExecutorConfig(), fetch_backoff_m=0.0)
+    s = make_session(world, runner_cfg=kw.pop("runner_cfg", LEAVE_TABLE), **kw)
     s.run(1.0)
     return s
 
@@ -206,3 +208,18 @@ def test_stop_in_every_phase_zeroes_the_base_and_keeps_a_held_object(name):
         assert s.robot.held is held_before
     if name in ("return turn", "return walk", "present", "handover"):
         assert s.robot.held is not None and ex.arm.holding
+
+
+
+def test_backoff_without_a_lidar_fails_closed():
+    """The back-off reverses only under a clear lidar rear corridor. The CPU sim has no lidar: the runner keeps the reverse stopped, the robot
+    never walks backward, and the Fetch fails at the back-off with its reason (the object stays held)."""
+    w = world_ahead(mug(1.04, 0.0))
+    s = make_session(w, executor_cfg=ExecutorConfig(), runner_cfg=default_runner_config())
+    s.run(1.0)
+    s.command(Fetch("mug", "red"))
+    seen = []
+    st = until_done(s, stop_when=lambda s_: seen.append(s_.stack.executor._phase) or False)
+    assert "backoff" in seen, phases(s)
+    assert st.state == "failed" and "step back" in st.message, (st.state, st.message)
+    assert s.stack.executor.fail_code == "backoff_failed"

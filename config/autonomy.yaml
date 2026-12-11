@@ -32,6 +32,8 @@ obstacle:                      # the runtime's obstacle stage, shared by EVERY d
   min_range: 0.4               # m: closer returns are the robot's own body and arms
   max_range: 3.0
   min_hits: 3                  # returns needed in the corridor, so one stray point cannot stop the robot
+language:                      # commands: the grammar first; MiniLM (config/intents.yaml model_dir) only for sentences the grammar rejects
+  classifier: minilm           # minilm | absent = grammar only. Model or onnxruntime missing on the robot: grammar only (logged once)
 hands:                         # Dex3 joint state (rt/dex3/{side}/state, HandState_): without it the stack has no joints (no own-body mask, no arm skill)
   source: dds
   topic: "rt/dex3/{side}/state"

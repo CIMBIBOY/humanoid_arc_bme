@@ -14,7 +14,10 @@ from tests.onboard.test_pick_object import CUP, POSE, World
 
 
 def _executor():
-    ex = TaskExecutor(SimpleNamespace(holding=False, _runner=None), ExecutorConfig(pick_skill="pick_object", pick_plan_in_thread=False))
+    # the executor <-> skill plumbing in the side-grasp test world (its cup sits at the side stance, the world tracks the waist pitch); the
+    # robot default (top grasp, SONIC holding the pitch) is checked by tests/onboard/test_pick_top.py and in Isaac
+    ex = TaskExecutor(SimpleNamespace(holding=False, _runner=None), ExecutorConfig(pick_skill="pick_object", pick_plan_in_thread=False,
+                                                                                    pick_grasp_style="side", pick_waist_pitch_tracked=True))
     ex._target = ("cup", "red", tuple(CUP.center))                   # as the docking approach leaves it (tested in the executor suite)
     ex._clear_keep = None
     ex._steps = [("grasp_obj",)]
