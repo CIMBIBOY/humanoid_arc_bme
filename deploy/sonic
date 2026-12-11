@@ -4,6 +4,7 @@
 #   sonic --deploy    start the SONIC deploy (the walking policy) in tmux window <session>:sonic
 #   sonic --ui        start lidar + DLIO + the web client (runtime) in tmux window <session>:runtime and print the address
 #   sonic heading     30 s standing still: does the localiser's heading hold?
+#   G1_DEPTH=1 sonic --ui   this run only: guard with the depth camera (lidar + depth + memory)
 #   sonic stoptest    watches while you drive: how far and how fast the robot stops
 #   sonic devoff      (same as --off) leave developer mode: give the robot back to the vendor's built-in control (SONIC must be stopped first)
 #   sonic --stop      stop the web client and the lidar container (the deploy is stopped with `O` in its window)
@@ -14,7 +15,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 RUNS="$HOME/g1_runs"
 CFG="$REPO/config/sonic.yaml"; DRY=0; YES=0; ACTION=""; ARGS=()
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --deploy|--ui|--off|--stop|--send|--status) ACTION="$1" ;;
@@ -32,13 +33,14 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$ACTION" ] || { usage >&2; exit 2; }
 eval "$("$REPO/.venv/bin/python" "$REPO/deploy/sonic_tools/sonic_config.py" "$CFG")" || exit 2
+[ "${G1_DEPTH:-0}" = 1 ] && SONIC_GUARD=1 SONIC_GUARD_KIND=footprint SONIC_SENSORS=config/autonomy_footprint.yaml   # one run with the depth guard
 mkdir -p "$RUNS"
 TS="$(date +%Y%m%d_%H%M%S)"
 run() { if [ "$DRY" = 1 ]; then echo "+ $*"; else "$@"; fi; }
 deploy_running() { pgrep -f g1_deploy_onnx_ref >/dev/null 2>&1; }
 has_window() { tmux has-session -t "$SONIC_TMUX" 2>/dev/null && tmux list-windows -t "$SONIC_TMUX" -F '#W' | grep -qx "$1"; }
 # environment for the tmux window: tmux windows do NOT inherit this shell's variables when the tmux server already runs
-env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S G1_WALK_START G1_WALK_FLOOR; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
+env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S G1_WALK_START G1_WALK_FLOOR G1_LEVEL; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
 open_window() {   # name, command
     if tmux has-session -t "$SONIC_TMUX" 2>/dev/null; then run tmux new-window -t "$SONIC_TMUX" -n "$1" "$2"
     else run tmux new-session -d -s "$SONIC_TMUX" -n "$1" "$2"; fi

@@ -243,6 +243,10 @@ def build_operator(args, clock=time.monotonic):
             raise SystemExit("autonomy.yaml: obstacle.source is 'lidar' but lidar.enabled is false")
         from humanoid_arc_bme.onboard.nav.lidar_distance import LidarDistance
 
+        if os.environ.get("G1_LEVEL", "1") != "0":
+            from ..nav.tilt_level import TorsoLeveler
+
+            src.hub.lidar.leveler = rt.leveler = TorsoLeveler(clock)
         rt.obstacle.distance = LidarDistance(src.hub.lidar, clock=clock, **{k: v for k, v in oc.items() if k != "source"})
         rt.obstacle_info = None
 

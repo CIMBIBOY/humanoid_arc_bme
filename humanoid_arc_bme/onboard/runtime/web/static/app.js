@@ -585,6 +585,8 @@
       $(id).min = lo; $(id).max = hi; $(id).value = v; $(id + "val").textContent = `${Number(v).toFixed(2)} ${unit} (max ${Number(hi).toFixed(2)})`;
     }
     $("wfloor").checked = w.walk_floor;
+    sel.disabled = !w.armed;
+    sel.title = w.armed ? "" : "arm first: arming goes back to slow walk";
     const s = w.sending;
     $("wnow").textContent = s ? `Now sending: ${s.mode === 0 ? "idle" : (w.modes.find((m) => m.id === s.mode) || {}).name + (s.speed > 0 ? " " + s.speed + " m/s" : "")}.` : "";
   }
@@ -594,11 +596,12 @@
   }
   setInterval(pollWalk, 1000); setTimeout(pollWalk, 300);
   async function setWalk(body) {
+    const nav = !("mode" in body || "height" in body), out = $(nav ? "navmsg" : "wmsg");
     try {
       const r = await api("/api/walk", body, 3000);
-      $("wmsg").textContent = r.ok ? "saved for the next goal" : "refused: " + ((r.data && (r.data.error || r.data.reason)) || "?");
+      out.textContent = r.ok ? (nav ? "saved for the next goal" : "mode set") : "refused: " + ((r.data && (r.data.error || r.data.reason)) || "?");
       if (r.ok) showWalk(r.data);
-    } catch (e) { $("wmsg").textContent = "no answer"; }
+    } catch (e) { out.textContent = "no answer"; }
     walkEditing = false;
   }
   for (const id of ["wspeed", "wturn"]) {

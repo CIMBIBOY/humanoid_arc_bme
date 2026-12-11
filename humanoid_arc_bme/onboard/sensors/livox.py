@@ -135,6 +135,7 @@ class LivoxSource:
         self._lock = threading.Lock()
         self._frame: LidarFrame | None = None
         self.dropped = 0
+        self.leveler: Callable | None = None       # nav.tilt_level.TorsoLeveler, set by the runtime
         self._node = ros_subscribe(node, POINTCLOUD2, topic, self._on_cloud, "livox_source")
 
     def _on_cloud(self, msg: Any) -> None:
@@ -146,7 +147,10 @@ class LivoxSource:
         if len(xyz) > self._max_points:
             keep = np.sort(self._rng.choice(len(xyz), self._max_points, replace=False))
             xyz = xyz[keep]
-        frame = LidarFrame(self._clock(), lidar_to_body(xyz, self._pose))
+        body = lidar_to_body(xyz, self._pose)
+        if self.leveler is not None:
+            body = self.leveler(body[np.isfinite(body).all(axis=1)])
+        frame = LidarFrame(self._clock(), body)
         with self._lock:
             self._frame = frame
 

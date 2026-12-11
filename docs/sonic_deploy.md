@@ -34,7 +34,12 @@ The speed slider is a **fraction of the forward cap** in the limits file (`confi
 The robot **does not step below 0.3 m/s** (slow-walk planner), so below ~60 % it just stands: the label turns red and the header's
 "sending" field says "below 0.3: idle". The turn slider is a fraction of the turn cap (0.5 rad/s). The planner also logs what it sent.
 
-## SONIC modes (page: Walking card)
+## Lidar tilt correction
+Every scan is levelled with the pelvis IMU and waist joints before the guard, 3D view and map see it (`G1_LEVEL=0 sonic --ui` turns it off).
+The run log gets a `lidar_level` line each second: torso tilt, floor slope before and after, and the guard's nearest forward points.
+**Not yet checked on real scans.** Check on the robot standing: in the 3D view a box ahead stays ahead and the floor stays unflagged.
+
+## SONIC modes (page: Drive panel, Joystick tab)
 All planner modes of the deploy are listed (walking, styled gaits, postures, floor gaits, boxing). **Only slow walk has been run on this robot.**
 Any other mode: Joystick tab only, a typed `MODE <NAME>` confirmation, only while standing; arm, disarm and STOP go back to slow walk.
 **Walk** (starts at 0.8 m/s) raises the forward limit to 1.0 m/s only while it is selected; it needs the obstacle guard, which stops it about 1.6 m short.

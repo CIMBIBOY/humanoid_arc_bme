@@ -366,6 +366,7 @@ class OperatorRuntime:
         c = self.controller
         out["mode"] = getattr(c, "walk_mode", None)
         out["height"] = getattr(c, "mode_height", None)
+        out["armed"] = bool(getattr(self.sup, "armed", False))
         out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
                          "warn": m.warn, "usable": sonic_modes.usable(m, base.vx_max),
                          "confirm": "" if m.id == sonic_modes.DEFAULT_ID else sonic_modes.confirm_phrase(m)} for m in sonic_modes.MODES]
@@ -707,6 +708,10 @@ class OperatorRuntime:
                     if self.sink is not None:
                         self.sink.frame(fr)
         tilt = self._tilt()
+        lev = getattr(self, "leveler", None)
+        if lev is not None:
+            lev.update(now, self.state)
+            self._log_level(lev)
         if tilt is not None and tilt > self.lim.max_tilt_deg:
             self._tilt_bad_t = now
         if self.sup.armed:
@@ -921,6 +926,22 @@ class OperatorRuntime:
                 self.supervise()
             except Exception as e:  # noqa: BLE001 - the watchdog must survive
                 self._events.append({"t": self.clock(), "event": "supervisor_error", "error": f"{type(e).__name__}: {e}"})
+
+    def _log_level(self, lev) -> None:
+        """Once a second: how level the scan is, and what the guard's nearest forward hits are (to see why it stops)."""
+        info = lev.last
+        if not info.get("fresh"):
+            return
+        info["fresh"] = False
+        row = {k: v for k, v in info.items() if k != "fresh"}
+        dist = getattr(self.obstacle, "distance", None)
+        if hasattr(dist, "peek"):
+            try:
+                fwd = dist.peek().get("fwd") or {}
+                row.update(fwd_m=fwd.get("distance"), fwd_points_cm=fwd.get("used"))
+            except Exception:
+                pass
+        self._safe_log("lidar_level", row)
 
     def _tilt(self):
         return None if self.state is None else tilt_deg_from_quat(self.state.imu.quat)

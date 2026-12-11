@@ -45,18 +45,6 @@
     <ul id="preflight" class="checks"></ul></details>
   </section>
 
-  <section class="card" id="walkcard">
-    <h2>Walking</h2>
-    <label>SONIC mode <select id="wmode"></select></label>
-    <p id="wwarn" class="msg"></p>
-    <label id="wheightrow" hidden>posture height <input id="wheight" type="range" min="0.2" max="0.8" step="0.05"> <span id="wheightval">-</span></label>
-    <label>navigation speed <input id="wspeed" type="range" step="0.01"> <span id="wspeedval">-</span></label>
-    <label>navigation turn rate <input id="wturn" type="range" step="0.05"> <span id="wturnval">-</span></label>
-    <label title="Never ask for less than 0.3 m/s in a turn: the robot does not step below that and would stand. Tested in simulation only."><input type="checkbox" id="wfloor"> keep walking through turns</label>
-    <p class="hint">Speeds apply to the next goal; the joystick uses its own sliders. Modes other than slow walk: joystick only, typed confirmation, back to slow walk on arm / disarm / STOP. Only slow walk has been run on this robot. <span id="wnow">-</span></p>
-    <p id="wmsg" class="msg"></p>
-  </section>
-
   <section class="card" id="drivecard">
     <h2>Drive</h2>
     <div class="tabs" id="modetabs">
@@ -68,6 +56,12 @@
     <div id="pane-teleop" class="pane">
       <canvas id="pad" width="260" height="260" title="HOLD TO RUN: press and drag: up = forward, left/right = turn; keys W/S forward, Q/E turn, A/D sideways (held); R or Space = STOP"></canvas>
       <div class="sliders">
+        <label>SONIC mode <select id="wmode"></select></label>
+        <p id="wwarn" class="msg"></p>
+        <label id="wheightrow" hidden>posture height <input id="wheight" type="range" min="0.2" max="0.8" step="0.05"> <span id="wheightval">-</span></label>
+        <p class="hint">Joystick driving only. Choose it after ARM: arm, disarm, STOP or leaving this tab go back to slow walk. Anything else needs a typed confirmation; only slow walk has been run on this robot.</p>
+        <p id="wnow" class="hint"></p>
+        <p id="wmsg" class="msg"></p>
         <label>speed scale <input id="scale" type="range" min="0" max="100" value="25"> <span id="scaleval">25%</span></label>
         <label>turn scale <input id="tscale" type="range" min="0" max="100" value="50"> <span id="tscaleval">50%</span></label>
         <p class="hint"><b>Hold to run.</b> The robot moves only while you press the pad or hold a drive key
@@ -114,6 +108,13 @@
       <button id="goalcancel" disabled>Cancel goal</button>
       <span id="goalmsg" class="msg"></span>
       <span id="goalstate" class="hint"></span>
+    </div>
+    <div class="row" id="navspeedrow">
+      <label>navigation speed <input id="wspeed" type="range" step="0.01"> <span id="wspeedval">-</span></label>
+      <label>navigation turn rate <input id="wturn" type="range" step="0.05"> <span id="wturnval">-</span></label>
+      <label title="Never ask for less than 0.3 m/s in a turn: the robot does not step below that and would stand. Tested in simulation only."><input type="checkbox" id="wfloor"> keep walking through turns</label>
+      <span class="hint">Click-to-go only (always slow walk); applies to the next goal.</span>
+      <span id="navmsg" class="msg"></span>
     </div>
     <canvas id="mapcv" width="900" height="560"></canvas>
     <div id="scaninfo" class="hint" style="margin-top:4px"></div>
