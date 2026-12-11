@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from .types import Pick, Reject
+from .types import Fetch, Pick, Reject
 
 UNKNOWN_COLOR = "unknown"
 
@@ -39,11 +39,16 @@ def summarize(scene: Sequence[VisibleObject]) -> str:
     return ", ".join(names) if names else "nothing"
 
 
-def resolve_pick(cmd: Pick, scene: Sequence[VisibleObject]) -> VisibleObject | Reject:
+def matching(cmd: Pick | Fetch, scene: Sequence[VisibleObject]) -> list[VisibleObject]:
+    """The objects of `scene` that `cmd` names: same label and, when the command gives a colour, the same colour."""
+    candidates = [obj for obj in scene if obj.label == cmd.label]
+    return candidates if cmd.color is None else [obj for obj in candidates if obj.color == cmd.color]
+
+
+def resolve_pick(cmd: Pick | Fetch, scene: Sequence[VisibleObject]) -> VisibleObject | Reject:
     """The one visible object that `cmd` names, or a Reject explaining why there is not exactly one."""
     items = list(scene)
-    candidates = [obj for obj in items if obj.label == cmd.label]
-    matches = candidates if cmd.color is None else [obj for obj in candidates if obj.color == cmd.color]
+    matches = matching(cmd, items)
     if not matches:
         return Reject(f"I do not see any {_describe(cmd.label, cmd.color)}. I see: {summarize(items)}")
     if len(matches) == 1:

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Union
 
-INTENTS = ("move", "turn", "pick", "place", "stop", "status")   # the classifier's closed list (jev); "door" is grammar-only
+INTENTS = ("move", "turn", "pick", "place", "stop", "status")   # the classifier's closed list (jev); "door", "fetch" and "release" are grammar-only
 DOOR_MODES = ("pull", "push")
 ROUTE_MAX_POINTS = 20
 ROUTE_MAX_LENGTH_M = 30.0
@@ -169,10 +169,29 @@ class Reject:
         _text("reason", self.reason)
 
 
-Command = Union[Move, Turn, Pick, Place, OpenDoor, Route, Stop, Status, Reject]
+@dataclass(frozen=True)
+class Fetch:
+    """Bring the object called `label` (canonical name, e.g. "mug"), optionally of colour `color`, to the operator: search, walk to it,
+    pick it, walk back to where this command was accepted and hand it over."""
+
+    label: str
+    color: str | None = None
+
+    def __post_init__(self) -> None:
+        _text("label", self.label)
+        if self.color is not None:
+            _text("color", self.color)
+
+
+@dataclass(frozen=True)
+class Release:
+    """The operator takes the object offered at the hand-over: open the hand, then the arm goes home."""
+
+
+Command = Union[Move, Turn, Pick, Place, OpenDoor, Route, Fetch, Release, Stop, Status, Reject]
 
 _INTENT_OF = MappingProxyType({Move: "move", Turn: "turn", Pick: "pick", Place: "place", OpenDoor: "door", Route: "route",
-                               Stop: "stop", Status: "status", Reject: "reject"})
+                               Fetch: "fetch", Release: "release", Stop: "stop", Status: "status", Reject: "reject"})
 
 
 def intent_of(cmd: Command) -> str:
