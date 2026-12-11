@@ -4,11 +4,13 @@ signals only: joint angles/velocities, IMU quaternion and gyro), and the FK pelv
 from __future__ import annotations
 
 import math
+import os
 import sys
 
 import numpy as np
 
-sys.path.insert(0, "/var/lib/sim-cache/work/humanoid_arc/humanoid_arc_bme")
+# directory that CONTAINS the package humanoid_arc_bme (the submodule checkout); ARC_BME_DIR overrides the Ramszesz default
+sys.path.insert(0, os.environ.get("ARC_BME_DIR", "/var/lib/sim-cache/work/humanoid_arc/humanoid_arc_bme"))
 
 # gear_sonic_deploy policy_parameters.hpp (motor order): default_angles, kps, kds
 SONIC_DEFAULT = np.array([-0.312, 0, 0, 0.669, -0.363, 0, -0.312, 0, 0, 0.669, -0.363, 0, 0, 0, 0,
