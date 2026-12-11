@@ -120,6 +120,7 @@ class PickConfig:
     top_grip_q: tuple = (0.0, -0.6, -0.9, 0.9, 0.9, 0.9, 0.9)
     top_held_short_rad: float = 0.10            # held = some index/middle joint stopped this far short of top_grip_q (blocked by the object)
     top_grasp_dz_m: tuple = (0.0, 0.02, -0.02)
+    top_wrist_yaw_rad: tuple = (0.0, -0.26, 0.26, -0.52)   # cylinder: wrist yaws (about the vertical, from the heading) tried in order
     waist_pitch_tracked: bool = True            # does the whole-body controller follow a commanded waist pitch? SONIC does NOT: commanded -0.132,
                                                 # measured 0.004-0.025 through a whole pick (Isaac i1_mug_s2, 2026-12-11; yaw and roll follow), so a plan
                                                 # that leans with it puts the hand short and the servo makes it up with roll and yaw at their bounds.
@@ -677,19 +678,37 @@ class PickObjectSkill:
         """grasp_style "top" (the old scripted pick-and-place): wrist frame = the robot's heading frame, object centre at top_pocket in it.
         Every pose the arm is sent to must solve with joint margin: ready (behind + above), above, grasp, lift."""
         o, cfg = self.obj, self.cfg
-        yaw = float(obs.pose[2])
-        f = np.array([math.cos(yaw), math.sin(yaw), 0.0])
-        lat = np.array([-f[1], f[0], 0.0])
-        up = np.array([0.0, 0.0, 1.0])
-        R_w = np.stack([f, lat, up], 1)                                       # fingers forward, palm normal (+y) to the left, z up
         pocket, why = self._top_pocket(float(obs.pose[2]))
         if pocket is None:
             return why
+        up = np.array([0.0, 0.0, 1.0])
         ap = -up                                                              # the approach is the vertical descent: back-off = above
+        # a cylinder looks the same from every wrist yaw: try the heading first, then turned about the vertical (the reach set with the
+        # waist pitch held is a thin band; the turn widens it). A box's pocket depends on the yaw: heading only.
+        psis = cfg.top_wrist_yaw_rad if o.kind == "cylinder" else (0.0,)
+        for psi in psis:
+            yaw = float(obs.pose[2]) + psi
+            f = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+            lat = np.array([-f[1], f[0], 0.0])
+            R_w = np.stack([f, lat, up], 1)                                   # fingers forward (turned by psi), palm normal (+y) left, z up
+            best = self._plan_top_at(obs, p, c0, q_seed, R_w, f, lat, up, ap, pocket)
+            if best is not None:
+                break
+        if best is None:
+            return "object out of reach for the top grasp from here (ready / above / grasp / lift do not all solve with joint margin)"
+        self.margin, self._grasp_dz, q_above, self._top_ready, self._top_rise, ro = best
+        self.approach, self.R_w, self.pocket = ap, R_w, pocket
+        self._seed = {"right": q_above}
+        self.plan_info = {**self._pocket_info, "grasp": "top", "wrist_yaw_deg": round(math.degrees(psi), 1), "margin": round(self.margin, 3),
+                          "grasp_dz": round(self._grasp_dz, 3), "squat": self._squat_h, "ready_back_up": None if ro is None else [round(ro[0], 3), round(ro[1], 3)]}
+        return ""
+
+    def _plan_top_at(self, obs, p, c0, q_seed, R_w, f, lat, up, ap, pocket):
+        """One wrist orientation R_w (fingers along f): the best (margin, dz, q_above, ready, rise, ready_back_up) over the grasp heights, or None."""
+        o, cfg = self.obj, self.cfg
         h = o.height_m if o.kind == "cylinder" else float(o.size_m[2])
         # the hand first RISES where it is (fingers turned forward) to the ready height, then moves to the ready pose behind the object,
         # then above it: its fingers never pass the object's height in front of it (old demo: "so the fingertips don't sweep the object")
-        wrist0 = self._fk_contact(self.kin_r, self._q(obs.joints, WAIST_JOINTS + RIGHT_ARM_JOINTS), np.zeros(3), obs, self.bias)
         best = None
         for dz in cfg.top_grasp_dz_m:
             if dz != 0.0 and abs(dz) > h / 2 - cfg.grasp_z_inset_m:
@@ -731,14 +750,7 @@ class PickObjectSkill:
                 continue
             if best is None or margin > best[0]:
                 best = (margin, dz, base[1].q.copy(), ready, rise, ro)
-        if best is None:
-            return "object out of reach for the top grasp from here (ready / above / grasp / lift do not all solve with joint margin)"
-        self.margin, self._grasp_dz, q_above, self._top_ready, self._top_rise, ro = best
-        self.approach, self.R_w, self.pocket = ap, R_w, pocket
-        self._seed = {"right": q_above}
-        self.plan_info = {**self._pocket_info, "grasp": "top", "margin": round(self.margin, 3), "grasp_dz": round(self._grasp_dz, 3), "squat": self._squat_h,
-                          "ready_back_up": None if ro is None else [round(ro[0], 3), round(ro[1], 3)]}
-        return ""
+        return best
 
     def _p_ready(self, now, obs):
         """Top style: rise where the hand is (fingers turned forward), then to the ready pose behind and above the grasp (the old demo's
@@ -788,6 +800,12 @@ class PickObjectSkill:
         slip_info = {}
         if not why and holding:
             why, slip_info = self._slip_check(now, obs)
+            if why and self.phase == "place" and getattr(self, "_place_sub", "over") == "down":
+                # descending onto the support (at most lift_m above it): a jump of the grip metric is the object meeting the surface, or
+                # sliding onto it. Release there; never abort holding with the hand closed over a placed object (Isaac j1_cup_s10)
+                if not getattr(self, "_slip_touchdown", False):
+                    self.log.append({"t": now, "slip_as_touchdown": round(float(self.slip_drift), 3)})
+                self._slip_touchdown, self._touched, why = True, True, ""
         if not why and now - self._t_phase > self.cfg.timeouts.get(self.phase, 1e9):
             why = f"timeout in {self.phase}"
         if not why and paused and self.phase in HELD:
@@ -1048,7 +1066,7 @@ class PickObjectSkill:
         if self._place_goal is not None:
             self._set = {k: v for k, v in self._fk_now(obs).items()}       # servo from where the hands are now
             self._corr = {k: np.zeros(3) for k in self._set}
-            self._place_sub = "over"
+            self._place_sub, self._slip_touchdown = "over", False
             self._enter("place", now, place=[round(float(v), 3) for v in self._place_goal])
         arm = self._last_targets
         if self.cfg.carry_overdrive < 1.0:
@@ -1072,15 +1090,15 @@ class PickObjectSkill:
         if det is None or getattr(self, "_contact_t", None) != self._t_phase:
             det = self._contact = PS.ContactDetector(cfg.place_contact_lag_m, cfg.place_contact_s)
             self._contact_t = self._t_phase
-            self._touched = False
+            self._touched = getattr(self, "_slip_touchdown", False)
         lag = float(self._fk_now(obs)["right"][2] - self._set["right"][2]) if "right" in self._set else 0.0
         if lag >= cfg.place_contact_lag_m or self._touched:
             self._freeze_corr = True                                   # touching the surface: stop descending and stop winding up the correction
         st = self._move(now, obs, goal, 0.0, 0.0 if (self._touched or lag >= cfg.place_contact_lag_m) else cfg.setpoint_speed_mps / 4, 1.0, None)
         self._freeze_corr = False
-        touched = det.update(now, lag)
-        if touched:
+        if det.update(now, lag):
             self._touched = True
+        touched = self._touched                                            # sticky: the lag detector or a grip jump at touchdown
         at_height = self._reached_last(obs, goal)
         if (touched or at_height) and self.status == RUNNING:
             if tilt_deg(obs.roll, obs.pitch) > cfg.place_release_max_tilt_deg:
