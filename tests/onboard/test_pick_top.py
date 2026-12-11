@@ -16,7 +16,10 @@ SBOX = ObjectSpec("box", (0.35, -0.20, 0.85), size_m=(0.05, 0.05, 0.10))        
 
 class TopWorld(TP.World):
     """The stand-in with the top-style hand: the object is captured when the commanded fingers close (index >= 0.8 rad) with the object
-    centre within 1.5 cm of the top pocket; a captured object stalls the fingers at 0.6 rad (short of the 0.9 target)."""
+    centre within 1.5 cm of the pocket the skill planned (`skill`, set after construction); a captured object stalls the fingers at 0.6 rad
+    (short of the 0.9 target)."""
+
+    skill = None
 
     def step(self, dt, arm):
         if arm is not None:
@@ -30,7 +33,11 @@ class TopWorld(TP.World):
         else:
             cmd_index = 0.0
         q = np.array([self.j[n] for n in TP.CHAIN_R])
-        pk, _ = self._contact(self.kr, q, np.asarray(TOP.top_pocket), self.bias)
+        pocket = getattr(self.skill, "pocket", None)
+        if pocket is None:                                      # not planned yet: nothing can be captured
+            self.t += dt
+            return
+        pk, _ = self._contact(self.kr, q, np.asarray(pocket), self.bias)
         if not self.engaged and cmd_index >= 0.8 and np.linalg.norm(pk - self.c) < 0.015:
             self.engaged, self.off = True, self.c - pk
         if self.engaged and cmd_index < 0.3:
@@ -46,6 +53,7 @@ class TopWorld(TP.World):
 def test_top_grasp_picks_lifts_and_places(obj):
     w = TopWorld(obj)
     sk = PickObjectSkill(obj, TOP, TP.LIM)
+    w.skill = sk
     z0 = w.c[2]
     lifted = [0.0]
 
@@ -65,6 +73,7 @@ def test_top_grasp_closes_on_nothing_retries_then_aborts_with_open_hand():
     w = TopWorld(CUP)
     w.c = w.c + np.array([0.0, 0.06, 0.0])                                  # the object is not where the skill thinks
     sk = PickObjectSkill(CUP, TOP, TP.LIM)
+    w.skill = sk
     st, steps = TP.run(sk, w)
     assert st.status == "failed" and "closed on nothing" in st.reason and "short of the grip target" in st.reason
     assert TP.phases(steps).count("close") == 2 and TP.phases(steps)[-1] == "home" and st.arm is None
@@ -73,6 +82,7 @@ def test_top_grasp_closes_on_nothing_retries_then_aborts_with_open_hand():
 def test_top_grasp_never_closes_unaligned():
     w = TopWorld(CUP)
     sk = PickObjectSkill(CUP, PickConfig(grasp_style="top", close_align_tol_m=0.0005), TP.LIM)
+    w.skill = sk
     st, steps = TP.run(sk, w)
     assert st.status == "failed" and "not aligned" in st.reason and not w.engaged
 
@@ -80,6 +90,7 @@ def test_top_grasp_never_closes_unaligned():
 def test_top_grasp_object_lost_while_lifted_holds_and_reports():
     w = TopWorld(SBOX)
     sk = PickObjectSkill(SBOX, TOP, TP.LIM)
+    w.skill = sk
 
     def hook(w_, s):
         if s.phase == "lift" and w_.engaged:
