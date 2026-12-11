@@ -24,6 +24,7 @@ vertical and the box is light enough for a two-palm squeeze. numpy only.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 from dataclasses import dataclass, field
 
@@ -33,8 +34,10 @@ from ..api.safety import Limits
 from ..g1_layout import LEFT_ARM_JOINTS, LEFT_HAND_JOINTS, RIGHT_ARM_JOINTS, RIGHT_HAND_JOINTS, UPPER_BODY_JOINTS, WAIST_JOINTS
 from ..geometry import quat_to_matrix
 from ..manipulation import grasp_search as GS
+from ..manipulation import hand_hull as HH
 from ..manipulation.dex3 import Dex3Hand
 from ..manipulation.kinematics import G1ArmKinematics, _matrix_to_quat
+from ..paths import CONFIG_DIR
 from ..pipeline.interfaces import Pose
 from .door import ArmTargets, DoorObservation, pelvis_transform, tilt_deg
 from . import pick_safety as PS
@@ -42,6 +45,7 @@ from . import pick_safety as PS
 RUNNING, SUCCEEDED, FAILED = "running", "succeeded", "failed"
 ZERO = (0.0, 0.0, 0.0)
 LEFT_DEFAULT = (0.2, 0.2, 0.0, 0.6, 0.0, 0.0, 0.0)
+HAND_HULL_PATH = CONFIG_DIR / "dex3_right_hand_hull.json"   # measured Dex3 hand (scripts/isaac/hand_hull_dump.py)
 TIMEOUTS = {"plan": 2.0, "ready": 12.0, "pregrasp": 12.0, "approach": 10.0, "close": 4.0, "grip": 4.0, "lift": 8.0, "place": 15.0, "release": 4.0, "retreat": 8.0,
             "home": 8.0}
 HELD = ("lift", "rise", "carry", "place")
@@ -100,7 +104,9 @@ class PickConfig:
     # (top_grip_q, Dex3 order thumb_0..2, middle_0..1, index_0..1; the old index/middle 0.9, thumb 0 / -0.6 / -0.9), checks the grip
     # (fingers blocked short of the command) and lifts. "side" (default) = the palm-first side grasp above. One hand only.
     grasp_style: str = "side"
-    top_pocket: tuple = (0.12, 0.045, 0.0)
+    top_pocket: tuple | None = None             # None: solved per object from the measured hand (manipulation/hand_hull.py, hand_hull_path);
+                                                # a tuple fixes it (experiments). The old demo's (0.12, 0.045, 0) fits only its 5 cm box
+    hand_hull_path: str = str(HAND_HULL_PATH)
     top_above_m: float = 0.15
     top_ready_back_m: float = 0.12              # the old demo's ready pose; when it does not solve, the nearest of top_ready_alt does
     top_ready_up_m: float = 0.20
@@ -196,13 +202,44 @@ def _rz(a):
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
+
+@functools.lru_cache(maxsize=256)
+def pocket_for(hull_path: str, fp: "HH.Footprint"):
+    """Cached pocket per (hull file, footprint). A solve takes seconds (2.5 s on the desktop), longer than the plan phase's budget, so the
+    objects the robot knows are solved at start-up (warm_pockets); a plan then only looks its pocket up."""
+    return HH.solve_pocket(HH.cached_hull(hull_path), fp, x_range=(0.08, 0.20), y_range=(0.0, 0.12), z_range=(-0.06, 0.04))
+
+
+def footprint_of(obj: "ObjectSpec", heading: float) -> "HH.Footprint":
+    """The object's cross-section in the top grasp's wrist frame (= the heading frame): boxes in canonical form (Footprint.box)."""
+    if obj.kind == "cylinder":
+        return HH.Footprint(float(obj.height_m), radius_m=float(obj.radius_m))
+    return HH.Footprint.box(float(obj.size_m[2]), (float(obj.size_m[0]), float(obj.size_m[1])), float(obj.yaw_rad) - heading)
+
+
+def warm_pockets(objs, hull_path: str = str(HAND_HULL_PATH), box_yaws: int = 18):
+    """Solve the top-grasp pockets of `objs` (ObjectSpec) in a daemon thread and return the thread: call at start-up for every object the
+    robot knows. A box is solved at every canonical yaw (box_yaws steps over the quarter turn), a cylinder once."""
+    import threading
+
+    fps = []
+    for o in objs:
+        if o.kind == "cylinder":
+            fps.append(footprint_of(o, 0.0))
+        else:
+            fps += list(dict.fromkeys(footprint_of(o, -k * (math.pi / 2) / box_yaws) for k in range(box_yaws)))
+    th = threading.Thread(target=lambda: [pocket_for(hull_path, fp) for fp in fps], name="pocket-warm", daemon=True)
+    th.start()
+    return th
+
+
 class PickObjectSkill:
     def __init__(self, obj: ObjectSpec, cfg: PickConfig, limits: Limits):
         self.obj, self.cfg, self.limits = obj, cfg, limits
         if cfg.grasp_style not in ("side", "top"):
             raise ValueError("grasp_style: side | top")
-        if len(cfg.top_grip_q) != 7 or len(cfg.top_pocket) != 3:
-            raise ValueError("top_grip_q: 7 Dex3 joints; top_pocket: 3 numbers")
+        if len(cfg.top_grip_q) != 7 or (cfg.top_pocket is not None and len(cfg.top_pocket) != 3):
+            raise ValueError("top_grip_q: 7 Dex3 joints; top_pocket: None or 3 numbers")
         m = limits.pos_margin + cfg.joint_margin_rad + cfg.ik_extra_margin_rad
         self.kin_r = G1ArmKinematics("right", use_waist=True, margin_rad=m)
         self.kin_r.lower = self.kin_r.lower + cfg.limit_extra_margin_rad
@@ -218,6 +255,8 @@ class PickObjectSkill:
         self.log: list = []
         self._ranges_body = [limits.joint_range(n) for n in UPPER_BODY_JOINTS]
         self._final = None
+        self._align_tol = cfg.close_align_tol_m       # the top grasp narrows it to its pocket's tolerance
+        self._pocket_info: dict = {}
 
     # ---------------------------------------------------------------- frames
     def _pelvis_z(self, obs) -> float:
@@ -606,6 +645,21 @@ class PickObjectSkill:
             worst = min(worst, self._frac_margin(kin_r7, a.q), self._frac_margin(kin_l, b.q))
         return {"worst": worst, "waist": waist, "kin_r7": kin_r7, "qr": r.q[3:].copy(), "ql": rl.q.copy()}
 
+    def _top_pocket(self, heading: float):
+        """(pocket, "") for the top grasp: the fixed cfg.top_pocket, else the most error-tolerant pocket for this object's footprint from the
+        measured hand (hand_hull.solve_pocket); (None, reason) when no pocket satisfies clearance, support, contact and opposition. The
+        pocket's tolerance also bounds the close alignment check (a hand further off than the grasp tolerates must not close)."""
+        cfg, o = self.cfg, self.obj
+        if cfg.top_pocket is not None:
+            self._pocket_info = {"pocket": "fixed"}
+            return np.asarray(cfg.top_pocket, float), ""
+        pk = pocket_for(cfg.hand_hull_path, footprint_of(o, heading))
+        if pk is None:
+            return None, "no grasp pocket for this object in the Dex3 hand (clearance / support / contact / opposition all fail)"
+        self._align_tol = min(cfg.close_align_tol_m, pk.tolerance_m)
+        self._pocket_info = {"pocket": list(pk.centre), "pocket_tol_cm": round(100 * pk.tolerance_m, 1), "contact_closure": pk.contact_closure}
+        return np.asarray(pk.centre, float), ""
+
     def _plan_top(self, obs, p, c0, q_seed) -> str:
         """grasp_style "top" (the old scripted pick-and-place): wrist frame = the robot's heading frame, object centre at top_pocket in it.
         Every pose the arm is sent to must solve with joint margin: ready (behind + above), above, grasp, lift."""
@@ -615,7 +669,9 @@ class PickObjectSkill:
         lat = np.array([-f[1], f[0], 0.0])
         up = np.array([0.0, 0.0, 1.0])
         R_w = np.stack([f, lat, up], 1)                                       # fingers forward, palm normal (+y) to the left, z up
-        pocket = np.asarray(cfg.top_pocket, float)
+        pocket, why = self._top_pocket(float(obs.pose[2]))
+        if pocket is None:
+            return why
         ap = -up                                                              # the approach is the vertical descent: back-off = above
         h = o.height_m if o.kind == "cylinder" else float(o.size_m[2])
         # the hand first RISES where it is (fingers turned forward) to the ready height, then moves to the ready pose behind the object,
@@ -667,7 +723,7 @@ class PickObjectSkill:
         self.margin, self._grasp_dz, q_above, self._top_ready, self._top_rise, ro = best
         self.approach, self.R_w, self.pocket = ap, R_w, pocket
         self._seed = {"right": q_above}
-        self.plan_info = {"grasp": "top", "margin": round(self.margin, 3), "grasp_dz": round(self._grasp_dz, 3), "squat": self._squat_h,
+        self.plan_info = {**self._pocket_info, "grasp": "top", "margin": round(self.margin, 3), "grasp_dz": round(self._grasp_dz, 3), "squat": self._squat_h,
                           "ready_back_up": None if ro is None else [round(ro[0], 3), round(ro[1], 3)]}
         return ""
 
@@ -882,7 +938,7 @@ class PickObjectSkill:
             self._close_hist.append((now, max(self._to_goal.values())))
             self._close_hist = [(t, e) for t, e in self._close_hist if t >= now - cfg.close_avg_s - 1e-9]
             mean = float(np.mean([e for _, e in self._close_hist]))
-            aligned = mean < cfg.close_align_tol_m and len(self._close_hist) >= 2
+            aligned = mean < self._align_tol and len(self._close_hist) >= 2
             if aligned:
                 self._close_t = now
                 self.log.append({"t": now, "close_fingers": True, "aligned": True, "err_cm": round(100 * mean, 1)})

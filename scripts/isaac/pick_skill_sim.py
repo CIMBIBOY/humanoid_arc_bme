@@ -1,13 +1,11 @@
 """Run the ONBOARD pick-and-place skill (onboard/skills/pick_object.py, PickObjectSkill) in Isaac under the real SONIC deploy (physics only).
 
-    python.sh scripts/isaac/pick_skill_sim.py --scene <scene> --deploy-dir <..> --deploy-ld <..> --case cup_table|box_table|box_floor|glasses_floor
+    python.sh scripts/isaac/pick_skill_sim.py --scene <scene> --deploy-dir <..> --deploy-ld <..> --case <CASES key>
         [--seed S] [--dist 0.40] --out r.json
 
 The scene (house3) has no pickable objects, so this script adds SCRATCH objects in room r0 in front of the spawn pose before the physics starts:
-  cup_table      a 0.30 kg cylinder r 0.035 m h 0.10 m on a fixed 0.60 x 0.60 x 0.72 m table
-  box_table      a 0.50 kg box 0.20 x 0.25 x 0.15 m (width 0.25 across the robot) on the same table (two-hand squeeze)
-  box_floor      the same box on the floor
-  glasses_floor  a 0.03 kg thin box 0.14 x 0.05 x 0.03 m on the floor (glasses-sized; the skill supports cylinders and 0.15-0.40 m wide boxes only)
+CASES below (kind, size, mass): cylinders (cup, mug, bottle, can; the vocabulary's sizes) and boxes on a fixed 0.60 x 0.60 x 0.72 m table, or
+on the floor (*_floor). Default stance: --grasp-style top -> the old demo's (0.42 m ahead, 0.18 m right); side -> the reach_sweep dock pose.
 The robot stands (teleported, root held until `start` as in every bench) facing the object, pelvis --dist m from the object's near face along the
 approach (+-2 cm / +-3 deg random from --seed). The skill gets the object's TRUE pose and size as ObjectSpec (no detector: a stand-in for perception).
 Per 50 ms tick: DoorObservation (pose = truth + 5 mm / 3 mrad noise, measured joints, IMU roll/pitch) -> skill.step -> step.arm via
@@ -26,9 +24,21 @@ import sys
 import traceback
 from pathlib import Path
 
+# case: (kind, size, mass kg). cylinder size = (radius, height); box size = (length along the robot facing, width, height).
+CASES = {
+    "cup_table": ("cylinder", (0.035, 0.10), 0.30),
+    "mug_table": ("cylinder", (0.040, 0.10), 0.35),      # config/vocabulary.yaml mug
+    "bottle_table": ("cylinder", (0.033, 0.20), 0.50),   # vocabulary bottle (half full)
+    "can_table": ("cylinder", (0.033, 0.12), 0.35),      # vocabulary can
+    "box_table": ("box", (0.20, 0.25, 0.15), 0.50),
+    "box_floor": ("box", (0.20, 0.25, 0.15), 0.50),
+    "smallbox_table": ("box", (0.05, 0.05, 0.10), 0.10), # the old scripted demo's 5 x 5 x 10 cm box (robot-code 2026-11-26)
+    "glasses_table": ("box", (0.14, 0.05, 0.03), 0.03),
+    "glasses_floor": ("box", (0.14, 0.05, 0.03), 0.03),
+}
 ap = argparse.ArgumentParser()
 ap.add_argument("--scene", required=True)
-ap.add_argument("--case", required=True, choices=("cup_table", "box_table", "box_floor", "glasses_floor", "glasses_table", "smallbox_table"))
+ap.add_argument("--case", required=True, choices=tuple(CASES))
 ap.add_argument("--grasp-style", choices=("side", "top"), default="side", help="PickConfig.grasp_style (robot-code 2026-11-26): top = the old scripted pick-and-place strategy")
 ap.add_argument("--deploy-dir", required=True)
 ap.add_argument("--deploy-ld", default=os.environ.get("LD_LIBRARY_PATH", ""))
@@ -39,6 +49,7 @@ ap.add_argument("--edge", type=float, default=0.11, help="object centre to the t
 ap.add_argument("--seconds", type=float, default=90.0)
 ap.add_argument("--pose-noise-m", type=float, default=0.005, help="white noise on the pose given to the skill (localizer stand-in), m; yaw noise = 0.6 x this in rad")
 ap.add_argument("--controller", choices=("sonic", "standin", "wbc"), default=os.environ.get("HUMANOID_ARC_CONTROLLER", "sonic"), help="standin = isaac/standin.py (AGILE legs, arm targets straight to the motors, lockstep); wbc = isaac/wbc.py (NVIDIA Decoupled WBC, lockstep); default env HUMANOID_ARC_CONTROLLER or sonic")
+ap.add_argument("--top-pocket", type=float, nargs=3, default=None, help="fixed top-grasp pocket (wrist frame, m); default: solved from the measured hand")
 ap.add_argument("--out", required=True)
 args, _ = ap.parse_known_args()
 
@@ -68,7 +79,7 @@ def main() -> dict:
     from humanoid_arc_bme.onboard.g1_layout import LEFT_HAND_JOINTS, MOTOR_JOINTS, RIGHT_HAND_JOINTS
     from humanoid_arc_bme.onboard.paths import DEFAULT_LIMITS
     from humanoid_arc_bme.onboard.skills.door import DoorObservation
-    from humanoid_arc_bme.onboard.skills.pick_object import ObjectSpec, PickConfig, PickObjectSkill
+    from humanoid_arc_bme.onboard.skills.pick_object import ObjectSpec, PickConfig, PickObjectSkill, warm_pockets
 
     rng = np.random.default_rng(args.seed)
     yaw = math.pi / 2 + math.radians(float(rng.uniform(-3, 3)))
@@ -76,17 +87,14 @@ def main() -> dict:
     left = np.array([-face[1], face[0]])
     pelvis_xy = np.array(HOME) + rng.uniform(-0.02, 0.02, 2)
     on_table = args.case.endswith("_table")
-    dist = args.dist if args.dist is not None else (0.275 if args.case in ("cup_table", "glasses_table") else 0.30)
-    lat = args.lateral if args.lateral is not None else (-0.35 if args.case in ("cup_table", "glasses_table") else 0.0)
+    if args.grasp_style == "top":           # the old demo's stance: object 0.42 m ahead, 0.18 m to the right (the top grasp's reach)
+        dist0, lat0 = 0.42, -0.18
+    else:                                   # the side grasp: the robot-side reach_sweep dock pose
+        dist0, lat0 = (0.275, -0.35) if CASES[args.case][0] == "cylinder" or args.case == "glasses_table" else (0.30, 0.0)
+    dist = args.dist if args.dist is not None else dist0
+    lat = args.lateral if args.lateral is not None else lat0
     obj_xy = pelvis_xy + face * dist + left * lat
-    if args.case == "cup_table":
-        kind, size = "cylinder", (0.035, 0.10)
-    elif args.case in ("box_table", "box_floor"):
-        kind, size = "box", (0.20, 0.25, 0.15)
-    elif args.case == "smallbox_table":                                   # the old scripted demo's 5 x 5 x 10 cm box (robot-code 2026-11-26)
-        kind, size = "box", (0.05, 0.05, 0.10)
-    else:
-        kind, size = "box", (0.14, 0.05, 0.03)
+    kind, size, mass = CASES[args.case]
     h = size[1] if kind == "cylinder" else size[2]
     base_z = TABLE["size"][2] if on_table else 0.0
     obj_c = np.array([obj_xy[0], obj_xy[1], base_z + h / 2 + 0.002])
@@ -104,13 +112,18 @@ def main() -> dict:
             made["table"] = kinematic_table("/World/ScratchTable", table_c + park, TABLE["size"], (0.55, 0.4, 0.3))
         q = np.array([math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)])
         if kind == "cylinder":
-            made["obj"] = TensorBody(DynamicCylinder("/World/ScratchObj", position=obj_c + park, radius=size[0], height=size[1], mass=0.30, color=np.array([0.9, 0.9, 0.95])))
+            made["obj"] = TensorBody(DynamicCylinder("/World/ScratchObj", position=obj_c + park, radius=size[0], height=size[1], mass=mass, color=np.array([0.9, 0.9, 0.95])))
         else:
             # ObjectSpec box: size_m = (length along yaw = the robot facing, width across, height) = local x, y, z of the cube
             made["obj"] = TensorBody(DynamicCuboid("/World/ScratchObj", position=obj_c + park, orientation=q, scale=np.array([size[0], size[1], size[2]]),
-                                        mass=0.03 if args.case.startswith("glasses") else (0.10 if args.case == "smallbox_table" else 0.50), color=np.array([0.8, 0.6, 0.2])))
+                                        mass=mass, color=np.array([0.8, 0.6, 0.2])))
 
-    bench = Bench(args.scene, "/tmp/pick_skill_run", realtime=True, controller=args.controller, role="physics", deploy_dir=args.deploy_dir,
+    # the robot solves its grasp pockets at start-up (pick_object.warm_pockets), never inside a control tick: do it here before SONIC boots
+    # (a solve inside a tick stalled the realtime loop for seconds while the deploy kept running)
+    warm_pockets([ObjectSpec(kind, (0.0, 0.0, 0.0), radius_m=size[0] if kind == "cylinder" else 0.0, height_m=size[1] if kind == "cylinder" else 0.0,
+                             size_m=tuple(map(float, size)) if kind == "box" else (0.0, 0.0, 0.0))]).join()
+    run_dir = str(Path(args.out).with_suffix("")) + ".run"                # per run: parallel runs must not share the deploy log
+    bench = Bench(args.scene, run_dir, realtime=True, controller=args.controller, role="physics", deploy_dir=args.deploy_dir,
                   deploy_ld=args.deploy_ld, defer_boot=True, setup_hook=hook)
     sim, robot, deploy = bench.sim, bench.robot, bench.deploy
     art = robot.art
@@ -187,7 +200,8 @@ def main() -> dict:
         return DoorObservation(sim.t, (tr["pos"][0] + n[0], tr["pos"][1] + n[1], tr["yaw"] + float(rng.normal(0.0, 0.6 * args.pose_noise_m))), dict(zip(m.joint_names, m.joint_pos)), roll, pitch)
 
     place_off = (float(left[0] * 0.10), float(left[1] * 0.10), 0.0)
-    cfg = dataclasses.replace(PickConfig(), place_offset=place_off, grasp_style=args.grasp_style)
+    cfg = dataclasses.replace(PickConfig(), place_offset=place_off, grasp_style=args.grasp_style, plan_in_thread=True,   # as the robot (executor)
+                              top_pocket=None if args.top_pocket is None else tuple(args.top_pocket))
     if args.controller in ("standin", "wbc"):                             # the stand-in / WBC stand lower than SONIC: use the MEASURED pelvis height
         cfg = dataclasses.replace(cfg, pelvis_height_m=float(robot.truth()["pos"][2]))
     res["pelvis_height_used"] = cfg.pelvis_height_m
@@ -238,11 +252,12 @@ def main() -> dict:
                 close_truth.append({"t": round(sim.t, 2), "obj_in_wrist": obj_in_wrist, **{n: rel(trs[bn.index(n)][:3]) for n in links}})
             except Exception as e:  # noqa: BLE001 - diagnostics only
                 close_truth.append({"t": round(sim.t, 2), "error": repr(e)})
-        if st.phase in ("pregrasp", "approach", "close") and int(round(sim.t / dt)) % 5 == 0:   # R21(3): waist lean vs pelvis tilt
+        if st.phase in ("ready", "pregrasp", "approach", "close") and int(round(sim.t / dt)) % 5 == 0:   # R21(3): waist lean vs pelvis tilt
             mj = measured()
             jd = dict(zip(mj.joint_names, mj.joint_pos))
             waist_trace.append({"t": round(sim.t, 2), "phase": st.phase, "tilt": round(tr["tilt_deg"], 2),
-                                **{k: round(float(jd.get(k + "_joint", float("nan"))), 3) for k in ("waist_yaw", "waist_roll", "waist_pitch")}})
+                                **{k: round(float(jd.get(k + "_joint", float("nan"))), 3) for k in ("waist_yaw", "waist_roll", "waist_pitch")},
+                                "cmd_waist": None if st.arm is None else [round(float(v), 3) for v in st.arm.body[:3]]})   # commanded (yaw, roll, pitch)
         if int(round(sim.t / dt)) % 10 == 0:
             res["log"].append({"t": round(sim.t, 2), "phase": st.phase, "obj": po.round(3).tolist(), "tilt": round(tr["tilt_deg"], 1), "info": {k: v for k, v in (st.info or {}).items() if isinstance(v, (int, float, str))}})
     for _ in range(round(1.5 / dt)):                                     # let the object settle
