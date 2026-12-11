@@ -562,17 +562,31 @@
   };
 
   // ------------------------------------------------------------ walking settings (SONIC mode, click-to-go speeds)
-  let walkEditing = false;
+  let walkEditing = false, walkModes = [];
   function showWalk(w) {
     const sel = $("wmode");
-    sel.innerHTML = w.modes.map((m) => `<option value="${m.id}" ${m.usable ? "" : "disabled"}>${m.name} (${m.min}-${m.max} m/s)${m.usable ? "" : " - above the speed limit"}</option>`).join("");
+    walkModes = w.modes;
+    if (!sel.options.length) {
+      for (const g of [...new Set(w.modes.map((m) => m.group))]) {
+        const og = document.createElement("optgroup"); og.label = g;
+        for (const m of w.modes.filter((x) => x.group === g)) {
+          const o = document.createElement("option"); o.value = m.id; o.disabled = !m.usable;
+          o.textContent = m.name + (m.usable ? "" : ` (needs ${m.min} m/s)`); og.appendChild(o);
+        }
+        sel.appendChild(og);
+      }
+    }
     if (w.mode !== null) sel.value = String(w.mode);
+    const cur = w.modes.find((m) => m.id === w.mode);
+    $("wwarn").textContent = cur ? cur.warn : "";
+    $("wheightrow").hidden = !(cur && cur.height);
+    if (cur && cur.height) { $("wheight").value = w.height; $("wheightval").textContent = Number(w.height).toFixed(2) + " m"; }
     for (const [id, v, lo, hi, unit] of [["wspeed", w.speed, w.speed_min, w.speed_max, "m/s"], ["wturn", w.turn, w.turn_min, w.turn_max, "rad/s"]]) {
       $(id).min = lo; $(id).max = hi; $(id).value = v; $(id + "val").textContent = `${Number(v).toFixed(2)} ${unit} (max ${Number(hi).toFixed(2)})`;
     }
     $("wfloor").checked = w.walk_floor;
     const s = w.sending;
-    $("wnow").textContent = s ? `Now sending: ${s.mode === 0 ? "idle" : s.mode === 1 ? "slow walk " + s.speed + " m/s" : "walk " + s.speed + " m/s"}.` : "";
+    $("wnow").textContent = s ? `Now sending: ${s.mode === 0 ? "idle" : (w.modes.find((m) => m.id === s.mode) || {}).name + (s.speed > 0 ? " " + s.speed + " m/s" : "")}.` : "";
   }
   async function pollWalk() {
     if (!token || walkEditing || document.visibilityState !== "visible" || document.activeElement === $("wmode")) return;
@@ -591,7 +605,15 @@
     $(id).oninput = () => { walkEditing = true; $(id + "val").textContent = Number($(id).value).toFixed(2); };
     $(id).onchange = () => setWalk({ [id === "wspeed" ? "speed" : "turn"]: Number($(id).value) });
   }
-  $("wmode").onchange = () => setWalk({ mode: Number($("wmode").value) });
+  $("wmode").onchange = () => {
+    const m = walkModes.find((x) => x.id === Number($("wmode").value));
+    if (!m) return;
+    if (!m.confirm) { setWalk({ mode: m.id }); return; }
+    const typed = window.prompt(`${m.name.toUpperCase()}: NEVER RUN ON THIS ROBOT.\n${m.warn}\n${m.id === 2 ? "Forward limit rises to 1.0 m/s; set the speed slider to 80% or more. The guard stops it about 1.6 m short.\n" : ""}Robot on the rope, remote in hand.\nType ${m.confirm}`);
+    if (typed === m.confirm) setWalk({ mode: m.id, confirm: typed }); else { $("wmsg").textContent = "mode not changed"; $("wmode").blur(); }
+  };
+  $("wheight").oninput = () => { walkEditing = true; $("wheightval").textContent = Number($("wheight").value).toFixed(2) + " m"; };
+  $("wheight").onchange = () => setWalk({ height: Number($("wheight").value) });
   $("wfloor").onchange = () => setWalk({ walk_floor: $("wfloor").checked });
 
   // ------------------------------------------------------------ resources

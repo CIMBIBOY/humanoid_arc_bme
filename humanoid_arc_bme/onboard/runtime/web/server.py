@@ -252,6 +252,8 @@ class WebApp:
                 rt.nav.stop()
             rt._log_event("goal_cancelled", {})
             return self._json({"ok": True})
+        if path in ("/api/goto", "/api/waypoints") and getattr(rt.controller, "walk_mode", 1) != 1:
+            return self._json({"ok": False, "reason": "navigation needs slow walk: change the mode on the Walking card"}, 409)
         if path == "/api/goto":
             # A goal in the ODOM frame (the frame the map shows). Only STARTS a path: the robot still moves only while armed
             # and while the HOLD input is pressed. Refused until DLIO delivers a pose.

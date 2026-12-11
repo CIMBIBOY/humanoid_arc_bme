@@ -340,24 +340,42 @@ class OperatorRuntime:
         return (0.0, 0.0, 0.0)
 
     # ---- walking settings (page card): SONIC walking mode and the click-to-go speeds. Operator limits are never changed here.
-    WALK_MODES = ((1, "slow walk", 0.1, 0.8), (2, "walk", 0.8, 2.5))
+    def _sync_walk_limits(self) -> None:
+        """Forward limit 1.0 m/s exactly while Walk is selected, else the limits file. Called every tick and after a change, so a disarm,
+        STOP or re-arm (the controller drops back to slow walk) lowers it again. A special mode outside the Joystick tab is dropped."""
+        from . import sonic_modes
+
+        c = self.controller
+        mode = getattr(c, "walk_mode", sonic_modes.DEFAULT_ID)
+        if mode != sonic_modes.DEFAULT_ID and getattr(self, "mode", "teleop") != "teleop" and hasattr(c, "set_mode"):
+            c.set_mode(sonic_modes.DEFAULT_ID)
+            mode = sonic_modes.DEFAULT_ID
+        base = self.__dict__.setdefault("_base_lim", self.lim)
+        want = dataclasses.replace(base, vx_max=max(base.vx_max, sonic_modes.WALK_VX_MAX)) if mode == sonic_modes.WALK_ID else base
+        if want != self.lim:
+            self.lim = self.sup.lim = want
+            self._safe_log("forward_limit", {"vx_max": want.vx_max, "walk_mode": mode})
 
     def walk_settings(self) -> dict:
-        from . import path_follow
+        from . import path_follow, sonic_modes
 
         out = path_follow.goal_walk_settings()
-        out["speed_max"] = max(out["speed_min"], min(out["speed_max"], self.lim.vx_max))
+        base = self.__dict__.get("_base_lim", self.lim)
+        out["speed_max"] = max(out["speed_min"], min(out["speed_max"], base.vx_max))
         out["turn_max"] = max(out["turn_min"], min(out["turn_max"], self.lim.wz_max))
         c = self.controller
         out["mode"] = getattr(c, "walk_mode", None)
-        out["modes"] = [{"id": i, "name": n, "min": lo, "max": hi, "usable": self.lim.vx_max >= lo} for i, n, lo, hi in self.WALK_MODES]
+        out["height"] = getattr(c, "mode_height", None)
+        out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
+                         "warn": m.warn, "usable": sonic_modes.usable(m, base.vx_max),
+                         "confirm": "" if m.id == sonic_modes.DEFAULT_ID else sonic_modes.confirm_phrase(m)} for m in sonic_modes.MODES]
         out["limits"] = {"vx": self.lim.vx_max, "wz": self.lim.wz_max}
         out["sending"] = getattr(c, "last_planner", None)
         return out
 
     def set_walk_settings(self, p: dict, client: str = "local") -> dict:
         """Applies to the next goal / replan. Refused while the robot is asked to move. Not saved across restarts."""
-        from . import path_follow
+        from . import path_follow, sonic_modes
 
         with self._locked():
             if self.sup.armed and (self.sup.held or any(abs(v) > 1e-9 for v in self.sup.target)):
@@ -367,10 +385,27 @@ class OperatorRuntime:
             if any(v is not None and not math.isfinite(v) for v in (speed, turn, mode)):
                 raise ValueError("speed, turn and mode must be finite numbers")
             if mode is not None:
-                usable = {m["id"] for m in self.walk_settings()["modes"] if m["usable"]}
-                if int(mode) not in usable or not hasattr(self.controller, "walk_mode"):
-                    raise ValueError("this walking mode cannot move within the speed limit (walk starts at 0.8 m/s)")
-                self.controller.walk_mode = int(mode)
+                m = sonic_modes.BY_ID.get(int(mode))
+                if m is None or not hasattr(self.controller, "set_mode"):
+                    raise ValueError("unknown walking mode, or this controller has none")
+                base = self.__dict__.get("_base_lim", self.lim)
+                if not sonic_modes.usable(m, base.vx_max):
+                    raise ValueError(f"{m.name} starts at {m.vmin} m/s, above the forward limit {base.vx_max} m/s")
+                if m.id == sonic_modes.WALK_ID and getattr(self.obstacle, "distance", None) is None:
+                    raise PermissionError("walk mode needs the obstacle guard on (config/sonic.yaml ui.obstacle_guard)")
+                if m.id != sonic_modes.DEFAULT_ID and p.get("confirm") != sonic_modes.confirm_phrase(m):
+                    raise ValueError(f"type exactly: {sonic_modes.confirm_phrase(m)}")
+                if m.id != sonic_modes.DEFAULT_ID:
+                    if self.mode != "teleop":
+                        raise PermissionError("switch to the Joystick tab first: special modes work with the joystick only")
+                    if self.nav is not None and hasattr(self.nav, "stop"):
+                        self.nav.stop()
+                self.controller.set_mode(m.id, num("height"))
+                self._sync_walk_limits()
+                if self.sup.armed:
+                    self.sup._need_neutral = True          # release everything before the new mode moves
+            elif p.get("height") is not None and getattr(self.controller, "walk_mode", None) in sonic_modes.BY_ID:
+                self.controller.set_mode(self.controller.walk_mode, num("height"))
             keep_turn = path_follow.GOAL_LIMITS["wz_max"]
             if speed is not None:
                 path_follow.set_goal_speed(self.lim.vx_max, self.lim.wz_max, env=str(speed))
@@ -378,7 +413,7 @@ class OperatorRuntime:
             if p.get("walk_floor") is not None:
                 path_follow.set_walk_floor(p["walk_floor"] is True)
             out = self.walk_settings()
-            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "speed", "turn", "walk_floor")}})
+            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor")}})
             return out
 
     def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
@@ -679,6 +714,7 @@ class OperatorRuntime:
             if rf:
                 self._pending_trip = None
                 self._trip(rf, now=now)
+        self._sync_walk_limits()
         permit = self._active_permit(now)
         if self.mode in ("ros", "waypoints") and self.sup.armed:
             env = None if permit is None else dataclasses.replace(self.lim, vx_min=permit.vx_min, vx_max=permit.vx_max,
@@ -695,7 +731,11 @@ class OperatorRuntime:
         cmd = self.sup.command(self.dt)
         permit = self._active_permit(now)                  # a trip in check() revokes it before anything is sent
         if self.sup.armed:
-            base, events = (self.safety.filter_base(BaseVelocity(*cmd)) if permit is None else clamp_base(BaseVelocity(*cmd), permit.limits))
+            if permit is None and getattr(self.controller, "walk_mode", 1) == 2:     # walk: only the forward clamp rises, to WALK_VX_MAX
+                v = self.safety.limits.base_vel_max
+                base, events = clamp_base(BaseVelocity(*cmd), dataclasses.replace(self.safety.limits, base_vel_max=(max(v[0], 1.0), v[1], v[2])))
+            else:
+                base, events = (self.safety.filter_base(BaseVelocity(*cmd)) if permit is None else clamp_base(BaseVelocity(*cmd), permit.limits))
             for e in events:
                 self._log_event("s1_" + e.rule, {"subject": e.subject, "requested": e.requested, "applied": e.applied})
             cmd = (base.vx, base.vy, base.wz)

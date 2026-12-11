@@ -37,6 +37,8 @@ from .controllers import Controller
 
 HEADER_SIZE = 1280  # zmq_planner_sender.py HEADER_SIZE; the deploy's ZMQPackedMessageSubscriber::HEADER_SIZE agrees
 
+from .sonic_modes import BY_ID
+
 MODE_IDLE = 0  # planner ONNX reference / VR teleop doc: 0 idle, 1 slowWalk, 2 walk, 3 run
 MODE_SLOW_WALK = 1
 MODE_WALK = 2
@@ -156,6 +158,7 @@ class GrootPlannerController(Controller):
         self.tx, self.period, self.step_deadline = transport, 1.0 / send_hz, float(step_deadline_s)
         self.enabled, self.select_planner, self.start_control = bool(enabled), select_planner, start_control
         self.allow_control_stop, self.walk_mode = allow_control_stop, walk_mode
+        self.default_mode, self.mode_height = walk_mode, 0.8
         self.min_walk_speed, self.move_eps, self.turn_eps = float(min_walk_speed), float(move_eps), float(turn_eps)
         self.clock = clock
         self.hold = PlannerHold(clock)             # G1_MESSAGE_HOLD=1 (planner_hold.py); off = no effect
@@ -192,7 +195,10 @@ class GrootPlannerController(Controller):
         # Never pure sideways (operator's rule 2026-11-13): sideways speed only together with forward speed, at most diagonal (45 deg).
         vy = max(-vx, min(vx, vy)) if vx > 0 else 0.0
         v = math.hypot(vx, vy)
-        if v <= self.move_eps or v < self.min_walk_speed:  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
+        mode = BY_ID.get(self.walk_mode)
+        if mode is not None and mode.id not in (MODE_SLOW_WALK, MODE_WALK):
+            return self._special_msg(mode, vx, vy, v)
+        if v <= self.move_eps or v < (0.8 if self.walk_mode == MODE_WALK else self.min_walk_speed):   # walk mode starts at 0.8 m/s  # idle (below the planner's minimum speed it would not step anyway): facing may still turn
             held = self.hold.release()
             if held is not None and abs(self._cmd[2]) <= self.turn_eps:   # stopping: do not turn on the spot to a heading never sent
                 self.yaw = held
@@ -203,6 +209,29 @@ class GrootPlannerController(Controller):
         facing = (math.cos(yaw), math.sin(yaw), 0.0)
         self.last_planner = {"mode": self.walk_mode, "movement": [round(m, 3) for m in movement], "speed": round(speed, 3)}
         return build_planner_message(self.walk_mode, movement, facing, speed, -1.0, **self._optional())
+
+    def _special_msg(self, mode, vx: float, vy: float, v: float) -> bytes:
+        """A mode other than slow walk / walk (sonic_modes): postures hold, floor gaits keep their mode when released, styles walk."""
+        moving = mode.kind != "posture" and v > self.move_eps and v >= (mode.vmin or self.min_walk_speed)
+        if mode.kind == "walk" and not moving:
+            self.last_planner = {"mode": MODE_IDLE, "movement": [0.0, 0.0, 0.0], "speed": -1.0}
+            return build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
+        movement, speed = (0.0, 0.0, 0.0), -1.0
+        if moving:
+            h = self.yaw + math.atan2(vy, vx)
+            movement, speed = (math.cos(h), math.sin(h), 0.0), min(v, mode.vmax or v)
+        height = self.mode_height if mode.height is not None else -1.0
+        self.last_planner = {"mode": mode.id, "movement": [round(m, 3) for m in movement], "speed": round(speed, 3), "height": height}
+        return build_planner_message(mode.id, movement, self._facing(), speed, height, **self._optional())
+
+    def set_mode(self, mode_id: int, height: float | None = None) -> None:
+        m = BY_ID[int(mode_id)]
+        with self._lock:
+            if m.height is not None:
+                lo, hi = m.height
+                self.mode_height = max(lo, min(hi, float(hi if height is None else height)))
+            self.walk_mode = m.id
+            self.hold.reset()
 
     def _send_idle(self) -> None:
         held = self.hold.release()                        # STOP / disarm / fault while walking: keep the facing last sent
@@ -290,6 +319,7 @@ class GrootPlannerController(Controller):
             return
         with self._lock:
             self._fault = None
+            self.walk_mode = self.default_mode          # never arm into a special mode
             self.hold.reset()
             self._cmd, self._last_send, self._last_step = (0.0, 0.0, 0.0), -math.inf, now
             self.yaw = 0.0  # matches a freshly initialised deploy heading (facing (1,0,0)); drift is a known gap
@@ -316,6 +346,7 @@ class GrootPlannerController(Controller):
         with self._lock:
             self._streaming = False
             self._cmd = (0.0, 0.0, 0.0)
+            self.walk_mode = self.default_mode          # disarm / STOP: IDLE now, and slow walk next time
             self._ub = self._ub_goal = None
             if self.enabled:
                 self._send_idle()

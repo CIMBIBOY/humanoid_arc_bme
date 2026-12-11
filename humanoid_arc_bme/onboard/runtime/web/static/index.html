@@ -47,11 +47,13 @@
 
   <section class="card" id="walkcard">
     <h2>Walking</h2>
-    <label>SONIC walking mode <select id="wmode"></select></label>
+    <label>SONIC mode <select id="wmode"></select></label>
+    <p id="wwarn" class="msg"></p>
+    <label id="wheightrow" hidden>posture height <input id="wheight" type="range" min="0.2" max="0.8" step="0.05"> <span id="wheightval">-</span></label>
     <label>navigation speed <input id="wspeed" type="range" step="0.01"> <span id="wspeedval">-</span></label>
     <label>navigation turn rate <input id="wturn" type="range" step="0.05"> <span id="wturnval">-</span></label>
     <label title="Never ask for less than 0.3 m/s in a turn: the robot does not step below that and would stand. Tested in simulation only."><input type="checkbox" id="wfloor"> keep walking through turns</label>
-    <p class="hint">Applies to the next goal. The joystick uses its own sliders. <span id="wnow">-</span></p>
+    <p class="hint">Speeds apply to the next goal; the joystick uses its own sliders. Modes other than slow walk: joystick only, typed confirmation, back to slow walk on arm / disarm / STOP. Only slow walk has been run on this robot. <span id="wnow">-</span></p>
     <p id="wmsg" class="msg"></p>
   </section>
 

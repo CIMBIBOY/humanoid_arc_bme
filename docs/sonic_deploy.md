@@ -34,6 +34,12 @@ The speed slider is a **fraction of the forward cap** in the limits file (`confi
 The robot **does not step below 0.3 m/s** (slow-walk planner), so below ~60 % it just stands: the label turns red and the header's
 "sending" field says "below 0.3: idle". The turn slider is a fraction of the turn cap (0.5 rad/s). The planner also logs what it sent.
 
+## SONIC modes (page: Walking card)
+All planner modes of the deploy are listed (walking, styled gaits, postures, floor gaits, boxing). **Only slow walk has been run on this robot.**
+Any other mode: Joystick tab only, a typed `MODE <NAME>` confirmation, only while standing; arm, disarm and STOP go back to slow walk.
+**Walk** (starts at 0.8 m/s) raises the forward limit to 1.0 m/s only while it is selected; it needs the obstacle guard, which stops it about 1.6 m short.
+Run and the 0.7 m/s modes stay disabled by the 0.5 m/s limit. STOP in a posture makes the robot stand up. Lying and crawling may damage the Dex3 hands.
+
 ## What `config/sonic.yaml` switches
 | key | meaning |
 |---|---|
