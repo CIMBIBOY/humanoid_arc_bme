@@ -79,7 +79,7 @@ def main() -> dict:
     from humanoid_arc_bme.onboard.g1_layout import LEFT_HAND_JOINTS, MOTOR_JOINTS, RIGHT_HAND_JOINTS
     from humanoid_arc_bme.onboard.paths import DEFAULT_LIMITS
     from humanoid_arc_bme.onboard.skills.door import DoorObservation
-    from humanoid_arc_bme.onboard.skills.pick_object import ObjectSpec, PickConfig, PickObjectSkill
+    from humanoid_arc_bme.onboard.skills.pick_object import ObjectSpec, PickConfig, PickObjectSkill, warm_pockets
 
     rng = np.random.default_rng(args.seed)
     yaw = math.pi / 2 + math.radians(float(rng.uniform(-3, 3)))
@@ -118,7 +118,12 @@ def main() -> dict:
             made["obj"] = TensorBody(DynamicCuboid("/World/ScratchObj", position=obj_c + park, orientation=q, scale=np.array([size[0], size[1], size[2]]),
                                         mass=mass, color=np.array([0.8, 0.6, 0.2])))
 
-    bench = Bench(args.scene, "/tmp/pick_skill_run", realtime=True, controller=args.controller, role="physics", deploy_dir=args.deploy_dir,
+    # the robot solves its grasp pockets at start-up (pick_object.warm_pockets), never inside a control tick: do it here before SONIC boots
+    # (a solve inside a tick stalled the realtime loop for seconds while the deploy kept running)
+    warm_pockets([ObjectSpec(kind, (0.0, 0.0, 0.0), radius_m=size[0] if kind == "cylinder" else 0.0, height_m=size[1] if kind == "cylinder" else 0.0,
+                             size_m=tuple(map(float, size)) if kind == "box" else (0.0, 0.0, 0.0))]).join()
+    run_dir = str(Path(args.out).with_suffix("")) + ".run"                # per run: parallel runs must not share the deploy log
+    bench = Bench(args.scene, run_dir, realtime=True, controller=args.controller, role="physics", deploy_dir=args.deploy_dir,
                   deploy_ld=args.deploy_ld, defer_boot=True, setup_hook=hook)
     sim, robot, deploy = bench.sim, bench.robot, bench.deploy
     art = robot.art
@@ -195,7 +200,7 @@ def main() -> dict:
         return DoorObservation(sim.t, (tr["pos"][0] + n[0], tr["pos"][1] + n[1], tr["yaw"] + float(rng.normal(0.0, 0.6 * args.pose_noise_m))), dict(zip(m.joint_names, m.joint_pos)), roll, pitch)
 
     place_off = (float(left[0] * 0.10), float(left[1] * 0.10), 0.0)
-    cfg = dataclasses.replace(PickConfig(), place_offset=place_off, grasp_style=args.grasp_style,
+    cfg = dataclasses.replace(PickConfig(), place_offset=place_off, grasp_style=args.grasp_style, plan_in_thread=True,   # as the robot (executor)
                               top_pocket=None if args.top_pocket is None else tuple(args.top_pocket))
     if args.controller in ("standin", "wbc"):                             # the stand-in / WBC stand lower than SONIC: use the MEASURED pelvis height
         cfg = dataclasses.replace(cfg, pelvis_height_m=float(robot.truth()["pos"][2]))

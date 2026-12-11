@@ -1,6 +1,8 @@
 """Pocket solver on the measured Dex3 hand (config/dex3_right_hand_hull.json)."""
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -45,3 +47,24 @@ def test_box_footprint_turns_with_yaw():
     fp0, fp90 = HH.Footprint(0.1, half_xy=(0.05, 0.01)), HH.Footprint(0.1, half_xy=(0.05, 0.01), yaw_rad=np.pi / 2)
     p = np.array([[0.0, 0.03]])
     assert fp0.signed_distance(p)[0] > 0 > fp90.signed_distance(p)[0]
+
+
+def test_box_footprint_canonical_form_identifies_symmetric_yaws():
+    a = HH.Footprint.box(0.10, (0.06, 0.04), 0.0)
+    assert HH.Footprint.box(0.10, (0.06, 0.04), math.pi) == a                       # half turn: the same rectangle
+    assert HH.Footprint.box(0.10, (0.04, 0.06), math.pi / 2) == a                   # quarter turn with the sides swapped
+    assert HH.Footprint.box(0.10, (0.06, 0.04), math.radians(1.0)) == a             # rounded to the 5 deg step
+    b = HH.Footprint.box(0.10, (0.06, 0.04), math.radians(30.0))
+    xy = np.random.default_rng(0).uniform(-0.08, 0.08, (500, 2))
+    exact = HH.Footprint(0.10, half_xy=(0.03, 0.02), yaw_rad=math.radians(30.0))
+    assert np.allclose(b.signed_distance(xy), exact.signed_distance(xy))
+
+
+def test_warm_pockets_solves_off_the_caller_and_the_plan_only_looks_up():
+    from humanoid_arc_bme.onboard.skills import pick_object as PO
+    cup = PO.ObjectSpec("cylinder", (0.4, -0.2, 0.81), radius_m=0.035, height_m=0.10)
+    PO.warm_pockets([cup]).join()
+    before = PO.pocket_for.cache_info()
+    pk = PO.pocket_for(str(PO.HAND_HULL_PATH), PO.footprint_of(cup, 0.3))      # any heading: a cylinder's footprint does not turn
+    after = PO.pocket_for.cache_info()
+    assert pk is not None and after.hits == before.hits + 1 and after.misses == before.misses

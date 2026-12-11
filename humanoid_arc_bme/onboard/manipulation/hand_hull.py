@@ -56,6 +56,20 @@ class Footprint:
         q = np.abs(u) - np.asarray(self.half_xy)
         return np.linalg.norm(np.maximum(q, 0.0), axis=-1) + np.minimum(q.max(axis=-1), 0.0)
 
+    @classmethod
+    def box(cls, height_m: float, size_xy: tuple, yaw_rad: float, yaw_step_rad: float = math.radians(5.0)) -> "Footprint":
+        """A box footprint in its canonical form, so equal shapes compare (and cache) equal: the rectangle is symmetric under a half turn, and
+        a quarter turn swaps its sides, so the yaw is reduced to [0, pi/2) and rounded to yaw_step_rad. The rounding moves a corner by at most
+        |half diagonal| * yaw_step / 2 (2 mm for a 10 cm box at 5 deg), well inside the clearance margin."""
+        hx, hy = size_xy[0] / 2.0, size_xy[1] / 2.0
+        y = yaw_rad % math.pi
+        if y >= math.pi / 2:
+            y, hx, hy = y - math.pi / 2, hy, hx
+        y = round(y / yaw_step_rad) * yaw_step_rad
+        if y >= math.pi / 2 - 1e-9:
+            y, hx, hy = 0.0, hy, hx
+        return cls(float(height_m), half_xy=(float(hx), float(hy)), yaw_rad=float(y))
+
 
 @dataclass(frozen=True)
 class Pocket:
