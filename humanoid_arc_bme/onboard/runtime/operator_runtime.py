@@ -763,6 +763,9 @@ class OperatorRuntime:
             cmd = self._push_stop(now, cmd, permit)
             self.last_cmd = cmd
             info = self.controller.step(now, self.dt, self.state, cmd)
+            navlog = getattr(self, "navlog", None)
+            if navlog is not None:
+                navlog.track(now, self.nav, self.state, self.controller, cmd)
             self.runlog.command({"t": now, "controller": self.controller_name, "target": list(self.sup.target),
                                  "cmd": list(cmd), "source": self.sup.source, "held": self.sup.held,
                                  "permit": None if permit is None else permit.task_id,

@@ -34,6 +34,16 @@ The speed slider is a **fraction of the forward cap** in the limits file (`confi
 The robot **does not step below 0.3 m/s** (slow-walk planner), so below ~60 % it just stands: the label turns red and the header's
 "sending" field says "below 0.3: idle". The turn slider is a fraction of the turn cap (0.5 rad/s). The planner also logs what it sent.
 
+## Navigation log, costmap and map memory
+Each run folder gets `nav.jsonl` (every plan with its reason, route and planning time; stops; position and the three headings twice a second)
+and `nav_maps/goal_NNN.npz`. The costmap shows never-seen floor in grey. The map is kept 10 minutes (`G1_MAP_KEEP_S`); **Clear map** empties it.
+Replanning reacts in about half the time it did.
+
+## Walking sideways: heading follow (`G1_HEADING_FOLLOW=1`, off by default)
+`G1_HEADING_FOLLOW=1 sonic --ui` makes the walking direction follow the measured body heading (at most 30 deg from the commanded one), so a
+body that lags the command does not crab. The facing command is unchanged. Never run on the robot yet: first with the rope, W only.
+`nav.jsonl` records `walk_correction_deg`.
+
 ## Lidar tilt correction
 Every scan is levelled with the pelvis IMU and waist joints before the guard, 3D view and map see it (`G1_LEVEL=0 sonic --ui` turns it off).
 The run log gets a `lidar_level` line each second: torso tilt, floor slope before and after, and the guard's nearest forward points.

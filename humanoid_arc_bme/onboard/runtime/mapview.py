@@ -107,7 +107,7 @@ class MapView:
         with self._lock:
             for ix, iy, iz in idx.tolist():
                 self._vox[(ix, iy, iz)] = stamp
-            if self.keep_s is not None and stamp - self._expired_at >= 1.0:    # a rolling picture: forget what was not seen lately
+            if self.keep_s is not None and stamp - self._expired_at >= min(10.0, max(1.0, self.keep_s / 15.0)):    # a rolling picture: forget what was not seen lately
                 self._expired_at = stamp
                 self._vox = {k: t for k, t in self._vox.items() if stamp - t <= self.keep_s}
             if len(self._vox) > self.max_voxels:           # drop the oldest 10 %

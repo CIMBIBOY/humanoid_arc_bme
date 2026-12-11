@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import struct
 import threading
 import time
@@ -312,6 +313,11 @@ class GrootPlannerController(Controller):
         self._ub_dt = 1.0 / send_hz
         self._lock = threading.Lock()
         self.yaw = 0.0  # facing angle in the deploy's heading-reference frame, integrated from wz (open loop)
+        # HEADING FOLLOW (G1_HEADING_FOLLOW=1, off by default): walk where the body POINTS, not where it was asked to point. Without it a
+        # body turned off the commanded facing walks sideways by that angle (2026-12-11 navigation log: up to 25 deg). Facing is unchanged.
+        self.heading_follow = os.environ.get("G1_HEADING_FOLLOW") == "1"
+        self._body_yaw: float | None = None      # measured heading in the deploy frame, low-passed against gait sway
+        self.walk_correction = 0.0               # rad added to the last walking direction
         self._cmd = (0.0, 0.0, 0.0)
         self._streaming = False
         self.idle_burst_s = 1.0      # STOP / disarm: IDLE is re-sent at send_hz for this long
@@ -396,7 +402,12 @@ class GrootPlannerController(Controller):
         lo, hi = MODE_SPEED_RANGE[mode]
         speed = min(v, hi) if mode == MODE_SLOW_WALK else max(min(v, hi), lo)   # dead band below min_walk_speed (never raised), mode range
         speed, yaw, rel = self.hold(mode, speed, self.yaw, math.atan2(vy, vx), self._cmd[2] if abs(self._cmd[2]) > self.turn_eps else 0.0)
-        movement = (math.cos(yaw + rel), math.sin(yaw + rel), 0.0)      # body-frame direction -> heading-reference frame
+        self.walk_correction = 0.0
+        if self.heading_follow and self._body_yaw is not None:
+            off = math.remainder(self._body_yaw - yaw, 2 * math.pi)
+            self.walk_correction = max(-self.FOLLOW_MAX, min(self.FOLLOW_MAX, off))
+        walk = yaw + rel + self.walk_correction
+        movement = (math.cos(walk), math.sin(walk), 0.0)                # body-frame direction -> heading-reference frame
         self.last_planner = {"mode": mode, "movement": [round(m, 3) for m in movement], "speed": round(speed, 3)}
         return self._message_builder(mode, movement, (math.cos(yaw), math.sin(yaw), 0.0), speed, -1.0, **self._optional())
 
@@ -741,6 +752,12 @@ class GrootPlannerController(Controller):
                     # lead built by COMMANDED turns is explained (the robot lags the reference): removing it is free for the re-sync budget
                     self._turn_credit = max(-self.max_facing_lead, min(self.max_facing_lead, self._turn_credit + cmd[2] * dt))
                 imu = self._imu_yaw(state) if self._yaw0 is not None else None
+                if imu is None:
+                    self._body_yaw = None
+                else:
+                    now_yaw = math.remainder(imu - self._yaw0, 2 * math.pi)
+                    prev = now_yaw if self._body_yaw is None else self._body_yaw
+                    self._body_yaw = math.remainder(prev + math.remainder(now_yaw - prev, 2 * math.pi) * min(1.0, dt / self.FOLLOW_TAU_S), 2 * math.pi)
                 if imu is not None:                       # MEDIUM-6: the facing target leads the measured heading by at most max_facing_lead
                     meas = math.remainder(imu - self._yaw0, 2 * math.pi)
                     lead = math.remainder(self.yaw - meas, 2 * math.pi)
@@ -770,6 +787,7 @@ class GrootPlannerController(Controller):
             self.pump(now)
         return {"sent": self.sent, "yaw": self.yaw, "planner": self.last_planner, "command_msg": self.last_command}
 
+    FOLLOW_MAX, FOLLOW_TAU_S = math.radians(30), 0.4     # heading follow: largest correction, low-pass time
     RESYNC_HOLD_S = 0.3      # after the last turn command: the robot lags the reference by up to the lead and finishes that part of the turn
     RESYNC_ARM_S = 3.0       # after ARM: BLOCKER-A (wrong frame) detection runs untouched
     RESYNC_RATE = 1.0        # rad/s: the target approaches the measured heading no faster than this (smooth, never a jump)

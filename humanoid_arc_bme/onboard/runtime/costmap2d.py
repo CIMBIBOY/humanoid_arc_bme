@@ -25,6 +25,13 @@ def costmap(idx: np.ndarray, stamps: np.ndarray, voxel: float, pose_xy, now: flo
     if not inside.any():
         return out
     ij, z, t = ij[inside], (idx[inside, 2] + 0.5) * voxel, stamps[inside]
+    # never seen: no voxel at any height (floor included), on a 2x coarser grid to keep the reply small
+    half = (2 * n + 2) // 2
+    seen = np.zeros((half, half), dtype=bool)
+    base = (c - n) // 2
+    seen_ij = np.clip((ij + c - n) // 2 - base, 0, half - 1)
+    seen[seen_ij[:, 0], seen_ij[:, 1]] = True
+    out.update(unknown=(np.argwhere(~seen) + base).ravel().tolist(), unknown_res=2 * voxel)
     near = np.hypot(ij[:, 0] - n, ij[:, 1] - n) * voxel <= 3.0
     floor = floor_height(z, near, voxel)
     band = (z - floor >= z_min) & (z - floor <= z_max)

@@ -65,7 +65,7 @@ a { color: var(--c1); }
   main { grid-template-columns: minmax(340px, 400px) 1fr; align-items: start; padding-bottom: 140px; }
   #armcard { grid-column: 1; grid-row: 1; }
   #drivecard { grid-column: 1; grid-row: 2; }
-  #mapcard { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 56px; }
+  #mapcard { grid-column: 2; grid-row: 1 / span 2; }   /* not sticky: it slid over the cards below */
   #mapcard #mapcv { height: calc(100vh - 230px); min-height: 420px; object-fit: contain; }
   main > .card:not(#armcard):not(#drivecard):not(#mapcard):not(#tokencard) { grid-column: 1 / -1; }
   #tokencard { grid-column: 1 / -1; }

@@ -463,6 +463,13 @@
   function drawCost(zf) {
     if (!costData || !$("coston").checked) return;
     const r = costData.res;
+    const u = costData.unknown || [], ur = costData.unknown_res;               // never seen: grey, under everything else
+    mctx.fillStyle = "rgba(150,150,160,0.28)";
+    for (let i = 0; i + 1 < u.length; i += 2) {
+      const q = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => proj((u[i] + a) * ur, (u[i + 1] + b) * ur, zf));
+      if (q.some((p) => !p)) continue;
+      mctx.beginPath(); mctx.moveTo(q[0][0], q[0][1]); for (const p of q.slice(1)) mctx.lineTo(p[0], p[1]); mctx.closePath(); mctx.fill();
+    }
     for (const [key, colour] of [["margin", "rgba(240,163,94,0.35)"], ["old", "rgba(140,50,50,0.7)"], ["occupied", "rgba(224,72,62,0.9)"]]) {
       const c = costData[key] || [];
       mctx.fillStyle = colour; mctx.beginPath();

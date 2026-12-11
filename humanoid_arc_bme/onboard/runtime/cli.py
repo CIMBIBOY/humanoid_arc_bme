@@ -337,7 +337,8 @@ def build_operator(args, clock=time.monotonic):
     if os.environ.get("G1_NO_MAP") == "1":      # the map is advisory; this frees CPU for the 50 Hz control loop
         pass
     elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
-        rt.mapview = MapView(keep_s=15.0, level_floor=True)     # a rolling 15 s picture, each scan levelled to its floor
+        # kept 10 minutes (operator 2026-12-11: "should not forget"): with 15 s the floor seen earlier turned unknown again and routes ended elsewhere
+        rt.mapview = MapView(keep_s=float(os.environ.get("G1_MAP_KEEP_S") or 600.0), level_floor=True)
         if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
             from .planner2d import connect
             connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
@@ -351,6 +352,11 @@ def build_operator(args, clock=time.monotonic):
                 print("click-to-go WILL NOT WALK: the limits file allows less than the robot's walking speed (use g1_limits_today.yaml)", flush=True)
             rt.nav.held_fn = lambda: bool(rt.sup.motion_authorised(rt.clock()))      # HOLD accepted, not just pressed
             rt.nav.start_replanner()
+        from .nav_log import NavLog
+
+        rt.navlog = NavLog(rt.runlog.dir, rt.mapview)
+        if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
+            rt.nav.navlog = rt.navlog
         rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock)
     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
     host = resolve_bind(args)

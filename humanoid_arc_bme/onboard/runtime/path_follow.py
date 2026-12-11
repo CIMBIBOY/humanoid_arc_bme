@@ -85,7 +85,8 @@ if os.environ.get("G1_WALK_FLOOR") == "1":
 if os.environ.get("G1_MESSAGE_HOLD") == "1":
     TUNE["slow_radius"] = 0.45          # hold the speed through gentle turns: every speed change is a new walking message
 GOAL_START_S = 60.0                      # a goal not started within this is dropped
-MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 15, 1.5, 1.0, 60.0
+MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 30, 0.8, 0.5, 60.0      # twice as quick to react since 2026-12-11
+REPLAN_PERIOD_S = 0.25
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
 TRAVEL_FACTOR, TRAVEL_EXTRA_M = 3.0, 10.0   # a goal is dropped after walking this much more than its straight distance (exploring in circles)
 
@@ -96,6 +97,7 @@ class Route(list):
 
 
 class NavSessionAdapter:
+    navlog = None                         # runtime/nav_log.NavLog, set by the runtime
     def __init__(self, session, clock=time.monotonic):
         self.s, self.clock = session, clock
         self._pending = False
@@ -156,13 +158,22 @@ class NavSessionAdapter:
         now = self.clock()
         extra = [(x, y) for t, x, y in self.virtual if now - t <= VIRTUAL_TTL_S]
         path, at = Route([(fix[1], fix[2])]), (fix[1], fix[2])
-        for g in goals:
-            leg = self.planner(at, (float(g[0]), float(g[1])), extra, **({} if origin is None else {"origin": origin}))
-            path += leg[1:]
-            at = (float(g[0]), float(g[1]))
-            if getattr(leg, "partial", False):
-                path.partial = True
-                break
+        why, self._why = getattr(self, "_why", None) or "new goal", None
+        asked, t0 = [(float(g[0]), float(g[1])) for g in goals], time.perf_counter()
+        try:
+            for g in goals:
+                leg = self.planner(at, (float(g[0]), float(g[1])), extra, **({} if origin is None else {"origin": origin}))
+                path += leg[1:]
+                at = (float(g[0]), float(g[1]))
+                if getattr(leg, "partial", False):
+                    path.partial = True
+                    break
+        except ValueError as e:
+            if self.navlog is not None:
+                self.navlog.plan(why, (fix[1], fix[2], fix[3]), asked, None, str(e), 1000 * (time.perf_counter() - t0), self.replans)
+            raise
+        if self.navlog is not None:
+            self.navlog.plan(why, (fix[1], fix[2], fix[3]), asked, path, None, 1000 * (time.perf_counter() - t0), self.replans)
         path.gen, path.goals = gen, [(float(g[0]), float(g[1])) for g in goals]
         return path
 
@@ -280,6 +291,7 @@ class NavSessionAdapter:
             with self.lock or contextlib.nullcontext():
                 if self.gen == gen0:
                     self.hold_route = True
+        self._why = "blocked" if blocked else "map" if in_map else "extend" if extend else "follower failed" if failed else "waiting for a way"
         try:
             route = self.plan_goal(goals, origin=self.origin)
         except ValueError as e:
@@ -302,7 +314,7 @@ class NavSessionAdapter:
         with self.lock or contextlib.nullcontext():
             self.stop(reason)
 
-    def start_replanner(self, period_s: float = 0.5) -> None:
+    def start_replanner(self, period_s: float = REPLAN_PERIOD_S) -> None:
         def run():
             while True:
                 time.sleep(period_s)
@@ -410,6 +422,8 @@ class NavSessionAdapter:
 
     def stop(self, reason: str = "") -> None:
         self.partial, self.origin = False, None
+        if reason and self.navlog is not None:
+            self.navlog.event("stop", {"reason": reason})
         self.gen += 1
         if reason:
             self.goal_reason = reason

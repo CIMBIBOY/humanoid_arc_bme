@@ -44,7 +44,7 @@ groot:                        # serve --groot: the GR00T / SONIC planner control
                               # with --pid host). A different / missing deploy refuses ARM. none = no check (NOT for the robot)
   facing_state_path: ~/g1_runs/facing_state.json   # BLOCKER-1: the deploy's facing frame (IMU yaw at the policy's first start) across serve
                               # restarts. Missing (first use, or the deploy was restarted): serve --groot --deploy-restarted after restarting the deploy
-  facing_resync: false        # OFF 2026-11-28 (sim p8: its budget fault tripped in normal walking and latched stand hold; to be fixed, then on again. Was: DEFAULT ON (user 2026-11-28; false = off-switch, the old open-loop hold). With it on: with no turn command (0.3 s after the last one, 3 s after ARM) the facing target approaches the
+  facing_resync: true         # ON 2026-12-11 (operator). Was off since 2026-11-28 (sim p8: its budget fault tripped in normal walking and latched stand hold; to be fixed, then on again. Was: DEFAULT ON (user 2026-11-28; false = off-switch, the old open-loop hold). With it on: with no turn command (0.3 s after the last one, 3 s after ARM) the facing target approaches the
                               # MEASURED heading (<= 1 rad/s) so SONIC no longer turns the standing robot toward a stale facing (sim gates p3). A leaky
                               # budget faults to stand hold if the corrections keep going (wrong frame). Needs the IMU + facing_state_path.
   stand_on_disarm: stream     # STAND HOLD: after STOP / disarm / fault the IDLE planner message is streamed at 20 Hz until re-arm (the robot keeps
