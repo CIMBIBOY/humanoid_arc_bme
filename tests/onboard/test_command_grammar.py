@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from humanoid_arc_bme.onboard.command import CommandLimits, LocalGrammarParser, Move, Pick, Place, Reject, Status, Stop, Turn
+from humanoid_arc_bme.onboard.command import CommandLimits, Fetch, LocalGrammarParser, Move, Pick, Place, Reject, Release, Status, Stop, Turn
 from humanoid_arc_bme.onboard.command.grammar import MAX_CHARS
 
 PARSER = LocalGrammarParser()
@@ -96,17 +96,14 @@ CASES = [
     ("grab a bottle", Pick("bottle")),
     ("grasp the blue box", Pick("box", "blue")),
     ("take the green can", Pick("can", "green")),
-    ("fetch the grey mug", Pick("cup", "gray")),
     ("lift the cube", Pick("box")),
-    ("bring me the bowl", Pick("bowl")),
-    ("get the purple bottle", Pick("bottle", "purple")),
     ("pick up the Red Cup!!!", Pick("cup", "red")),
     ("can you pick up the red cup", Pick("cup", "red")),
     ("please grab the bottle", Pick("bottle")),
     ("pick up the pink tin", Pick("can", "pink")),
     ("pick up the orange mug", Pick("cup", "orange")),
     ("pick up the white bowl", Pick("bowl", "white")),
-    ("pick up", "which object? I know: cup, bottle, bowl, box, can"),
+    ("pick up", "which object? I know: cup, bottle, can, box, bowl"),
     ("pick up the spoon", "which object?"),
     ("pick up the red", "which object?"),
     ("pick up the cup and the bottle", "one object at a time"),
@@ -114,11 +111,46 @@ CASES = [
     ("pick up the cup on the left", "did not understand"),
     ("pick up the cup 2 meters", "did not understand"),
     ("pick up the fancy cup", "did not understand"),
+    # --- fetch: bring it to the operator (search, pick, return, hand over) ---
+    ("bring me the red mug", Fetch("cup", "red")),
+    ("bring the red mug", Fetch("cup", "red")),
+    ("fetch the grey mug", Fetch("cup", "gray")),
+    ("fetch a bottle", Fetch("bottle")),
+    ("get me the purple bottle", Fetch("bottle", "purple")),
+    ("give me the blue box", Fetch("box", "blue")),
+    ("hand me the can", Fetch("can")),
+    ("bring me the bowl to me", Fetch("bowl")),
+    ("bring the red cup here", Fetch("cup", "red")),
+    ("fetch the cube over", Fetch("box")),
+    ("could you please bring me a green tin", Fetch("can", "green")),
+    ("Bring me the RED MUG!", Fetch("cup", "red")),
+    ("get the purple bottle", "to have it brought say"),
+    ("give the red cup", "to have it brought say"),
+    ("hand the red cup", "to have it brought say"),
+    ("bring me", "which object?"),
+    ("bring it here", "which object?"),
+    ("bring me the spoon", "which object?"),
+    ("bring me the cup and the bottle", "one object at a time"),
+    ("bring me the red cup and the blue cup", "one colour at a time"),
+    ("bring me the cup 2 meters", "did not understand"),
+    ("bring the cup to the kitchen", "did not understand"),
+    ("pick up the red cup and bring it to me", "one command at a time"),
+    ("bring me the red cup and go forward 1 meter", "one command at a time"),
+    # --- release: open the hand ---
+    ("release", Release()),
+    ("let go", Release()),
+    ("let go of it", Release()),
+    ("open your hand", Release()),
+    ("open the hand", Release()),
+    ("drop it", Release()),
+    ("please drop it", Release()),
+    ("Release!", Release()),
+    ("drop it and pick up the cup", "one command at a time"),
+    ("open your hand and go forward 1 meter", "one command at a time"),
     # --- place ---
     ("put it down", Place("front")),
     ("place it on the left", Place("left")),
     ("set it down on the right", Place("right")),
-    ("drop it", Place("front")),
     ("release it on the front", Place("front")),
     ("lay it down", Place("front")),
     ("put down", Place("front")),
@@ -142,6 +174,10 @@ CASES = [
     ("do not stop", Stop()),
     ("stop the robot please", Stop()),
     ("pick up the cup, stop!", Stop()),
+    ("bring me the red mug and stop", Stop()),
+    ("bring me the red mug, do not move", Stop()),
+    ("let go, stop", Stop()),
+    ("release and halt", Stop()),
     ("stop \U0001F6D1", Stop()),
     ("ｓｔｏｐ", Stop()),
     ("stop​", Stop()),
@@ -314,7 +350,7 @@ def test_grey_is_accepted_only_when_gray_is_a_colour():
 
 _FUZZ_VOCAB = (
     "go walk move step drive advance come back up forward forwards ahead straight left right turn rotate spin "
-    "face around degrees deg radians rad pick grab take get fetch lift bring the a an one two three half and point "
+    "face around degrees deg radians rad pick grab take get fetch lift bring give hand here over let go open your the a an one two three half and point "
     "meter meters m cm centimeters put place set drop release lay down it on onto cup mug bottle bowl box can tin "
     "red blue grey gray pink please robot can you status what see list objects where are stop halt do not move "
     "if then also 0 1 2 3 5 10 2.5 .5 2,5 -2 1e9 inf nan 2..5 % $ ; ' \" ? ! ° ё 2nd x y"
@@ -340,7 +376,7 @@ def test_seeded_fuzz_never_raises_and_respects_limits():
         if rng.random() < 0.3:
             text = "".join(rng.choice(_NOISE) if rng.random() < 0.1 else c for c in text)
         cmd = PARSER.parse(text)
-        assert isinstance(cmd, (Move, Turn, Pick, Place, Stop, Status, Reject)), text
+        assert isinstance(cmd, (Move, Turn, Pick, Fetch, Release, Place, Stop, Status, Reject)), text
         if isinstance(cmd, Move):
             assert math.isfinite(cmd.forward_m) and math.isfinite(cmd.left_m), text
             assert abs(cmd.forward_m) <= limits.max_move_m and abs(cmd.left_m) <= limits.max_move_m, text

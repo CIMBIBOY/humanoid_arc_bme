@@ -1,6 +1,6 @@
 import pytest
 
-from humanoid_arc_bme.onboard.command import CompositeParser, LocalGrammarParser, Move, Pick, Reject, Stop, Turn
+from humanoid_arc_bme.onboard.command import CompositeParser, Fetch, LocalGrammarParser, Move, Pick, Reject, Stop, Turn
 
 
 class Fake:
@@ -27,10 +27,10 @@ def test_stop_comes_from_the_grammar_first_and_from_the_classifier_at_a_lower_ba
 
 
 def test_classifier_supplies_the_intent_but_the_grammar_supplies_the_arguments():
-    c = Fake(intent="pick", prob=0.95)
+    c = Fake(intent="fetch", prob=0.95)
     p = CompositeParser(classifier=c)
     cmd = p.parse("could you fetch me that red mug over there", visible=["cup"])
-    assert cmd == Pick("cup", "red") and p.last_source == "classifier"
+    assert cmd == Fetch("cup", "red") and p.last_source == "classifier"
     assert c.calls[0][2] == {"visible": ["cup"]} and "none" in c.calls[0][1]
 
 

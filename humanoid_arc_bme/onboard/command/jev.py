@@ -108,7 +108,7 @@ class JevClassifier:
         return out
 
 
-DEFAULT_RULES = (("go to", "pick"), ("walk to", "pick"), ("bring", "pick"), ("fetch", "pick"), ("grab", "pick"),
+DEFAULT_RULES = (("go to", "pick"), ("walk to", "pick"), ("bring", "fetch"), ("fetch", "fetch"), ("grab", "pick"),
                  ("halt", "stop"), ("freeze", "stop"))
 
 
