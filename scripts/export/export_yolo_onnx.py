@@ -86,17 +86,14 @@ def validate_yolo_seg_onnx(path: str | Path, imgsz: int | None = None) -> dict[s
             "outputs": {o0.name: s0, o1.name: s1}}
 
 
-def export_yolo(weights: str | Path, out_dir: str | Path, imgsz: int = 640, opset: int = 17, half: bool = False,
-                simplify: bool = True) -> dict[str, Any]:
-    """Export a segmentation checkpoint to `out_dir`/model.onnx, validate it, write model.json, return its contents."""
+def export_loaded(model: Any, source: Path, out_dir: str | Path, imgsz: int = 640, opset: int = 17, half: bool = False,
+                  simplify: bool = True) -> dict[str, Any]:
+    """Export an already loaded ultralytics segmentation model (`source` is the weights file it came from) to
+    `out_dir`/model.onnx, validate it, write model.json, return its contents."""
     ultralytics = _import_ultralytics()
-    src = Path(weights)
-    if not src.is_file():
-        raise FileNotFoundError(f"weights not found: {src}")
-    model = ultralytics.YOLO(str(src))
     task = getattr(model, "task", None)
     if task != "segment":
-        raise ValueError(f"{src} is a {task!r} model; the pack needs a segmentation model (e.g. yolo11n-seg.pt)")
+        raise ValueError(f"{source} is a {task!r} model; the pack needs a segmentation model (e.g. yolo11n-seg.pt)")
     names = model.names
     names_list = [str(names[k]) for k in sorted(names)] if isinstance(names, dict) else [str(n) for n in names]
     exported = Path(model.export(format="onnx", imgsz=imgsz, opset=opset, simplify=simplify, dynamic=False, half=half))
@@ -115,13 +112,23 @@ def export_yolo(weights: str | Path, out_dir: str | Path, imgsz: int = 640, opse
         "half": half,
         "simplify": simplify,
         "sha256": backends.sha256(target),
-        "source_weights": src.name,
-        "source_weights_sha256": backends.sha256(src),
+        "source_weights": source.name,
+        "source_weights_sha256": backends.sha256(source),
         "ultralytics": getattr(ultralytics, "__version__", "unknown"),
         "licence_note": LICENCE_NOTE,
     }
     (out / "model.json").write_text(json.dumps(info, indent=2) + "\n")
     return info
+
+
+def export_yolo(weights: str | Path, out_dir: str | Path, imgsz: int = 640, opset: int = 17, half: bool = False,
+                simplify: bool = True) -> dict[str, Any]:
+    """Export a segmentation checkpoint to `out_dir`/model.onnx, validate it, write model.json, return its contents."""
+    ultralytics = _import_ultralytics()
+    src = Path(weights)
+    if not src.is_file():
+        raise FileNotFoundError(f"weights not found: {src}")
+    return export_loaded(ultralytics.YOLO(str(src)), src, out_dir, imgsz, opset, half, simplify)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -7,8 +7,9 @@ given, x1 and y1 exclusive. Masks are bool arrays at the requested mask resoluti
 
 from __future__ import annotations
 
+import ast
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
@@ -253,7 +254,9 @@ class YoloSegDetector:
     opened (a configuration error that should stop start-up).
 
     `session` is any object with `.run(None, {name: array}) -> [out0, out1]` and `.get_inputs()[0].name`; when None an
-    onnxruntime InferenceSession is created from `model_path`. Masks come back at the depth frame resolution; when the
+    onnxruntime InferenceSession is created from `model_path`, and when `cfg.class_names` is still the COCO default the
+    class names stored in that model (`session_class_names`) replace it, so a model exported with its own classes
+    (tools/vocab) needs no extra setting. Masks come back at the depth frame resolution; when the
     RGB image has another resolution the boxes are scaled to match.
     """
 
@@ -265,6 +268,9 @@ class YoloSegDetector:
             if model_path is None:
                 raise ValueError("model_path or session: one is required")
             session = _open_session(str(model_path), providers)
+            names = session_class_names(session)
+            if names is not None and self.cfg.class_names == COCO80:
+                self.cfg = replace(self.cfg, class_names=names)
         self._session = session
         self._input_name = session.get_inputs()[0].name
 
@@ -300,6 +306,19 @@ class YoloSegDetector:
             )
             rescaled.append(Detection(d.label, d.confidence, d.mask, box))
         return rescaled
+
+
+def session_class_names(session) -> tuple[str, ...] | None:
+    """The class names an Ultralytics export stores in the ONNX metadata (`names`: "{0: 'cup', 1: 'can'}"), in class
+    order; None when the model has none or they are unreadable."""
+    raw = session.get_modelmeta().custom_metadata_map.get("names")
+    try:
+        names = ast.literal_eval(raw) if raw else None
+    except (ValueError, SyntaxError):
+        return None
+    if not isinstance(names, dict) or sorted(names) != list(range(len(names))) or not all(isinstance(n, str) and n for n in names.values()):
+        return None
+    return tuple(names[i] for i in range(len(names)))
 
 
 def _open_session(model_path: str, providers: list[str] | None):
