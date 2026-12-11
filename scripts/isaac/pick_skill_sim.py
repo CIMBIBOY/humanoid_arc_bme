@@ -39,6 +39,7 @@ ap.add_argument("--edge", type=float, default=0.11, help="object centre to the t
 ap.add_argument("--seconds", type=float, default=90.0)
 ap.add_argument("--pose-noise-m", type=float, default=0.005, help="white noise on the pose given to the skill (localizer stand-in), m; yaw noise = 0.6 x this in rad")
 ap.add_argument("--controller", choices=("sonic", "standin", "wbc"), default=os.environ.get("HUMANOID_ARC_CONTROLLER", "sonic"), help="standin = isaac/standin.py (AGILE legs, arm targets straight to the motors, lockstep); wbc = isaac/wbc.py (NVIDIA Decoupled WBC, lockstep); default env HUMANOID_ARC_CONTROLLER or sonic")
+ap.add_argument("--top-pocket", type=float, nargs=3, default=None, help="fixed top-grasp pocket (wrist frame, m); default: solved from the measured hand")
 ap.add_argument("--out", required=True)
 args, _ = ap.parse_known_args()
 
@@ -187,7 +188,8 @@ def main() -> dict:
         return DoorObservation(sim.t, (tr["pos"][0] + n[0], tr["pos"][1] + n[1], tr["yaw"] + float(rng.normal(0.0, 0.6 * args.pose_noise_m))), dict(zip(m.joint_names, m.joint_pos)), roll, pitch)
 
     place_off = (float(left[0] * 0.10), float(left[1] * 0.10), 0.0)
-    cfg = dataclasses.replace(PickConfig(), place_offset=place_off, grasp_style=args.grasp_style)
+    cfg = dataclasses.replace(PickConfig(), place_offset=place_off, grasp_style=args.grasp_style,
+                              top_pocket=None if args.top_pocket is None else tuple(args.top_pocket))
     if args.controller in ("standin", "wbc"):                             # the stand-in / WBC stand lower than SONIC: use the MEASURED pelvis height
         cfg = dataclasses.replace(cfg, pelvis_height_m=float(robot.truth()["pos"][2]))
     res["pelvis_height_used"] = cfg.pelvis_height_m
