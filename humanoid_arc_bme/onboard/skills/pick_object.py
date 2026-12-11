@@ -49,7 +49,9 @@ HAND_HULL_PATH = CONFIG_DIR / "dex3_right_hand_hull.json"   # measured Dex3 hand
 # Where the object's centre stands before the arm moves, per grasp style: (ahead of the pelvis, toward the grasping arm's side), metres.
 # One table for the robot executor and the Isaac harness. top: the old demo's stance, solvable with the waist pitch held (SONIC) and
 # validated under SONIC in Isaac (cup / mug, 2026-12-11); side: the offline reach sweep's dock pose (joint margin 0.049).
-STANCE_M = {"top": (0.43, 0.21), "side": (0.275, 0.35)}   # top: the deepest stance of the mug's reach set (4 cm from its edge; 0.42/0.18: 3 cm)
+STANCE_M = {"top": (0.42, 0.18), "side": (0.275, 0.35)}
+# top: NOT the kinematic reach set's deepest point (0.43, 0.21): there the arm reaches 3 cm further out and SONIC answered with waist
+# roll / pitch at their limits and up to 17 deg tilt (Isaac k1, mug 1 of 4) against mug 4 of 4 here (j1/j2). Balance, not only reach.
 TIMEOUTS = {"plan": 8.0, "ready": 12.0, "pregrasp": 12.0, "approach": 10.0, "close": 4.0, "grip": 4.0, "lift": 8.0, "place": 15.0, "release": 4.0, "retreat": 8.0,
             "home": 8.0}
 HELD = ("lift", "rise", "carry", "place")
