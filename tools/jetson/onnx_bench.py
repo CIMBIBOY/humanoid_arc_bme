@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Latency and memory of every ONNX model we run on the robot, on every onnxruntime execution provider found here.
 
-    python3 scripts/jetson/onnx_bench.py [MODEL.onnx | NAME=MODEL.onnx ...] [--models-dir ~/g1_models]
+    python3 tools/jetson/onnx_bench.py [MODEL.onnx | NAME=MODEL.onnx ...] [--models-dir ~/g1_models]
         [--providers tensorrt,cuda,cpu] [--threads 2] [--warmup 10] [--runs 200] [--fp16] [--no-spin]
         [--background yolo11n-seg --background-hz 5 --rate-hz 20] [--out bench.json]
 
@@ -27,7 +27,7 @@ Inputs are synthetic but shaped as in production: YOLO 1x3x640x640 float32 in [0
 background thread at --background-hz (default 5, capped: a slot that overruns is skipped, never queued) on the same
 provider while every OTHER model is timed again, now at --rate-hz (default 20 calls/s, so the timed calls spread over
 many background frames and the p99 sees the overlaps). Run it next to the SONIC loop together with
-scripts/jetson/loop_jitter.py; see scripts/jetson/README.md (gate R1).
+tools/jetson/loop_jitter.py; see tools/jetson/README.md (gate R1).
 
 Output: a table on stdout and, with --out, the same numbers as JSON ({host, providers, args, results, skipped}).
 Exit 0 when at least one measurement was made, 1 when none was, 2 on a usage error.

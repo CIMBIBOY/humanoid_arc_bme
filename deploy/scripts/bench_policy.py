@@ -35,7 +35,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import backends  # noqa: E402
-from backends import host_facts  # noqa: E402  (shared with scripts/jetson/onnx_bench.py)
+from backends import host_facts  # noqa: E402  (shared with tools/jetson/onnx_bench.py)
 from packdata import DEFAULT_LIMITS, load_policy_dir, replay_inputs, synthetic_inputs  # noqa: E402
 
 from humanoid_arc_bme.onboard.runtime.io.unitree import state_from_lowstate  # noqa: E402

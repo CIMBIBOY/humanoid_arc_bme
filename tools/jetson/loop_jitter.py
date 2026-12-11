@@ -12,12 +12,12 @@ How to run it on the robot (gate R1 in docs/plan/demo-fetch-20261212.md: "SONIC 
 everything on"). Two terminals on the Jetson, SONIC already running and the robot standing on the gantry:
 
     1. Baseline, only SONIC running (60 s):
-         python3 scripts/jetson/loop_jitter.py --i-understand-read-only --seconds 60 --out r1_baseline.json
+         python3 tools/jetson/loop_jitter.py --i-understand-read-only --seconds 60 --out r1_baseline.json
     2. Everything on: start the real stack as in the morning (autonomy, camera, lidar, DLIO, YOLO), then in terminal A
-         python3 scripts/jetson/onnx_bench.py --providers tensorrt,cuda --background yolo11n-seg --background-hz 5 --runs 600
+         python3 tools/jetson/onnx_bench.py --providers tensorrt,cuda --background yolo11n-seg --background-hz 5 --runs 600
        and in terminal B, started a few seconds later so that the bench is running during the whole window:
-         python3 scripts/jetson/loop_jitter.py --i-understand-read-only --seconds 60 --out r1_loaded.json
-    3. Compare r1_loaded.json with r1_baseline.json: see scripts/jetson/README.md for the pass criteria.
+         python3 tools/jetson/loop_jitter.py --i-understand-read-only --seconds 60 --out r1_loaded.json
+    3. Compare r1_loaded.json with r1_baseline.json: see tools/jetson/README.md for the pass criteria.
 
 The arrival times are taken in a Python callback on the Jetson, so they contain the DDS delivery time and the
 scheduling noise of this process. Read the loaded run against the baseline run, not against zero. Exit code: 0 when
