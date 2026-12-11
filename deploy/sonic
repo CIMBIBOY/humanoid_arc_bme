@@ -3,7 +3,7 @@
 #
 #   sonic --deploy    start the SONIC deploy (the walking policy) in tmux window <session>:sonic
 #   sonic --ui        start lidar + DLIO + the web client (runtime) in tmux window <session>:runtime and print the address
-#   sonic --off       leave developer mode: give the robot back to the vendor's built-in control (SONIC must be stopped first)
+#   sonic devoff      (same as --off) leave developer mode: give the robot back to the vendor's built-in control (SONIC must be stopped first)
 #   sonic --stop      stop the web client and the lidar container (the deploy is stopped with `O` in its window)
 #   sonic --send [RUN...]  copy the latest (or the named) run folder(s) + consoles to send.target with scp
 #   sonic --status    deploy / containers / tmux windows / vendor mode
@@ -16,6 +16,7 @@ usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --deploy|--ui|--off|--stop|--send|--status) ACTION="$1" ;;
+        devoff|--devoff) ACTION="--off" ;;
         --config) CFG="$2"; shift ;;
         --dry-run) DRY=1 ;;
         --yes|-y) YES=1 ;;

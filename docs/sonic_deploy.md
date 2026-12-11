@@ -6,7 +6,7 @@ sends walking commands. Four commands do everything; their settings live in one 
 ```
 sonic --deploy   start the SONIC deploy (the policy) in tmux
 sonic --ui       start lidar + DLIO + the web client in tmux, print the address
-sonic --off      leave developer mode (the robot returns to the vendor's own control)
+sonic devoff     leave developer mode (the robot returns to the vendor's own control); same as `sonic --off`
 sonic --stop     stop the web client and the lidar container
 sonic --send     copy run logs to the engineering PC
 sonic --status   what is running and which vendor mode the robot is in
