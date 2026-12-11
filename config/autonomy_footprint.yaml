@@ -44,6 +44,10 @@ obstacle:                      # the runtime's obstacle stage, shared by EVERY d
     memory: true               # needs DLIO healthy; false = a low object is forgotten once it is too close to be seen
     depth_stride: 4
     # every radius / z_min is UNMEASURED: see the guard's FootprintConfig defaults (leg_radius 0.11, arm_radius 0.12, core_radius 0.18, z_min 0.06)
+hands:                         # Dex3 joint state (rt/dex3/{side}/state, HandState_): without it the stack has no joints (no own-body mask, no arm skill)
+  source: dds
+  topic: "rt/dex3/{side}/state"
+  max_age_s: 0.25              # older than this on either hand: no joints (fail closed)
 localizer:
   topic: /dlio/odom_node/odom
 detector:                      # YOLO-seg ONNX (humanoid_arc_bme/onboard/perception/yolo_seg.py). Ultralytics weights are AGPL-3.0.

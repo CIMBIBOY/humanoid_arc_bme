@@ -193,6 +193,13 @@ def build_autonomy(runtime, cfg: dict, controller=None, camera=None, lidar=None,
         from humanoid_arc_bme.onboard.sensors.dlio import DlioSource
 
         localizer = DlioSource(topic=cfg.get("localizer", {}).get("topic", "/dlio/odom_node/odom"))
+    hc = cfg.get("hands") or {}
+    if hands is None and hc.get("source") == "dds":     # the robot's Dex3 state (without a hand feed the hub gives no joints at all)
+        from humanoid_arc_bme.onboard.sensors.dex3_state import Dex3StateFeed
+
+        hands = Dex3StateFeed(topic=str(hc.get("topic", "rt/dex3/{side}/state")), max_age_s=float(hc.get("max_age_s", 0.25)))
+    elif hc and hc.get("source") not in ("dds", None):
+        raise ValueError(f"hands.source: 'dds' or absent, not {hc.get('source')!r}")
     stack = build_stack(cfg, semantics=semantics, arm=arm)
     hub = SensorHub(camera, lidar, localizer, hands)
     loop = AutonomyLoop(runtime, stack, hub, controller=controller)

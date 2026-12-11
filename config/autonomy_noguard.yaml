@@ -35,6 +35,10 @@ obstacle:                      # the runtime's obstacle stage, shared by EVERY d
   min_range: 0.4               # m: closer returns are the robot's own body and arms
   max_range: 3.0
   min_hits: 3                  # returns needed in the corridor, so one stray point cannot stop the robot
+hands:                         # Dex3 joint state (rt/dex3/{side}/state, HandState_): without it the stack has no joints (no own-body mask, no arm skill)
+  source: dds
+  topic: "rt/dex3/{side}/state"
+  max_age_s: 0.25              # older than this on either hand: no joints (fail closed)
 localizer:
   topic: /dlio/odom_node/odom
 detector:                      # YOLO-seg ONNX (humanoid_arc_bme/onboard/perception/yolo_seg.py). Ultralytics weights are AGPL-3.0.

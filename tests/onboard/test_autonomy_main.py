@@ -48,6 +48,7 @@ def test_builder_wires_fakes_into_a_loop_that_reports_missing_hand_feedback(tmp_
     rt, clock, fake = make(tmp_path)
     cfg = load_config(CONFIG)
     cfg.setdefault("runner", {})["camera_obstacles"] = True                   # no lidar fake here: the camera must sense obstacles (see the refusal test below)
+    cfg.pop("hands", None)                                                    # no hand feed configured (the robot yaml asks for the DDS one)
     loop = build_autonomy(rt, cfg, camera=Cam(), localizer=Loc(), hands=None, semantics=NullSemantics(), arm=SimpleNamespace())
     rt.tick()
     loop.clock = clock
