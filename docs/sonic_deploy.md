@@ -73,7 +73,7 @@ without lidar, logging off).
 | symptom | cause / fix |
 |---|---|
 | W does nothing, "sending" says "below 0.3: idle" | speed slider too low (< 60 %). |
-| W does nothing, obstacle chip says blocked | something within the corridor (0.7 m wide, 0.4-3 m ahead): clear it. Do not switch the guard off to "make it work". |
+| W does nothing, obstacle chip says blocked | something within the corridor (0.5 m wide, 0.4-3 m ahead): clear it. Do not switch the guard off to "make it work". |
 | Armed, then disarmed after seconds | deadman: the page's tab was hidden/old tab with an old token open, or the loop was slow. One tab, in front. |
 | "No control loop" | runtime loop < 45 Hz: turn `ui.mapping` off. |
 | Lidar never comes up | wait ~1 min after power-on; check the cable (192.168.123.120). The runtime refuses to start without it when the guard is on. |

@@ -272,7 +272,7 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
 def plan(idx, voxel, start, goal, wide_m: float = None, **kw) -> list:
     """A route that stays `wide_m` from obstacles; where none does (a door, a gap between boxes), _plan's own 0.35 m."""
     if wide_m is None:                  # more room first when the walking message is held (turns reach the robot later), then the usual
-        widths = (0.55, 0.45)   # farther first: the guard stops the robot about 0.65 m short of anything in its corridor
+        widths = (0.55, 0.45) if os.environ.get("G1_MESSAGE_HOLD") == "1" else (0.45,)   # the guard corridor is 0.25 m each side (config)
     else:
         widths = (wide_m,)
     for width in widths:
