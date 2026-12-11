@@ -60,9 +60,11 @@ behaves exactly as camera-only (the pre-lidar behaviour); with `require_lidar` i
 `lidar_near_unobserved`. RESIDUAL RISK: with `require_lidar` False and a lidar that does not observe the near field, a
 short obstacle inside the camera blind zone is NOT detected (the lidar never vouches "clear", it simply adds nothing).
 `require_lidar=True` is the setting for hardware with a downward-looking lidar.
-Self-hits: lidar returns inside a body exclusion cylinder (`lidar_self_radius_m`, default 0.25 m, heights 0.05..1.5 m
-above the ground; PLACEHOLDERS) are masked before both the costmap update and `lidar_clearance`, so the robot's own
-body never causes a permanent `obstacle_stop`. An obstacle that close would already be a collision.
+Self-hits: camera and lidar returns inside the robot's own body (`TickInput.self_body`, sensors/own_body: its link capsules from the
+measured joints, grown by speed x latency, plus a held object) are masked before the floor-relative costmap update, `lidar_clearance`
+and the camera corridor, so the robot's own arms, legs and the mug in its hand never cause an `obstacle_stop`. Without joints (no
+`self_body`) the joint-free exclusion cylinders `lidar_self_radius_m` (default 0.25 m, heights 0.05..1.5 m above the ground;
+PLACEHOLDERS) and `camera_self_radius_m` apply instead. An obstacle that close would already be a collision.
 The lidar does NOT replace negative-obstacle (drop/hole) detection, which stays with the camera.
 """
 
@@ -79,7 +81,7 @@ import numpy as np
 from humanoid_arc_bme.onboard.nav.obstacle import SpeedSeparationGuard
 from humanoid_arc_bme.onboard.pipeline.perception.costmap import CostmapConfig, LocalCostmap
 from humanoid_arc_bme.onboard.pipeline.perception.ground import analyze_corridor, fit_ground, gravity_align
-from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame, lidar_clearance, self_exclusion_keep, self_points_keep
+from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame, lidar_clearance, self_exclusion_keep
 from humanoid_arc_bme.onboard.pipeline.perception.skill_exemption import exempt_mask, rear_stop_distance
 from humanoid_arc_bme.onboard.pipeline.interfaces import DepthFrame, GraspCandidate
 from humanoid_arc_bme.onboard.validation import is_num as _is_num
@@ -541,21 +543,11 @@ class PipelineRunner:
                                                             # removed before the floor fit (a door filling the view must not fail it)
         plane = fit_ground(aligned, min_inlier_frac=c.approach_ground_frac) if self._approach else fit_ground(aligned)
         plane = self._plane_with_memory(plane, stamp, pose_est)
-        if c.camera_self_radius_m > 0.0:                    # the robot's own feet, legs and hands in a down-tilted view (see RunnerConfig)
+        body = self._level_body(inp)                        # the robot's own links and the held object, levelled like the points
+        if body is not None:
+            aligned = aligned[~body.mask(aligned)]
+        elif c.camera_self_radius_m > 0.0:                  # no joints: the joint-free cylinder round the body axis (feet, legs, hands)
             aligned = aligned[self_exclusion_keep(aligned, plane, c.camera_self_radius_m)]
-        if c.camera_self_box is not None and len(aligned) and not self._approach:
-            # the arms in SONIC's default pose (sim P4 click-to-go): a fixed body box. NOT in approach mode (P6 MEDIUM-4): docking at a table
-            # the edge / shelf is exactly in the box and nothing else sees x < 0.4 m there; the arm skeleton mask (measured joints) applies
-            x0, x1, yh, z0, z1 = c.camera_self_box
-            hz = plane.height(aligned) if plane is not None else aligned[:, 2]
-            if c.costmap_floor_relative and plane is not None:
-                hz = np.minimum(hz, aligned[:, 2])           # the SAME height the costmap uses (sim c2g_n_b: hand points 0.84-0.86 m by
-                                                             # the costmap's min() height were above 0.9 by the fitted floor: not masked)
-            inside = (aligned[:, 0] >= x0) & (aligned[:, 0] <= x1) & (np.abs(aligned[:, 1]) <= yh) & (hz >= z0) & (hz <= z1)
-            aligned = aligned[~inside]
-        sp = getattr(inp, "self_points", None)
-        if c.camera_arm_radius_m > 0.0 and sp is not None and len(sp) and len(aligned):     # the arms, from the measured joints (R22 b)
-            aligned = aligned[self_points_keep(aligned, gravity_align(sp, inp.roll, inp.pitch), c.camera_arm_radius_m)]
         cl = analyze_corridor(aligned, plane, corridor_half_width=c.corridor_half_width, max_range=c.max_range,
                               valid_fraction=valid_fraction, min_valid_fraction=c.min_valid_fraction)
         lres, laligned = self._lidar_stage(inp, stamp, reasons, plane)
@@ -794,6 +786,12 @@ class PipelineRunner:
             return mem[0]
         return None
 
+    @staticmethod
+    def _level_body(inp):
+        """TickInput.self_body in the gravity-levelled frame of the points (None without one)."""
+        body = getattr(inp, "self_body", None)
+        return None if body is None else body.apply(lambda p: gravity_align(p, inp.roll, inp.pitch))
+
     def _lidar_stage(self, inp, stamp, reasons, plane):
         """Returns (LidarClearance | None, gravity-aligned lidar points | None). None = no usable lidar: an event, and
         with `require_lidar` the hard stop `lidar_stale`. With `require_lidar` an unobserved near field (too few
@@ -814,14 +812,8 @@ class PipelineRunner:
         else:
             try:
                 aligned = gravity_align(lf.points, inp.roll, inp.pitch)
-                aligned = aligned[self_exclusion_keep(aligned, plane, c.lidar_self_radius_m)]   # own body, before use
-                sp = getattr(inp, "self_points", None)
-                if c.lidar_arm_radius_m > 0.0 and sp is not None and len(sp) and len(aligned):
-                    aligned = aligned[self_points_keep(aligned, gravity_align(sp, inp.roll, inp.pitch), c.lidar_arm_radius_m)]
-                if c.lidar_self_bands and len(aligned):          # the robot's own hands (SONIC arm pose): side bands, never the centre
-                    from humanoid_arc_bme.onboard.nav.self_bands import band_keep, parse_bands
-                    hz = np.minimum(plane.height(aligned), aligned[:, 2]) if (plane is not None and c.costmap_floor_relative) else aligned[:, 2]
-                    aligned = aligned[band_keep(np.column_stack([aligned[:, 0], aligned[:, 1], hz]), parse_bands(c.lidar_self_bands))]
+                body = self._level_body(inp)
+                aligned = aligned[~body.mask(aligned)] if body is not None else aligned[self_exclusion_keep(aligned, plane, c.lidar_self_radius_m)]
                 aligned = self._exempt_keep(aligned, getattr(self, "_exempt_pose", None))
                 res = lidar_clearance(aligned, plane, c.corridor_half_width, c.max_range, h_min=c.lidar_h_min,
                                       near_x=tuple(float(v) for v in c.lidar_near_x), min_near_points=c.lidar_min_near_ground_points,

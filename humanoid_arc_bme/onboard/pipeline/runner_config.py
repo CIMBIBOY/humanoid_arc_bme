@@ -39,8 +39,9 @@ class TickInput:
     rgb: np.ndarray | None = None
     command: tuple[float, float, float] = ZERO   # (vx, vy, wz)
     lidar: LidarFrame | None = None              # body-frame Livox scan; adds near-field detection only
-    self_points: np.ndarray | None = None        # (M, 3) body-frame points on the robot's own arms (sensors/self_model.arm_points); lidar
-                                                 # returns within lidar_arm_radius_m of them are the robot itself (an inverted head lidar sees them)
+    self_body: object | None = None              # sensors/own_body.BodyShapes in the body frame: the robot's own links from the measured joints (grown by
+                                                 # speed x latency) and the held object. Camera and lidar returns inside it are the robot itself.
+                                                 # None (no joints): the joint-free exclusion cylinders camera_self_radius_m / lidar_self_radius_m
 
 
 @dataclass(frozen=True)
@@ -103,23 +104,18 @@ class RunnerConfig:
     # points). <= 0.14 so a 0.15 m box still stops the robot. 0 = off: the costmap's own 0.10 m band (old behaviour). The camera corridor
     # analysis (drops, steps, low objects) is NOT affected.
     costmap_min_obstacle_z_m: float = 0.0
-    # Sim P4 click-to-go: under SONIC the arms hang forward and the down camera sees the robot's own hands at 0.22-0.33 m ahead, 0.2-0.33 m to
-    # the side, 0.61-0.68 m above the floor (7/10 trials stopped 'no motion'). camera_self_box = (x_min, x_max, y_half, z_lo, z_hi), body
-    # frame, z above the floor: depth points inside it are the robot's arms (camera clearance AND costmap). A REAL obstacle inside the box is
-    # not seen by the camera (e.g. a table edge 0.4-0.9 m high within 0.45 m); the lidar guard and the arm skeleton mask are separate.
-    # None = off (old behaviour); autonomy.yaml turns it on.
+    # IGNORED since the own-body model (sensors/own_body, TickInput.self_body): replaced the fixed hand box (sim P4 click-to-go: SONIC's hanging
+    # arms), the lidar side bands (sim c2g: its hands), and the two arm-skeleton radii below, which each hid real obstacles in one pose and not the
+    # robot in another. Kept ONLY so config/autonomy.yaml and runtime/autonomy_main.py, which still set them, load unchanged; delete all four
+    # keys together with those two lines.
     camera_self_box: tuple | None = None
     # Floor-fit gate hysteresis (sim c2g 2026-11-28): fail closed after ground_fail_ticks consecutive failed fits, recover after
     # ground_recover_ticks good ones; 1 / 1 = the old behaviour (at once). A tick inside the grace uses the last good distance minus
     # 0.5 m/s * elapsed (<= 0.5 s). The fit thresholds are NOT relaxed.
     ground_fail_ticks: int = 1
     ground_recover_ticks: int = 1
-    # LIDAR self-hit side bands (sim c2g g1-g3: the lidar sees SONIC's own hands 0.30-0.38 m ahead, 0.14-0.27 m to the side, z 0.6-1.36):
-    # ((x_min, x_max, y_inner, y_outer, z_min, z_max), ...) body frame, z above the floor, applied to |y| on BOTH sides, lidar points
-    # only. Never the centre line: y_inner >= 0.10. () = off (old behaviour); autonomy.yaml sets the hand band.
-    lidar_self_bands: tuple = ()
-    camera_arm_radius_m: float = 0.0  # depth-camera points within this of the arm skeleton (TickInput.self_points) are the robot itself
-    #                                   (Isaac X7 R22 b: a stop on a cell at hand height, 0.43 m off-axis). 0 = off (old behaviour)
+    lidar_self_bands: tuple = ()      # IGNORED, see camera_self_box
+    camera_arm_radius_m: float = 0.0  # IGNORED, see camera_self_box
     max_range: float = 3.0          # how far ahead the guard camera is trusted; a floor the camera cannot see beyond this reads as a drop edge
     approach_clearance_m: float = 0.12   # approach mode: stop when the RAW nearest obstacle (no robot-radius inflation) is this close (body front ~0.10 m ahead of the pelvis origin; UNMEASURED)
     approach_max_speed: float = 0.06     # approach mode: speed cap (m/s)
@@ -152,12 +148,11 @@ class RunnerConfig:
     max_lidar_age_s: float = 0.3    # |tick stamp - lidar frame stamp| limit
     lidar_min_near_ground_points: int = 10   # floor returns in corridor x in (0.3, 1.2) needed to call the near field observed
     lidar_min_near_coverage: float = 0.8     # and the fraction of 0.1 m x-bins of that range holding a floor return
-    lidar_self_radius_m: float = 0.25  # PLACEHOLDER body exclusion cylinder radius for lidar returns (0 disables), heights 0.05..1.5 m
-    camera_self_radius_m: float = 0.0  # body exclusion cylinder for DEPTH-CAMERA points, same shape as the lidar's (0 disables = the behaviour
-    #                                    before 2026-11-14). A down-tilted head camera sees the robot's own feet, legs and hands; without the
-    #                                    mask they are obstacles 0.1-0.3 m ahead and the robot never moves (found in Isaac: the CPU simulator
-    #                                    does not render the robot). UNMEASURED on the robot: set it from recorded frames of the standing and
-    #                                    walking robot; an obstacle nearer than this radius is not seen by the camera.
+    # The two joint-free body exclusion cylinders (heights 0.05..1.5 m): used only on a tick WITHOUT joints (TickInput.self_body None); with joints
+    # the own-body model (sensors/own_body) masks the robot instead. A return that close is the robot or already a collision.
+    lidar_self_radius_m: float = 0.25  # PLACEHOLDER radius for lidar returns (0 disables)
+    camera_self_radius_m: float = 0.0  # radius for DEPTH-CAMERA points (0 disables). A down-tilted head camera sees the robot's own feet, legs and hands;
+    #                                    an obstacle nearer than this radius is not seen by the camera. UNMEASURED: 0 on the robot and in the simulator
     lidar_h_min: float = 0.10       # obstacle threshold above the ground for lidar returns (m); 0.10 = lidar noise margin
     # The "near field observed" band (floor returns in the corridor at x in lidar_near_x). (0.3, 1.2) assumed a lidar that sees the floor
     # right ahead. The real Mid-360 is INVERTED (user report 2026-11-26): at ~1.24 m with rays down to about -54 deg it first sees the floor
@@ -170,8 +165,7 @@ class RunnerConfig:
     #                                    is rigid with the torso, roll/pitch come from the pelvis IMU, the extrinsic is for the waist at zero. Without it
     #                                    a leaning torso tilts the fitted floor (sim 2026-11-28: up to 18.8 deg -> ground_not_ok flapping). With it ON, missing /
     #                                    non-finite / stale joint state drops the depth frame for the tick (fail closed: no_down_depth, speed cap 0)
-    lidar_arm_radius_m: float = 0.0  # mask lidar returns within this of TickInput.self_points (the robot's arms). 0 = off (the old
-    #                                  behaviour). Needed with the inverted lidar, which looks down onto the hands (autonomy.yaml 0.10)
+    lidar_arm_radius_m: float = 0.0  # IGNORED, see camera_self_box
 
     @property
     def turn_wz(self) -> float:
@@ -211,15 +205,6 @@ def _validate_cfg(c) -> None:
         v = getattr(c, n)
         if not _is_num(v) or v <= 0.0:
             raise ValueError(f"{n}: must be a finite number > 0, got {v!r}")
-    if c.camera_self_box is not None:
-        b = c.camera_self_box
-        if not (isinstance(b, (tuple, list)) and len(b) == 5 and all(_is_num(v) for v in b) and b[0] < b[1] and b[2] > 0 and b[3] < b[4]
-                and b[1] <= 0.6 and b[2] <= 0.5):
-            raise ValueError("camera_self_box: (x_min < x_max <= 0.6, 0 < y_half <= 0.5, z_lo < z_hi)")
-        if not (b[3] >= 0.15 and b[3] > c.costmap_min_obstacle_z_m):
-            raise ValueError("camera_self_box: z_lo >= 0.15 m and above costmap_min_obstacle_z_m (a box standing on the floor keeps a visible strip)")
-    from humanoid_arc_bme.onboard.nav.self_bands import parse_bands
-    parse_bands(c.lidar_self_bands)
     for n in ("ground_fail_ticks", "ground_recover_ticks"):
         v = getattr(c, n)
         if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 5:
@@ -229,7 +214,7 @@ def _validate_cfg(c) -> None:
         raise ValueError(f"lidar_near_x: expected (lo, hi) with 0 <= lo < hi, got {nx!r}")
     if not (_is_num(c.costmap_min_obstacle_z_m) and 0.0 <= c.costmap_min_obstacle_z_m <= 0.14):
         raise ValueError("costmap_min_obstacle_z_m: 0..0.14 m (a 0.15 m box must still stop the robot)")
-    for n in ("d_margin", "memory_lateral_margin", "lidar_self_radius_m", "camera_self_radius_m", "lidar_arm_radius_m", "camera_arm_radius_m"):
+    for n in ("d_margin", "memory_lateral_margin", "lidar_self_radius_m", "camera_self_radius_m"):
         v = getattr(c, n)
         if not _is_num(v) or v < 0.0:
             raise ValueError(f"{n}: must be a finite number >= 0, got {v!r}")

@@ -9,7 +9,7 @@ import pytest
 from humanoid_arc_bme.onboard.g1_layout import LEFT_ARM_JOINTS, RIGHT_ARM_JOINTS, WAIST_JOINTS
 from humanoid_arc_bme.onboard.manipulation import grasp_search as GS
 from humanoid_arc_bme.onboard.runtime.operator_runtime import RuntimeConfig
-from humanoid_arc_bme.onboard.sensors.self_model import arm_points
+from humanoid_arc_bme.onboard.sensors.own_body import OwnBody
 from tests.onboard.test_operator import armed_sup
 from tests.onboard.test_operator_runtime import Clock, arm, make, release_once, run
 
@@ -71,16 +71,17 @@ def _turning_arms():
 def test_inverted_lidar_self_hits_of_a_forward_arm_land_in_the_guard_corridor():
     """Synthetic: the robot's LidarDistance corridor (|y| <= 0.35, 0.4 <= x <= 3, 0.15 <= z <= 1.3, min_hits 3) with the hand forward:
     the hand points fall inside it at < the 0.5 m d_margin, so ObstacleStage reports 'blocked' (scale 0) although nothing is there.
-    The arm skeleton mask (sensors/self_model.arm_points + lidar.self_points_keep) removes them."""
-    from humanoid_arc_bme.onboard.pipeline.perception.lidar import self_points_keep
-    pts = arm_points(_turning_arms(), 0.78)
-    hand = pts[np.argmax(pts[:, 0])]
+    The own-body mask (sensors/own_body) removes them."""
+    body = OwnBody()
+    t = body.tracker()
+    t.update(_turning_arms(), 0.78, 0.0)
+    shapes = t.update(_turning_arms(), 0.78, 0.1)
+    hand = body.capsules(_turning_arms(), 0.78)[4]["right"]
     rng = np.random.default_rng(0)
     cloud = hand + rng.normal(0, 0.01, (30, 3))                    # lidar returns on the hand
     band = (cloud[:, 2] >= 0.15) & (cloud[:, 2] <= 1.3) & (np.abs(cloud[:, 1]) <= 0.35) & (cloud[:, 0] >= 0.4) & (cloud[:, 0] <= 3.0)
     assert band.sum() >= 3 and np.sort(cloud[band, 0])[2] < 0.5     # a 'reading' inside the 0.5 m margin: blocked
-    kept = cloud[self_points_keep(cloud, pts, 0.10)]
-    assert len(kept) == 0                                          # with the arm mask: nothing left
+    assert len(cloud[~shapes.mask(cloud)]) == 0                    # with the own-body mask: nothing left
 
 
 # ------------------------------------------------------------------------------------------------------------------- deadman_action

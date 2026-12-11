@@ -17,9 +17,11 @@ pelvis_height_m:
   sim_sonic: 0.788     # MEASURED in Isaac under the SONIC deploy (P4 standing z >= 0.787). 2026-11-28: the sim used 0.72 for SONIC too:
                        # the floor then sits 0.068 m off the prior and the floor fit (max_plane_offset 0.05) failed / flapped ground_not_ok
   robot: 0.78          # UNMEASURED placeholder (config/autonomy.yaml)
-self_view_radius_m:    # the D435 sees the robot's own feet, shins and hands; depth points this close to the body axis are not obstacles
-  sim: 0.40            # GUESS that worked in Isaac (toes reach about 0.2 m ahead standing, further in a step). Measure from recorded frames
-  robot: 0.0           # UNMEASURED: 0 = off (the guard then stops on the robot's own body)
+own_body:              # the robot's own links as the camera and lidar see them (onboard/sensors/own_body.py). The SAME model and values in the simulator and
+                       # on the robot: the shapes come from the link meshes, the pose from the measured joints, so nothing here is a body size
+  margin_m: 0.04       # added to every shape: forward kinematics vs these (unmeasured) extrinsics. UNMEASURED: robot gate R2 (hand in depth vs FK)
+  latency_s: 0.10      # frame capture -> the joint state it is paired with; shapes grow by hand speed x this. UNMEASURED (D435 depth ~0.05-0.1 s)
+  max_dilation_m: 0.20 # largest growth: a hand at 2 m/s
 frames:
   d435:                # Unitree's stock D435 in the head: it looks at the floor ahead, not forward
     parent: torso_link

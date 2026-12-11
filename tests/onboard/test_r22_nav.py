@@ -14,7 +14,7 @@ from humanoid_arc_bme.onboard.manipulation import grasp_search as GS
 from humanoid_arc_bme.onboard.pipeline.interfaces import DepthFrame
 from humanoid_arc_bme.onboard.pipeline.runner import PipelineRunner
 from humanoid_arc_bme.onboard.pipeline.runner_config import RunnerConfig
-from humanoid_arc_bme.onboard.sensors.self_model import arm_points
+from humanoid_arc_bme.onboard.sensors.own_body import OwnBody
 from humanoid_arc_bme.onboard.stack import default_runner_config
 from humanoid_arc_bme.onboard.task.executor import RUNNING, TaskObservation
 from tests.onboard._depth_render import noisy, render
@@ -24,7 +24,7 @@ from tests.onboard.test_operator import armed_sup, feed
 from tests.onboard.test_pipeline_runner import tick_in
 
 
-def _run(boxes, n=12, self_points=None, pitch_err_deg=0.0, **kw):
+def _run(boxes, n=12, self_body=None, pitch_err_deg=0.0, **kw):
     r = PipelineRunner(dataclasses.replace(default_runner_config(), costmap_corridor="footprint", costmap_floor_relative=True,
                                            near_body_min_z_m=0.12, near_fresh_radius_m=0.6,
                                            **{"footprint_subtract_inflation": True, **kw}))
@@ -32,7 +32,7 @@ def _run(boxes, n=12, self_points=None, pitch_err_deg=0.0, **kw):
     for i in range(n):
         t = i * 0.1
         fd = DepthFrame(t, noisy(render(DOWN, boxes, pitch_j=math.radians(pitch_err_deg)), i), DK, DM)
-        o = r.tick(dataclasses.replace(tick_in(t, None, cmd=(0.2, 0.0, 0.0), down=fd), self_points=self_points))
+        o = r.tick(dataclasses.replace(tick_in(t, None, cmd=(0.2, 0.0, 0.0), down=fd), self_body=self_body))
     return o, r
 
 
@@ -72,34 +72,38 @@ def _joints():
     return j
 
 
-def test_the_arm_mask_removes_the_hand_and_nothing_else():
-    pts = arm_points(_joints(), 0.78)
-    tip = pts[np.argmax(np.hypot(pts[:, 0], pts[:, 1]) * (pts[:, 1] < 0))]
+def _own_body():
+    """The own-body shapes of the robot standing in _joints() (and the right tool point)."""
+    body = OwnBody()
+    t = body.tracker()
+    t.update(_joints(), 0.78, 0.0)
+    return t.update(_joints(), 0.78, 0.1), body.capsules(_joints(), 0.78)[4]["right"]
+
+
+def test_the_own_body_mask_removes_the_hand_and_nothing_else():
+    shapes, tip = _own_body()
     assert np.hypot(tip[0], tip[1]) > 0.3
     ry = -tip[1]                                                    # the renderer's lateral axis points right
     hand = [Box(tip[0] - 0.04, tip[0] + 0.04, ry - 0.04, ry + 0.04, tip[2] + 0.03, z0=tip[2] - 0.03)]   # a floating hand-sized box
     o, r = _run(hand, costmap_min_obstacle_z_m=0.12)
     assert _cells(r) is not None                                    # without the mask the hand is an obstacle
-    o, r = _run(hand, self_points=pts, camera_arm_radius_m=0.10, costmap_min_obstacle_z_m=0.12)
+    o, r = _run(hand, self_body=shapes, costmap_min_obstacle_z_m=0.12)
     near_tip = r.costmap.nearest_raw(0.37, 3.0, ignore=r.costmap.fresh_near_mask(0.6))
     assert near_tip is None or math.dist(near_tip[:2], tip[:2]) > 0.15
     box = [Box(0.50, 0.62, 0.05, 0.25, 0.30)]                       # a real obstacle ahead-left, away from the right hand
-    o, r = _run(box, self_points=pts, camera_arm_radius_m=0.10, costmap_min_obstacle_z_m=0.12)
+    o, r = _run(box, self_body=shapes, costmap_min_obstacle_z_m=0.12)
     assert _cells(r) is not None and o.command_out == (0.0, 0.0, 0.0)   # stays an obstacle
-    with pytest.raises(ValueError):
-        PipelineRunner(RunnerConfig(camera_arm_radius_m=-0.1))
 
 
-def test_stack_passes_arm_points_when_a_mask_is_on():
+def test_stack_passes_the_own_body_when_it_has_joints():
     from humanoid_arc_bme.onboard.stack import RobotStack, SensorFrame
     from humanoid_arc_bme.onboard.pipeline.stubs import NullSemantics
 
-    st = RobotStack(semantics=NullSemantics(), runner=PipelineRunner(dataclasses.replace(default_runner_config(), camera_arm_radius_m=0.1)))
+    st = RobotStack(semantics=NullSemantics(), runner=PipelineRunner(default_runner_config()))
     f = SensorFrame(0.0, None, joints=_joints())
-    lidar, pts = st._lidar_in_body(f)
-    assert lidar is None and pts is not None and len(pts) > 20
-    st2 = RobotStack(semantics=NullSemantics(), runner=PipelineRunner(default_runner_config()))
-    assert st2._lidar_in_body(f) == (None, None)                    # masks off: nothing computed (the old behaviour)
+    lidar, body = st._lidar_in_body(f)
+    assert lidar is None and body is not None and len(body.r) > 40
+    assert st._lidar_in_body(SensorFrame(0.0, None)) == (None, None)    # no joints: nothing computed, nothing masked
 
 
 # ------------------------------------------------------------------------------------------------------------------- (c)
@@ -135,71 +139,28 @@ def test_disarm_cause_carries_the_value():
     assert s.check(2.0, 0.01) == "deadman_timeout" and "heartbeat age" in s.disarm_detail
 
 
-# ------------------------------------------------------------------------------------------------------------------- sim P4 self box
-SELF_BOX_OLD = (0.0, 0.45, 0.40, 0.40, 0.90)
-SELF_BOX = (0.0, 0.45, 0.40, 0.15, 0.90)      # 2026-11-28: lower edge 0.15 (sim c2g residual hand points at z 0.20-0.37)
+# ------------------------------------------------------------------------------------------------------------------- sim P4 hanging hands
+def _sonic_hanging():
+    """SONIC's default arms: they hang forward, the hands 0.3-0.4 m from the body axis (sim P4 / c2g: 7 of 10 trials stopped on them)."""
+    j = {n: 0.0 for n in WAIST_JOINTS}
+    for n, v in zip(RIGHT_ARM_JOINTS, GS.SONIC_ARM_DEFAULT):
+        j[n] = v
+    for n, v in zip(LEFT_ARM_JOINTS, (0.2, 0.2, 0.0, 0.6, 0.0, 0.0, 0.0)):
+        j[n] = v
+    return j
 
 
-def test_camera_self_box_masks_the_hanging_hands_but_not_an_object_just_outside():
-    hands = [Box(0.22, 0.33, -0.33, -0.20, 0.68, z0=0.61), Box(0.22, 0.33, 0.20, 0.33, 0.68, z0=0.61)]   # SONIC's hands (sim P4)
+def test_sonics_hanging_hands_are_masked_by_the_model_but_a_box_just_beside_them_still_stops():
+    body, joints = OwnBody(), _sonic_hanging()
+    t = body.tracker()
+    t.update(joints, 0.78, 0.0)
+    shapes = t.update(joints, 0.78, 0.1)
+    tools = body.capsules(joints, 0.78)[4]
+    hands = [Box(p[0] - 0.05, p[0] + 0.05, -p[1] - 0.05, -p[1] + 0.05, p[2] + 0.05, z0=p[2] - 0.05) for p in tools.values()]   # renderer: y to the right
     o, r = _run(hands, costmap_min_obstacle_z_m=0.12)
-    assert _cells(r) is not None                                             # without the box: the robot's own hands stop it
-    for box in (SELF_BOX_OLD, SELF_BOX):
-        o, r = _run(hands, costmap_min_obstacle_z_m=0.12, camera_self_box=box)
-        assert _cells(r) is None and o.command_out[0] > 0.0, o.safety.reasons     # masked: free to walk
-    outside = [Box(0.50, 0.60, -0.10, 0.10, 0.70, z0=0.45)]                  # 5 cm beyond the box, same height
-    o, r = _run(outside, costmap_min_obstacle_z_m=0.12, camera_self_box=SELF_BOX)
-    assert _cells(r) is not None and o.command_out == (0.0, 0.0, 0.0)
-    low = [Box(0.30, 0.42, -0.10, 0.10, 0.30)]                               # a low box under the hands' height band: still an obstacle
-    o, r = _run(low, costmap_min_obstacle_z_m=0.12, camera_self_box=SELF_BOX)
-    assert _cells(r) is not None and o.command_out == (0.0, 0.0, 0.0)
-    with pytest.raises(ValueError):
-        PipelineRunner(RunnerConfig(camera_self_box=(0.0, 0.9, 0.4, 0.4, 0.9)))
-
-
-def test_shipped_autonomy_config_turns_the_self_box_on():
-    from humanoid_arc_bme.onboard.paths import CONFIG_DIR
-    from humanoid_arc_bme.onboard.pipeline.stubs import NullSemantics
-    from humanoid_arc_bme.onboard.runtime.autonomy_main import build_stack, load_config
-    cfg = load_config(CONFIG_DIR / "autonomy.yaml")
-    cfg.pop("door", None)
-    assert tuple(build_stack(cfg, semantics=NullSemantics()).runner.cfg.camera_self_box) == SELF_BOX
-
-
-def test_widened_self_box_masks_the_low_hand_but_floor_boxes_still_stop():
-    low_hand = [Box(0.35, 0.40, -0.20, 0.27, 0.37, z0=0.20)]                  # sim c2g residual: (0.375, -0.2..+0.27), z 0.20-0.37
-    o, r = _run(low_hand, costmap_min_obstacle_z_m=0.12, camera_self_box=SELF_BOX_OLD)
-    assert o.command_out == (0.0, 0.0, 0.0)                                   # the old box (0.40 lower edge) stopped for it
-    o, r = _run(low_hand, costmap_min_obstacle_z_m=0.12, camera_self_box=SELF_BOX)
-    assert _cells(r) is None and o.command_out[0] > 0.0, o.safety.reasons
-    for box in ([Box(0.50, 0.60, -0.10, 0.10, 0.30)], [Box(0.30, 0.42, -0.10, 0.10, 0.37)]):   # low 0.3 m box 0.5-0.6 ahead; one inside x
-        o, r = _run(box, costmap_min_obstacle_z_m=0.12, camera_self_box=SELF_BOX)
-        assert _cells(r) is not None and o.command_out == (0.0, 0.0, 0.0)     # standing on the floor: still stops
-    floating = [Box(0.30, 0.42, -0.10, 0.10, 0.37, z0=0.15)]                  # TRADE-OFF: floating at 0.15-0.37 within 0.45 m is masked
-    o, r = _run(floating, costmap_min_obstacle_z_m=0.12, camera_self_box=SELF_BOX)
-    assert _cells(r) is None
-    with pytest.raises(ValueError):
-        PipelineRunner(RunnerConfig(camera_self_box=(0.0, 0.45, 0.4, 0.10, 0.9)))
-    with pytest.raises(ValueError):
-        PipelineRunner(RunnerConfig(camera_self_box=(0.0, 0.45, 0.4, 0.15, 0.9), costmap_min_obstacle_z_m=0.14 + 0.01))
-
-
-def test_self_box_uses_the_costmaps_height(monkeypatch):
-    # sim c2g_n_b: 14 camera points in cell (0.325, +0.225) at costmap height 0.84-0.86 (inside the 0.9 band) were still counted: the box
-    # tested the FITTED-floor height (> 0.9 when the fit sits low) while the costmap uses min(fitted, IMU-aligned). Model a fit 8 cm low.
-    orig = PipelineRunner._plane_with_memory
-
-    class Low:
-        def __init__(self, p):
-            self.p = p
-
-        def height(self, pts):
-            return self.p.height(pts) + 0.08
-
-        def __getattr__(self, k):
-            return getattr(self.p, k)
-
-    monkeypatch.setattr(PipelineRunner, "_plane_with_memory", lambda self, *a: (lambda p: None if p is None else Low(p))(orig(self, *a)))
-    hand = [Box(0.30, 0.35, 0.20, 0.25, 0.86, z0=0.84)]
-    o, r = _run(hand, costmap_min_obstacle_z_m=0.12, camera_self_box=SELF_BOX)
-    assert _cells(r) is None, o.safety.reasons
+    assert _cells(r) is not None                                             # without the model: the robot's own hands stop it
+    o, r = _run(hands, costmap_min_obstacle_z_m=0.12, self_body=shapes)
+    assert _cells(r) is None and o.command_out[0] > 0.0, o.safety.reasons    # masked: free to walk
+    for box in ([Box(0.50, 0.60, -0.10, 0.10, 0.70, z0=0.45)], [Box(0.50, 0.60, -0.10, 0.10, 0.30)], [Box(0.30, 0.42, -0.10, 0.10, 0.37)]):
+        o, r = _run(box, costmap_min_obstacle_z_m=0.12, self_body=shapes)    # a floating box 0.5 m ahead, a low box, a box between the hands
+        assert _cells(r) is not None and o.command_out == (0.0, 0.0, 0.0)

@@ -331,6 +331,17 @@ disarm. If the robot misbehaves, use STOP. The remote / power are the last resor
     mask the hands only with camera_arm_radius_m (the joint skeleton, needs joints in the frame) and robot_runtime self_view_radius_m 0;
     it now also has the box.
 
+- **Own-body model (2026-12-11) replaces the self filters above for the camera and the lidar of the runner and for the footprint guard.**
+  `sensors/own_body.py`: capsules fitted to the G1 USD link meshes and the Dex3 palm and finger meshes
+  (`robots/g1/own_body_capsules.json`, from `scripts/export_own_body_geometry.py`), posed with the MEASURED joints by URDF forward kinematics
+  (the pelvis link, as in Unitree's USD), grown by hand speed x `latency_s` (capped), plus `margin_m`; links whose joints are not all measured
+  are not masked. A held object (`RobotStack.set_held_object("cylinder", (radius, height), hand, offset)` / `clear_held_object()`) is a
+  cylinder or box at the tool point. Values (`margin_m`, `latency_s`, `max_dilation_m`): `config/sensor_mounts.yaml own_body:`, the same in
+  the simulator and on the robot. `self_view_radius_m` (sim 0.40 / robot 0) is gone. Now IGNORED by the runner (still in autonomy.yaml
+  and read by runtime/autonomy_main.py, so the keys load): `camera_self_box`, `lidar_self_bands`, `camera_arm_radius_m`, `lidar_arm_radius_m`.
+  `camera_self_radius_m` / `lidar_self_radius_m` (cylinders round the body axis) apply only on a tick without joints.
+  The teleop lidar guard process (`nav/guard_process.py`, no joints) keeps its own `min_range` and `self_bands`.
+
 ## Obstacle guard mode `stopdist` (2026-11-28, NOT the default)
 
 Default (no `obstacle_stage:` block in robot_runtime.yaml): the `ramp` mode as before, translation capped to
