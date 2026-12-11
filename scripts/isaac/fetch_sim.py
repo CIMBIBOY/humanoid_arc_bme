@@ -289,8 +289,15 @@ def main() -> dict:
     track = {"tilt_max": 0.0, "fell": False, "last_stage": None, "last_int": None, "last_msg": None, "t_handover": None, "release": None, "t_mug": -9.0, "t_bo": -9.0,
              "z_at_release": None, "lift_ever_m": 0.0, "last_reasons": None, "t_save": sim.t}
 
+    still_trace: list = []                                          # base_still inputs at 2 Hz: why a dwell / settle does (not) start
+
     def tick(s) -> bool:
         t, st = sim.t, ex.status
+        if int(round(t * 20)) % 10 == 0 and len(still_trace) < 400:
+            hub_speed = getattr(ses.loop.hub, "_speed", None)
+            still_trace.append({"t": round(t - t_cmd, 2), "hub_speed": None if hub_speed is None else round(hub_speed, 4),
+                                "quiet_since": getattr(ex, "_quiet_since", None), "base_still": bool(ex.base_still), "phase": getattr(ex, "_phase", None)})
+            rep["still_trace"] = still_trace
         tr_ = bench.truth()
         track["tilt_max"] = max(track["tilt_max"], tr_["tilt_deg"])
         track["fell"] = track["fell"] or tr_["fallen"]
