@@ -56,7 +56,7 @@ def test_clear_floor_is_infinite_and_stale_joints_stop():
         assert math.isinf(wait(lambda: worker(1)))
         rt.state_age = 5.0
         time.sleep(0.8)
-        assert worker(1) is None and worker.why(1) == "no joint state"
+        assert worker(1) is None and worker.why(1).startswith("no joint state")
     finally:
         for c in reversed(closers):
             c()

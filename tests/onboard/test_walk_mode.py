@@ -44,8 +44,10 @@ def test_fixed_mode_keeps_the_sent_speed_inside_the_range():
     f = _last(tx)
     assert f["mode"] == 1 and f["speed"] == pytest.approx(0.6)
     c, tx, t = _ctl(2, vx_cap=1.5)
-    c.step(0.05, 0.05, None, (0.5, 0.0, 0.0))                       # below WALK's range: sent at its floor, not a dead command
-    assert _last(tx)["mode"] == 2 and _last(tx)["speed"] == pytest.approx(0.8)
+    c.step(0.05, 0.05, None, (0.5, 0.0, 0.0))                       # below WALK's range: stand (friday-demo rule 2026-12-11: never raised to 0.8)
+    assert _last(tx)["mode"] == 0
+    c.step(0.10, 0.05, None, (1.2, 0.0, 0.0))                       # inside the range: sent as commanded
+    assert _last(tx)["mode"] == 2 and _last(tx)["speed"] == pytest.approx(1.2)
 
 
 def test_auto_switches_with_hysteresis_and_dwell_and_never_runs():

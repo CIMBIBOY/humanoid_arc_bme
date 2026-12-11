@@ -328,9 +328,9 @@ def build_operator(args, clock=time.monotonic):
             return None if est is None or not est.healthy else (est.pose.position[0], est.pose.position[1], est.pose.yaw(), est.stamp)
 
         rt.push_guard, rt.push_pose = DisturbanceGuard(), _push_pose
-        print("push guard: ON (G1_PUSH_GUARD=1): walking that does not match the command stops the robot", flush=True)
+        print("push guard: ON (G1_PUSH_GUARD=1): walking that does not match the command stops the robot", file=sys.stderr, flush=True)
     else:
-        print("push guard: off (set G1_PUSH_GUARD=1 to turn on)", flush=True)
+        print("push guard: off (set G1_PUSH_GUARD=1 to turn on)", file=sys.stderr, flush=True)   # stderr: stdout carries machine-read lines
 
     rt.resources = ResourceMonitor()
     rt.mapview = rt.mapsvc = None

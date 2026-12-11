@@ -432,6 +432,24 @@ class OperatorRuntime:
             self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor")}})
             return out
 
+    def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
+        """Operator action: release the obstacle source's short-term memory (nav/footprint_guard) after the operator has SEEN the way is clear.
+        Typed confirmation 'CLEAR MEMORY'; logged; never automatic (not on STOP, reset or re-arm); refused while the robot is (asked to be) moving."""
+        with self._locked():
+            if confirm != "CLEAR MEMORY":
+                raise ValueError("type exactly: CLEAR MEMORY")
+            if self.sup.armed:
+                moving = (any(abs(v) > 1e-9 for v in self.sup.target) or any(abs(v) > 1e-9 for v in self.sup.ramp.value)
+                          or any(abs(v) > 1e-9 for v in self.last_cmd))
+                if moving or self.sup.held:
+                    raise PermissionError("clear the obstacle memory only while standing: release every key / the HOLD button and wait "
+                                          "until the robot stands (target zero), or disarm first")
+            held = self.obstacle.clear_memory() if hasattr(self.obstacle, "clear_memory") else {}
+            if self.sup.armed:
+                self.sup._need_neutral = True              # like after STOP: a released heartbeat before any new motion
+            self._safe_log("obstacle_memory_cleared", {"client": client, "held": {str(k): v for k, v in (held or {}).items()}})
+            return {"cleared": True, "held": {str(k): v for k, v in (held or {}).items()}}
+
     def brake(self) -> None:
         """Arrival brake from the autonomy stack: zero the external command and the supervisor's ramp at once (IDLE next tick)."""
         with self.lock:
