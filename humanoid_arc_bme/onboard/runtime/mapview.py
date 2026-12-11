@@ -99,7 +99,8 @@ class MapView:
             # (and the lidar mount's) painted far floor as obstacle (robot, 2026-12-11)
             p = level_to_floor(p)
             c, s = math.cos(pose.yaw()), math.sin(pose.yaw())
-            world = p @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]).T + np.asarray(pose.position)
+            # NOT the localiser's height: it wanders (-0.2 .. +0.13 m on the robot), which stacked floors into obstacles
+            world = p @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]).T + np.array([pose.position[0], pose.position[1], 0.0])
         else:
             world = p @ pose.rotation_matrix().T + np.asarray(pose.position)
         idx = unique_voxels(np.floor(world / self.voxel).astype(np.int64))

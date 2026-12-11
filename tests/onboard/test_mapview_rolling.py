@@ -36,3 +36,11 @@ def test_voxels_expire():
     assert len(mv.arrays()[0]) == 2
     mv.add_scan(Pose((0, 0, 0)), np.array([[0.0, 3.0, 0.5]]), 117.0)
     assert len(mv.arrays()[0]) == 2
+
+
+def test_a_wandering_localiser_height_does_not_stack_floors():
+    mv = MapView(level_floor=True)
+    for i, z in enumerate((-0.2, 0.0, 0.13, 0.3)):
+        mv.add_scan(Pose((0, 0, z)), tilted_floor(0.0), float(i))
+    idx, stamps, _ = mv.arrays()
+    assert len(costmap(idx, stamps, mv.voxel, (0.0, 0.0), 3.0)["occupied"]) == 0

@@ -318,11 +318,10 @@
   const heightColors = Array.from({ length: 12 }, (_, i) => `hsl(${240 - i * 22}, 85%, 55%)`);
   // ---- 3D view: orbit camera (drag = orbit, wheel = zoom, click = place goal on the floor), plain canvas-2D perspective projection
   let camYaw = Math.PI + 0.0, camPitch = 0.75, camDist = 6;           // looking at the robot from behind and above
-  const FLOOR_BELOW_BASE = 0.834;                                      // DLIO base (torso) -> floor: pelvis 0.78 + 0.054
   function camState() {
     const w = mapEl.width, h = mapEl.height, pose = mapData && mapData.pose;
     if (pose && $("mapfollow").checked) mapCenter = [pose.x, pose.y];
-    const zc = pose ? pose.z - FLOOR_BELOW_BASE : 0;
+    const zc = 0;                                                      // the map is ground-referenced (mapview level_floor)
     const T = [mapCenter[0], mapCenter[1], zc + 0.4];
     const yaw = (pose && $("mapfollow").checked ? pose.yaw : 0) + camYaw;
     const cp = Math.cos(camPitch), C = [T[0] + camDist * cp * Math.cos(yaw), T[1] + camDist * cp * Math.sin(yaw), T[2] + camDist * Math.sin(camPitch)];
