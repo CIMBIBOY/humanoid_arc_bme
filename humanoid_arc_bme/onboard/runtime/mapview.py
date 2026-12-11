@@ -96,7 +96,7 @@ class MapView:
     # ---------------------------------------------------------------- reader (web thread)
     def snapshot(self, since_version: int = -1, radius: float = 12.0, max_points: int = 6000, trail_points: int = 600) -> dict:
         """JSON-friendly view. `pts` is a flat [ix, iy, iz, ...] list of voxel indices (multiply by `voxel` for metres, odom
-        frame), nearest to the robot first, at most `max_points`. If nothing changed since `since_version`, `pts` is omitted."""
+        frame), at most `max_points` (half the nearest ones, half an even sample of the rest within `radius`). If nothing changed since `since_version`, `pts` is omitted."""
         with self._lock:
             pose = dict(self._pose) if self._pose else None
             trail = list(self._trail)
@@ -117,7 +117,11 @@ class MapView:
                 d = np.hypot(arr[:, 0] - c[0], arr[:, 1] - c[1])
                 near = np.flatnonzero(d <= radius / self.voxel)
                 if len(near) > max_points:
-                    near = near[np.argpartition(d[near], max_points)[:max_points]]
+                    # half the budget: the nearest points (detail around the robot); half: an even sample of all the rest, so the room
+                    # stays visible (nearest-only shrank the drawing to a ring around the robot as the map filled up)
+                    near = near[np.argsort(d[near], kind="stable")]
+                    close, rest = near[: max_points // 2], near[max_points // 2:]
+                    near = np.concatenate([close, rest[np.linspace(0, len(rest) - 1, max_points - len(close)).astype(int)]])
                 arr = arr[near]
             elif len(arr) > max_points:
                 arr = arr[:max_points]

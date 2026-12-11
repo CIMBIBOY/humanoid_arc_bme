@@ -337,6 +337,15 @@ class GrootPlannerController(Controller):
     def fault(self):
         return self._fault
 
+    def clear_fault(self) -> str | None:
+        """Operator action (Reset STOP, disarmed): forget a latched stall / sender fault so that arming can be tried again. Never while streaming.
+        Returns the fault that was cleared."""
+        with self._lock:
+            if self._streaming:
+                return None
+            old, self._fault = self._fault, None
+            return old
+
     def status(self):
         return {"message_hold": self.hold.enabled, "name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
                 "upper_body": self._ub is not None,

@@ -523,6 +523,10 @@ class OperatorRuntime:
             if self.fault is not None:
                 self._safe_log("fault_reset", {"fault": self.fault, "detail": self.fault_detail})
             self.fault, self.fault_detail, self._pending_trip = None, None, None
+            clear = getattr(self.controller, "clear_fault", None)
+            old = clear() if callable(clear) else None
+            if old:
+                self._safe_log("fault_reset", {"fault": "controller", "detail": old})
             self.sup.reset_stop(self.clock())
 
     def damp(self) -> str:

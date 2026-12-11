@@ -218,7 +218,7 @@
     }
     if (document.activeElement !== sel) sel.value = s.controller;
     sel.disabled = armed; $("armbtn").disabled = armed || sup.stop_latched; $("disarmbtn").disabled = !armed;
-    $("resetbtn").disabled = !sup.stop_latched;
+    $("resetbtn").disabled = !sup.stop_latched && !(s.controller_status && s.controller_status.fault);
     const pf = $("preflight"); pf.innerHTML = "";
     for (const c of s.preflight) {
       const e = li("", c.status); const sp = document.createElement("span"); sp.className = "s"; sp.textContent = c.status.toUpperCase();
@@ -362,7 +362,7 @@
     for (const g of grid) line3(g, "#1d242b", 1);
     drawCost(zf);                                                       // on the floor, under the points
     // points: nearest last (painter's order), size grows as they get close
-    const n = mapPts.length / 3, order = [], px = [], py = [], pd = [], pb = [];
+    const n = $("ptson").checked ? mapPts.length / 3 : 0, order = [], px = [], py = [], pd = [], pb = [];
     for (let i = 0; i < n; i++) {
       const x = mapPts[3 * i] * mapVoxel, y = mapPts[3 * i + 1] * mapVoxel, z = mapPts[3 * i + 2] * mapVoxel;
       const p = proj(x, y, z); if (!p || p[0] < -8 || p[0] > w + 8 || p[1] < -8 || p[1] > h + 8) continue;
@@ -538,6 +538,7 @@
     const r = await api("/api/obstacle/clear_memory", { confirm: "CLEAR MEMORY" });
     $("mapinfo").textContent = r.ok ? "obstacle memory cleared" : "refused: " + ((r.data && (r.data.reason || r.data.error)) || "no answer");
   };
+  $("ptson").onchange = () => drawMap();
   $("mapclear").onclick = async () => { await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; };
   $("goalsend").onclick = async () => {
     if (!mapGoal) return;
