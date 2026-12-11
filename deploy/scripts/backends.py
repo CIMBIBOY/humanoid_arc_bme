@@ -18,6 +18,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import os
 import platform
 from pathlib import Path
 
@@ -100,6 +101,28 @@ def versions() -> dict:
     except BackendUnavailable:
         v["tensorrt"] = None
     return v
+
+
+def _read(p, n=300):
+    try:
+        return Path(p).read_text(errors="replace")[:n].strip().replace("\x00", "")
+    except OSError:
+        return None
+
+
+def host_facts() -> dict:
+    f = {"platform": platform.platform(), "cpu_count": os.cpu_count(), **versions()}
+    cpu = _read("/proc/cpuinfo", 20000) or ""
+    for line in cpu.splitlines():
+        if line.lower().startswith(("model name", "cpu part")):
+            f["cpu"] = line.split(":", 1)[1].strip()
+            break
+    f["jetson_model"] = _read("/proc/device-tree/model")
+    f["l4t_release"] = _read("/etc/nv_tegra_release", 200)
+    f["nvpmodel_status"] = _read("/var/lib/nvpmodel/status")  # best effort; `sudo nvpmodel -q` is authoritative
+    gov = _read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
+    f["cpu0_governor"] = gov
+    return f
 
 
 class OrtRunner:

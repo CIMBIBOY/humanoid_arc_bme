@@ -26,7 +26,6 @@ import argparse
 import gc
 import json
 import os
-import platform
 import sys
 import time
 from pathlib import Path
@@ -36,6 +35,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import backends  # noqa: E402
+from backends import host_facts  # noqa: E402  (shared with scripts/jetson/onnx_bench.py)
 from packdata import DEFAULT_LIMITS, load_policy_dir, replay_inputs, synthetic_inputs  # noqa: E402
 
 from humanoid_arc_bme.onboard.runtime.io.unitree import state_from_lowstate  # noqa: E402
@@ -45,28 +45,6 @@ from humanoid_arc_bme.onboard.api.safety import SafetyLayer, Watchdog, load_limi
 
 STAGES = ("convert", "obs", "infer", "decode", "s1", "total")
 DT = 0.02
-
-
-def _read(p, n=300):
-    try:
-        return Path(p).read_text(errors="replace")[:n].strip().replace("\x00", "")
-    except OSError:
-        return None
-
-
-def host_facts() -> dict:
-    f = {"platform": platform.platform(), "cpu_count": os.cpu_count(), **backends.versions()}
-    cpu = _read("/proc/cpuinfo", 20000) or ""
-    for line in cpu.splitlines():
-        if line.lower().startswith(("model name", "cpu part")):
-            f["cpu"] = line.split(":", 1)[1].strip()
-            break
-    f["jetson_model"] = _read("/proc/device-tree/model")
-    f["l4t_release"] = _read("/etc/nv_tegra_release", 200)
-    f["nvpmodel_status"] = _read("/var/lib/nvpmodel/status")  # best effort; `sudo nvpmodel -q` is authoritative
-    gov = _read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor")
-    f["cpu0_governor"] = gov
-    return f
 
 
 def stats_us(ns: np.ndarray) -> dict:
