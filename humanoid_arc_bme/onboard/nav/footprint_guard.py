@@ -49,6 +49,8 @@ class FootprintConfig:
     pelvis_height_m: float = 0.78
     floor_window_m: float = 0.15      # points this close to z = 0 (levelled) vote for the floor height
     floor_clamp_m: float = 0.04       # the floor correction is limited: a platform must never become "the floor"
+    floor_plane: bool = False         # fit the floor as a plane (height + small tilt) instead of a height only; off = today's behaviour
+    floor_tilt_max_deg: float = 3.0   # the fitted tilt may differ from the IMU's by at most this
     max_age_s: float = 0.3
     require_depth: bool = True        # False: lidar only (no low objects closer than ~1 m)
     min_points: int = 200             # a sensor with fewer valid returns than this is blind (covered, dead)
@@ -68,6 +70,27 @@ def floor_height(levelled: np.ndarray, cfg: FootprintConfig) -> float:
     if int(m.sum()) < 50:
         return 0.0
     return float(np.clip(np.percentile(z[m], 30), -cfg.floor_clamp_m, cfg.floor_clamp_m))
+
+
+def floor_plane(levelled: np.ndarray, cfg: FootprintConfig) -> tuple[float, float, float]:
+    """(a, b, c): the floor is z = a*x + b*y + c in the levelled frame, fitted to the returns near it. Falls back to the height-only
+    correction (0, 0, floor_height) with too few points or points that do not spread over the floor (a line or a corner says nothing about tilt).
+    Returns above the plane (an object's top) are left out of the fit, and the result is clamped: tilt to floor_tilt_max_deg, height to floor_clamp_m."""
+    c0 = floor_height(levelled, cfg)
+    x, y, z = levelled[:, 0], levelled[:, 1], levelled[:, 2]
+    near = (np.abs(z - c0) <= cfg.floor_window_m) & (np.hypot(x, y) <= 2.0)
+    if int(near.sum()) < 50:
+        return 0.0, 0.0, c0
+    plane = np.array([0.0, 0.0, c0])
+    for _ in range(3):
+        r = z - (plane[0] * x + plane[1] * y + plane[2])
+        m = near & (r >= -0.05) & (r <= 0.03)                     # tight above: an object's top is not floor
+        if int(m.sum()) < 50 or x[m].std() < 0.2 or y[m].std() < 0.2:
+            return 0.0, 0.0, c0
+        A = np.c_[x[m], y[m], np.ones(int(m.sum()))]
+        plane = np.linalg.lstsq(A, z[m], rcond=None)[0]
+    t = math.tan(math.radians(cfg.floor_tilt_max_deg))
+    return float(np.clip(plane[0], -t, t)), float(np.clip(plane[1], -t, t)), float(np.clip(plane[2], -cfg.floor_clamp_m, cfg.floor_clamp_m))
 
 
 def _cell_keys(xy: np.ndarray, res: float) -> np.ndarray:
@@ -199,12 +222,17 @@ class FootprintGuard:
             own = body.mask(p)
             owns.append(p[own])
             p = gravity_align(p[~own], float(att[0]), float(att[1]))
-            fz = floor_height(p, c)                                       # per sensor: their mounts are calibrated separately
-            p = p - np.array([0.0, 0.0, fz])
+            if c.floor_plane:                                             # per sensor: their mounts are calibrated separately
+                fa, fb, fz = floor_plane(p, c)
+                p = p.copy()
+                p[:, 2] -= fa * p[:, 0] + fb * p[:, 1] + fz
+            else:
+                fz = floor_height(p, c)
+                p = p - np.array([0.0, 0.0, fz])
             floor = p[np.abs(p[:, 2]) < c.z_min]
             if len(floor) < c.min_points // 4 and int((p[:, 2] >= c.z_min).sum()) < c.min_points:
                 return self._fail(f"{name}: blind (neither floor nor surfaces seen)")
-            floors[name] = round(fz, 3)
+            floors[name] = round(fz, 3) if not c.floor_plane else [round(fa, 4), round(fb, 4), round(fz, 3)]
             clouds.append(p)
             seen_floor.append(floor)
         p = np.vstack(clouds)

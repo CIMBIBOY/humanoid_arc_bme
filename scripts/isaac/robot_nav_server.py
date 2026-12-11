@@ -41,6 +41,8 @@ class Nav:
         self.nav = NavSessionAdapter(NavSession(), clock=lambda: self.t)
         self.stage = ObstacleStage(distance=LidarDistance(self, clock=lambda: self.t, max_age_s=lidar_max_age, z_min=0.2, z_max=1.1))
         connect(self.nav, self.mv, self.stage, MIN_WALK, lambda: self.t)
+        PF.GOAL_LIMITS.update(json.loads(os.environ.get("NAV_LIMITS") or "{}"))      # test runs only
+        print("GOAL_LIMITS", PF.GOAL_LIMITS, file=sys.stderr, flush=True)
 
     def latest(self):
         return self.frame

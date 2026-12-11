@@ -1,0 +1,130 @@
+diff --git a/deploy/go.sh b/deploy/go.sh
+index 5be4c77..5a5ecff 100755
+--- a/deploy/go.sh
++++ b/deploy/go.sh
+@@ -33,7 +33,7 @@ if [ "${SONIC_GUARD_KIND:-lidar}" = footprint ]; then   # the footprint guard re
+     CAM=(-v /dev/bus/usb:/dev/bus/usb -v /run/udev:/run/udev:ro --device-cgroup-rule='c 189:* rmw' --device-cgroup-rule='c 81:* rmw')
+     echo "Footprint guard: the depth camera must be FREE (this script does not stop other programs)."
+ fi
+-docker run --rm $([ -t 0 ] && echo -it || echo -i) "${CAM[@]}" -e G1_NO_MAP=${G1_NO_MAP:-0} -e G1_GOAL_SPEED=${G1_GOAL_SPEED:-} -e G1_STEER_DELAY=${G1_STEER_DELAY:-} -e G1_MESSAGE_HOLD=${G1_MESSAGE_HOLD:-} -e G1_TURN_LEAD_S=${G1_TURN_LEAD_S:-} --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
++docker run --rm $([ -t 0 ] && echo -it || echo -i) "${CAM[@]}" -e G1_NO_MAP=${G1_NO_MAP:-0} -e G1_GOAL_SPEED=${G1_GOAL_SPEED:-} -e G1_STEER_DELAY=${G1_STEER_DELAY:-} -e G1_MESSAGE_HOLD=${G1_MESSAGE_HOLD:-} -e G1_TURN_LEAD_S=${G1_TURN_LEAD_S:-} -e G1_WALK_START=${G1_WALK_START:-} -e G1_WALK_FLOOR=${G1_WALK_FLOOR:-} --name g1_runtime --network host --ipc host --pid host -v /home/unitree/g1_runs:/root/g1_runs -v /home/unitree/unitree_sdk2_python:/home/unitree/unitree_sdk2_python:ro -v /home/unitree/cyclonedds/install:/home/unitree/cyclonedds/install:ro \
+     -e LD_LIBRARY_PATH=/home/unitree/cyclonedds/install/lib -e CYCLONEDDS_HOME=/home/unitree/cyclonedds/install -v "$REPO:/work" -w /work -e PYTHONPATH=/work \
+     g1_slam:latest bash -lc '.venv/bin/python -m humanoid_arc_bme.onboard.runtime serve --io unitree --iface enP8p1s0 --camera none --groot \
+     "$@"' bash "${SERVE[@]}" "$@"
+diff --git a/deploy/sonic b/deploy/sonic
+index d6884f5..33c9874 100755
+--- a/deploy/sonic
++++ b/deploy/sonic
+@@ -33,7 +33,7 @@ run() { if [ "$DRY" = 1 ]; then echo "+ $*"; else "$@"; fi; }
+ deploy_running() { pgrep -f g1_deploy_onnx_ref >/dev/null 2>&1; }
+ has_window() { tmux has-session -t "$SONIC_TMUX" 2>/dev/null && tmux list-windows -t "$SONIC_TMUX" -F '#W' | grep -qx "$1"; }
+ # environment for the tmux window: tmux windows do NOT inherit this shell's variables when the tmux server already runs
+-env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
++env_str() { local v out=""; for v in SONIC_LIMITS SONIC_BIND SONIC_SLAM SONIC_GUARD SONIC_GUARD_KIND SONIC_SENSORS G1_NO_MAP G1_GOAL_SPEED G1_STEER_DELAY G1_MESSAGE_HOLD G1_TURN_LEAD_S G1_WALK_START G1_WALK_FLOOR; do out+="$v=$(printf %q "${!v-}") "; done; echo "$out"; }
+ open_window() {   # name, command
+     if tmux has-session -t "$SONIC_TMUX" 2>/dev/null; then run tmux new-window -t "$SONIC_TMUX" -n "$1" "$2"
+     else run tmux new-session -d -s "$SONIC_TMUX" -n "$1" "$2"; fi
+diff --git a/humanoid_arc_bme/onboard/nav/limits.py b/humanoid_arc_bme/onboard/nav/limits.py
+index 97cf5ed..c42468f 100644
+--- a/humanoid_arc_bme/onboard/nav/limits.py
++++ b/humanoid_arc_bme/onboard/nav/limits.py
+@@ -113,6 +113,7 @@ class CommandShaper:
+         self.limits = limits
+         self.vx = 0.0
+         self.wz = 0.0
++        self.v_start = 0.0  # > 0: a forward request of at least this starts AT it, not ramped from below (the robot does not step there)
+ 
+     def reset(self, vx: float = 0.0, wz: float = 0.0):
+         self.vx, self.wz = vx, wz
+@@ -137,6 +138,8 @@ class CommandShaper:
+             vx, wz = self.saturate(vx, wz)
+         if floor and L.wz_min > 0 and abs(vx) < 1e-6 and 0 < abs(wz) < L.wz_min:
+             wz = math.copysign(L.wz_min, wz)
++        if 0 <= self.vx < self.v_start <= vx:
++            self.vx = self.v_start
+         # ramps: speeding up uses a_max, slowing down (toward 0 or reversing) uses d_max
+         dv = vx - self.vx
+         lim = L.a_max if (abs(vx) > abs(self.vx) and vx * self.vx >= 0) else L.d_max
+diff --git a/humanoid_arc_bme/onboard/runtime/path_follow.py b/humanoid_arc_bme/onboard/runtime/path_follow.py
+index b725a5d..e5282f6 100644
+--- a/humanoid_arc_bme/onboard/runtime/path_follow.py
++++ b/humanoid_arc_bme/onboard/runtime/path_follow.py
+@@ -30,6 +30,7 @@ GOAL_LIMITS = {"v_fwd_max": 0.35, "v_back_max": 0.33, "v_min": 0.31, "wz_max": 0
+ TUNE = {"align_enter": 0.8, "rotate_min_angle": 1.3, "corner_radius": 0.5,
+         "min_lookahead": 0.3, "max_lookahead": 0.9, "slow_radius": 0.9,     # pure pursuit: aim point distance; turn radius below which it slows
+         "walk_floor": False,                                                  # never ask for a forward speed the robot would not step at
++        "start_speed": 0.0,                                                   # a walk starts at this speed, not from zero (0 = off; G1_WALK_START=1 -> 0.3)
+         "predict_s": 0.4}                                                     # steer from where the robot will be after its response delay
+ GOAL_SPEED_MAX = 0.5
+ 
+@@ -61,6 +62,10 @@ def set_steer_delay(env: str | None = None) -> float:
+ 
+ set_goal_speed()
+ set_steer_delay()
++if os.environ.get("G1_WALK_START") == "1":
++    TUNE["start_speed"] = 0.3           # skip the ramp from zero (the robot does not step below 0.3 m/s)
++if os.environ.get("G1_WALK_FLOOR") == "1":
++    TUNE["walk_floor"] = True           # keep walking through turns instead of slowing below 0.3 m/s
+ if os.environ.get("G1_MESSAGE_HOLD") == "1":
+     TUNE["slow_radius"] = 0.45          # hold the speed through gentle turns: every speed change is a new walking message
+ GOAL_START_S = 60.0                      # a goal not started within this is dropped
+@@ -172,6 +177,7 @@ class NavSessionAdapter:
+                                                         regulated_min_radius=TUNE["slow_radius"]), limits=NavLimits(**GOAL_LIMITS),
+                             use_imu_yaw=False,
+                             config=FollowerConfig(align_enter=TUNE["align_enter"], align_exit=0.15, blocked_timeout_s=60.0, v_creep=slow))
++        self.s.follower.shaper.v_start = TUNE["start_speed"]
+         self.s.external_pose(*fix)
+         if walking:                                       # keep walking through a replan instead of ramping up from zero again
+             self.s.follower.shaper.vx, self.s.follower.shaper.wz, self.s.follower._last_t = old.shaper.vx, old.shaper.wz, old._last_t
+diff --git a/tests/onboard/test_walk_start.py b/tests/onboard/test_walk_start.py
+new file mode 100644
+index 0000000..836867b
+--- /dev/null
++++ b/tests/onboard/test_walk_start.py
+@@ -0,0 +1,46 @@
++"""A walk starts at the speed the robot steps at, not ramped up from zero (CommandShaper.v_start, click-to-go)."""
++
++from humanoid_arc_bme.onboard.nav.limits import CommandShaper, NavLimits
++
++L = NavLimits(v_fwd_max=0.35, v_back_max=0.33, v_min=0.31, wz_max=0.45)
++
++
++def shaper(v_start=0.3):
++    s = CommandShaper(L)
++    s.v_start = v_start
++    return s
++
++
++def test_forward_request_starts_at_start_speed():
++    assert 0.3 <= shaper()(0.35, 0.0, 0.05)[0] <= 0.35
++
++
++def test_off_by_default_ramps_from_zero():
++    assert CommandShaper(L)(0.35, 0.0, 0.05)[0] < 0.1
++
++
++def test_stop_turn_and_reverse_are_not_raised():
++    assert shaper()(0.0, 0.3, 0.05)[0] == 0.0
++    assert shaper()(-0.33, 0.0, 0.05)[0] > -0.1
++    assert shaper()(0.1, 0.0, 0.05, floor=False)[0] < 0.1
++
++
++def test_tight_turn_below_start_speed_still_ramps():
++    assert shaper()(0.35, 2.0, 0.05)[0] < 0.1          # saturated by the turn rate: the request itself is below 0.3
++
++
++def test_switches_are_off_unless_set(monkeypatch):
++    import importlib
++
++    from humanoid_arc_bme.onboard.runtime import path_follow as PF
++    for env, key, want_on in (("G1_WALK_START", "start_speed", 0.3), ("G1_WALK_FLOOR", "walk_floor", True)):
++        for k in ("G1_WALK_START", "G1_WALK_FLOOR"):
++            monkeypatch.delenv(k, raising=False)
++        PF = importlib.reload(PF)
++        assert not PF.TUNE[key]
++        monkeypatch.setenv(env, "1")
++        PF = importlib.reload(PF)
++        assert PF.TUNE[key] == want_on
++    for k in ("G1_WALK_START", "G1_WALK_FLOOR"):
++        monkeypatch.delenv(k, raising=False)
++    importlib.reload(PF)

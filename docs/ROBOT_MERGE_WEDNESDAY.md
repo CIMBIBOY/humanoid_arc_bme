@@ -32,6 +32,12 @@ Wiring (replaces `ObstacleStage(distance=LidarDistance(lidar))`):
    and yaw sign).
 7. CLEAR MEMORY empties the cells.
 8. `floor_z` in the guard status must not sit at +-0.04 (that means a mount or height error larger than the correction).
+9. WALKING check (standing checks cannot find this): on an empty floor walk straight at 0.35 m/s for 10 m with the guard on and `G1_MESSAGE_HOLD`
+   unset. The guard must never stop or cap the robot ("blocked", "capped", "no reading") with nothing ahead. In Isaac with the simulator's
+   camera (its frames are 0.5-0.9 s old, the real ones should be about 0.1-0.2 s) the guard flagged the robot's own swinging feet (cells 7-11 cm
+   high under and beside the body) and stopped it at 0.0-0.2 m with nothing there; with the joint angles of the frame's time that did not happen.
+   If it happens on the robot: raise `leg_radius` (0.11) in `FootprintConfig` first, and check how old the lidar and depth frames are.
+   Standing, the simulator's camera showed no false cell ahead in six arm poses, and 10/15/20 cm boxes were read at 0.45-2.0 m, about 5 cm short.
 Then walk on an EMPTY floor first and watch for false cells before putting obstacles out.
 Keep the old LidarDistance config available to switch back.
 
@@ -166,3 +172,37 @@ Cheap test: teleop straight 6 s each at 0.35, 0.5, 0.6 m/s and compare smoothnes
 ## Not ready
 FAST-LIVO2 is not set up; stay with DLIO. This navigation was tested in Isaac with SONIC only with a lidar calculated from geometry and a
 near-perfect pose; the Isaac walks used the OLD obstacle guard, not the footprint guard of section 1.
+
+## 17. `deploy/robot_patches/robot_patch15_page_fixes.patch`: against the robot's `friday-demo` (b8ddee0), NOT against patch 14
+Found by running the robot's merged page (friday-demo) on the dev PC with fake sensors (lidar and footprint guard), in a browser engine:
+* **The status reply held a bare `Infinity`** (the obstacle stage's "nothing in range": `distance`, `cap`, the follower's `obstacle_cap`). A browser
+  cannot parse it, so the top bar stayed on `DISARMED` with dashes while the robot was armed and walking. The same line exists in the checkpoint code
+  (`obstacle_info = res.to_dict()`), so it may have happened on the robot before. Patch: `server.py` turns non-finite numbers into null. Verified:
+  strict JSON parse of the status, and the top bar shows `ARMED: MOVING`, loop and heartbeat. Test: `tests/onboard/test_web_json.py`.
+* `app.js`: the guard overlay crashed (`g.distance.toFixed` on null) and "clear" was shown for a missing reading; now "NO READING" when the scan is stale.
+Not patched, to know about: the guard line never shows the guard's failure reason (`scan.guard.reason`, e.g. "pose jumped: ... clear the memory");
+`clear_obstacle_memory` is defined twice in `operator_runtime.py` (the second wins); with the lidar guard CLEAR MEMORY answers "cleared" but does
+nothing; reloading the page drops a loaded route (the new tab starts in Joystick); the map grid is drawn at `pose.z - 0.834` while the lidar voxel
+floor is at `pose.z` (check "the map floor sits on the grid" standing, as in section 5); an inline style in index.html is refused by the CSP.
+In the fake world the footprint guard saw a 12 cm box at 2.5 m and stopped the robot at about 0.5 m; the lidar guard did not see it at all.
+Footprint mode: the planner's map cannot see objects under 0.15 m, so the route passed close to the low box and the robot stopped and turned
+several times before it got by (70 s).
+
+## 18. Patch 16: two speed switches (off unless set; applies on friday-demo b8ddee0, with or without patch 15)
+`deploy/robot_patches/robot_patch16_walk_start_and_floor_switches.patch`, sha256 42b873a6cbc60cf65574bd994b13c9533ad780fe604a5c198df1c6e38c46d316.
+* `G1_WALK_START=1`: a walk starts at 0.3 m/s instead of ramping up from zero (the robot does not step below 0.3). Expected to save about 1.5 s per start. Measured alone in Isaac with the OLD (robot-equivalent) stage: rn18 reached 8 of 9 goals and rn19 7 of 9; in the `boxes` route some trials never recovered ('no way through after 15 replans'); the cause is unexplained (Opus review 2026-12-10). Do not turn it on at the robot until that is explained.
+* `G1_WALK_FLOOR=1`: keep walking at 0.3 or more through moderate turns instead of slowing below it. Isaac: 15.5 s against 17.9 s, 9/9 reached, closest pass 0.31 m against 0.345 m.
+* Both are passed through `deploy/go.sh` and `deploy/sonic` (the tmux window environment). Unset = today's behaviour. Nothing in the obstacle stage or the guard changes.
+* CORRECTION (2026-12-09): the "dead end" seen in Isaac (stopped at a reading below `turn_clearance_m` 0.45: no walking, turning refused) belongs to the isaac6 obstacle stage (679 lines). The ROBOT branch stage (friday-demo, 139 lines) has no turn clearance: a pure turn always passes while the sensor is healthy, only translation is blocked inside `d_margin` 0.5 m. So the robot can turn away, but it will also turn with something 0.2-0.3 m from the body axis; the Isaac measurement (docs/project_notes/obstacle_measured_sim.md) says a turn in place needs 0.40-0.45 m pelvis-axis-to-wall for zero contact of any link. The first Isaac start-switch failure (1 of 9) was with the isaac6 stage; later runs on the old stage (rn18, rn19) also had unrecovered boxes-route trials, so the start switch is NOT cleared on the robot's stage.
+
+## 19. Patch 17: the push guard (someone moves the robot while it walks) - OFF by default
+
+`deploy/robot_patches/robot_patch17_push_guard.patch` (against b8ddee0, applies after patch 16; sha256 584afd989d2205699e525993072dcd57b67c4443f0edcbffaf51455cf3e57f27).
+What it does: compares the walking command with the real motion (the localizer's pose, stamp checked at 0.3 s) over 0.5 / 1.0 / 1.5 s windows. If someone pushes, pulls,
+holds or turns the robot (sideways, back, forward-on, turned by hand, or held while commanded >= 0.3 m/s forward, 5 s after the walk started) the runtime commands zero and stays armed and
+standing (the same state as a lost heartbeat). Walking again needs the operator to release every key / HOLD once. Logged as `pushed_stop`; `rt.pushed` holds the reason (not on the page yet).
+Not judged while a non-navigation skill permit drives (doors).
+**It is OFF unless `G1_PUSH_GUARD=1`.** Reason: replaying it over 125 recorded Isaac click-to-go trials (no pushes) it still stops 43 of them falsely (rn14 3/9, rn15 2/9, rn16 1/9, rn17 1/9, rn18 1/9, rn19 0/9; mostly `held_back`), after the arc/turn lag fixes (it was 93/125 before). The real robot's DLIO pose, torso sway and latency are unmeasured.
+Measured in Isaac with the true pose (straight walk 0.35 m/s, 6 pushes 20-100 N: all detected 0.45-0.95 s after the push began; 1 in-runtime run: command zero 0.65 s after the push, stood with the key held, walked after release). N=1 per push type.
+Robot checks if you turn it on (you at the robot, vendor remote in hand, nothing else near): (a) walk 10 m at 0.35 m/s: no `pushed_stop`; (b) a click-to-go route with a turn: no `pushed_stop` (if it stops by itself send the log); (c) walk, push gently from the side with a hand: it stops and stands; (d) hold the key: it stays standing; release, press: it walks.
+Not covered: commands below 0.3 m/s, pure turns below ~0.4 rad/s, a held robot commanded sideways or backwards.

@@ -133,6 +133,12 @@ class OperatorRuntime:
         self.max_period = 0.0
         self.ticks = 0
         self.last_cmd = (0.0, 0.0, 0.0)
+        # Someone moving the robot (nav/disturbance_guard): the real motion (odometry pose) does not match the command -> zero and stand.
+        # Off until the wiring sets both: push_guard (DisturbanceGuard) and push_pose (() -> (x, y, yaw) or None).
+        self.push_guard = None
+        self.push_pose = None
+        self.pushed: dict | None = None
+        self._push_blind_log = -math.inf
         self.frames: dict = {}
         self._last_cam = -math.inf
         self._plot = collections.deque(maxlen=int(self.cfg.plot_seconds * 10))
@@ -664,6 +670,7 @@ class OperatorRuntime:
                 self._log_event("s1_" + e.rule, {"subject": e.subject, "requested": e.requested, "applied": e.applied})
             cmd = (base.vx, base.vy, base.wz)
             cmd = self._obstacle_stage(now, cmd, permit)  # tightening only; a stop is an explicit zero step (streaming continues)
+            cmd = self._push_stop(now, cmd, permit)
             self.last_cmd = cmd
             info = self.controller.step(now, self.dt, self.state, cmd)
             self.runlog.command({"t": now, "controller": self.controller_name, "target": list(self.sup.target),
@@ -671,6 +678,9 @@ class OperatorRuntime:
                                  "permit": None if permit is None else permit.task_id,
                                  "obstacle": self.obstacle_info, **(info or {})})
         else:
+            if self.push_guard is not None:
+                self.push_guard.reset()
+            self.pushed = None
             self.last_cmd = cmd
             if self.controller is not None:                 # MEDIUM-5: no controller selected is not a tick fault
                 self.controller.idle(now, self.state)
@@ -682,6 +692,39 @@ class OperatorRuntime:
         if now - self._last_plot >= 0.1 - 1e-9:
             self._last_plot = now
             self._plot.append(self._plot_row(now, tilt))
+
+    def _push_stop(self, now: float, cmd: tuple, permit=None) -> tuple:
+        """The robot's motion differs from the command (someone pushes, holds or turns it): command zero NOW and stay armed and standing, the
+        same state as a lost heartbeat (inhibit): motion again only after the operator released every key / HOLD once. Never raises.
+        Not judged while a non-navigation skill permit drives (a door task pushes and pulls on purpose; the skill has its own checks)."""
+        g = self.push_guard
+        if g is None:
+            return cmd
+        if permit is not None and getattr(permit, "skill", "") != "nav":     # a door / handle skill pushes and pulls on purpose; a nav walk is judged
+            g.reset()
+            return cmd
+        try:
+            got = self.push_pose() if self.push_pose is not None else None
+            pose, pose_t = (None, None) if got is None else (tuple(got[:3]), got[3] if len(got) > 3 else None)
+            why = g.update(now, pose, cmd, pose_t)
+            blind = pose is None and max(abs(v) for v in cmd) >= g.cfg.still_cmd
+        except Exception as e:  # noqa: BLE001 - a broken check must not look like "nobody is pushing": stop (only while moving), say why
+            if max(abs(v) for v in cmd) < g.cfg.still_cmd:
+                return cmd
+            why, blind = f"push_check_error:{type(e).__name__}", False
+        if blind:                                                           # walking with no odometry pose: not judged; say so (once per 5 s)
+            if now - self._push_blind_log >= 5.0:
+                self._push_blind_log = now
+                self._safe_log("push_guard_blind", {"reason": "no odometry pose"})
+        if why is None:
+            return cmd
+        g.reset()
+        self.pushed = {"t": now, "why": why, "cmd": [round(float(v), 3) for v in cmd]}
+        self.sup._inhibit(now)
+        if hasattr(self.controller, "brake_now"):
+            self.controller.brake_now(now)
+        self._safe_log("pushed_stop", self.pushed)
+        return (0.0, 0.0, 0.0)
 
     def _obstacle_stage(self, now: float, cmd: tuple, permit=None) -> tuple:
         if permit is not None and not self.obstacle.has_sensor and math.hypot(cmd[0], cmd[1]) > 0.0:

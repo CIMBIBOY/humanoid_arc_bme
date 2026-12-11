@@ -1,0 +1,85 @@
+diff --git a/humanoid_arc_bme/onboard/runtime/web/server.py b/humanoid_arc_bme/onboard/runtime/web/server.py
+index 8ab649c..c647e7f 100644
+--- a/humanoid_arc_bme/onboard/runtime/web/server.py
++++ b/humanoid_arc_bme/onboard/runtime/web/server.py
+@@ -43,6 +43,17 @@ AUTH_FAIL_PER_S = 5  # failed-auth requests per second per client IP
+ CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+ 
+ 
++def _finite(o):
++    """The same structure with every non-finite float replaced by None (JSON has no Infinity or NaN)."""
++    if isinstance(o, float):
++        return o if math.isfinite(o) else None
++    if isinstance(o, dict):
++        return {k: _finite(v) for k, v in o.items()}
++    if isinstance(o, (list, tuple)):
++        return [_finite(v) for v in o]
++    return o
++
++
+ def png_from_frame(fr, max_width: int = 320) -> bytes:
+     """CameraFrame (rgb8 / bgr8 / mono8) -> PNG bytes, downscaled by striding to <= max_width. Standard library only."""
+     ch = {"rgb8": 3, "bgr8": 3, "mono8": 1}.get(fr.encoding)
+@@ -144,7 +155,11 @@ class WebApp:
+             return 400, "application/json", json.dumps({"error": f"{type(e).__name__}: {e}"}).encode()
+ 
+     def _json(self, obj, code=200):
+-        return code, "application/json", json.dumps(obj, default=str).encode()
++        try:
++            body = json.dumps(obj, default=str, allow_nan=False)
++        except ValueError:                       # an infinity or NaN (obstacle stage: "nothing in range") is not JSON: a browser cannot parse it
++            body = json.dumps(_finite(obj), default=str, allow_nan=False)
++        return code, "application/json", body.encode()
+ 
+     def _route(self, method, path, query, p, client):
+         rt = self.rt
+diff --git a/humanoid_arc_bme/onboard/runtime/web/static/app.js b/humanoid_arc_bme/onboard/runtime/web/static/app.js
+index d018021..7d1b944 100644
+--- a/humanoid_arc_bme/onboard/runtime/web/static/app.js
++++ b/humanoid_arc_bme/onboard/runtime/web/static/app.js
+@@ -409,7 +409,7 @@
+     drawMap();
+   }
+   setInterval(pollScan, 500);
+-  const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : "clear");
++  const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : (scan && scan.stale ? "NO READING" : "clear"));
+   function showScanInfo() {
+     if (!scan || !scan.scan) { $("scaninfo").textContent = "no lidar scan yet"; return; }
+     const z = scan.zone, ob = status && status.obstacle;
+@@ -454,7 +454,7 @@
+       dot(g.used, "#ffffff", 9); dot(g.used, "#ff1f1f", 6);                          // the returns the reading is made of
+       const u = g.used[g.used.length - 1], w = W(u[0] / 100, u[1] / 100, u[2] / 100), a = W(0.2, 0, u[2] / 100), q = proj(w[0], w[1], w[2]);
+       line3([a, w], "#ff1f1f", 2, [4, 4]);
+-      if (q) { mctx.fillStyle = "#ffffff"; mctx.font = "bold 13px system-ui"; mctx.fillText(g.distance.toFixed(2) + " m", q[0] + 8, q[1] - 8); }
++      if (q && g.distance !== null && g.distance !== undefined) { mctx.fillStyle = "#ffffff"; mctx.font = "bold 13px system-ui"; mctx.fillText(g.distance.toFixed(2) + " m", q[0] + 8, q[1] - 8); }
+     }
+   }
+ 
+diff --git a/tests/onboard/test_web_json.py b/tests/onboard/test_web_json.py
+new file mode 100644
+index 0000000..0e0b6bd
+--- /dev/null
++++ b/tests/onboard/test_web_json.py
+@@ -0,0 +1,22 @@
++"""The page's JSON must parse in a browser: no Infinity / NaN (the obstacle stage reports "nothing in range" as an infinity)."""
++
++import json
++import math
++
++from humanoid_arc_bme.onboard.runtime.web.server import WebApp, _finite
++
++
++def _strict(b: bytes):
++    return json.loads(b, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
++
++
++def test_infinity_and_nan_become_null():
++    code, ctype, body = WebApp._json(object.__new__(WebApp), {"obstacle": {"distance": math.inf, "cap": -math.inf, "x": math.nan, "l": [1, math.inf]}, "ok": 1.5})
++    assert code == 200 and ctype == "application/json"
++    assert _strict(body) == {"obstacle": {"distance": None, "cap": None, "x": None, "l": [1, None]}, "ok": 1.5}
++
++
++def test_finite_data_is_unchanged():
++    d = {"a": [1, 2.5, None, "s"], "b": {"c": True}}
++    assert _finite(d) == d
++    assert _strict(WebApp._json(object.__new__(WebApp), d)[2]) == d

@@ -267,3 +267,61 @@ rn11 (no hold): 9/9, 17.7 s, closest 0.34 (median 0.49), speed p95 0.64, ripple 
 rn14 (lead 0.7): 9/9, 17.9 s, closest 0.34 (median 0.42), p95 0.50, ripple 4.7
 rn15 (lead 1.0): 9/9, 16.1 s, closest 0.28 (median 0.46), p95 0.50, ripple 4.7  -> rejected
 Sonnet review: teleop GO; click-to-go NO-GO because 0.55 fell back straight to 0.35 -> fixed (0.55, 0.45, 0.35) after rn14.
+
+## 2026-12-08: where the ~18 s per route goes (analysis of rn14 traces, no new run)
+Mean of 9 trials: 17.7 s. Straight line start-goal 3.53 m (counted reached at ~0.3 m: 9.3 s at 0.35 m/s). Smoothed walked path 3.8 m (10.9 s).
+Start until 10 cm moved: 2.7 s (command ramps ~0.2 m/s2 from 0; robot does not step below 0.3, reached at 1.5-2.6 s). Command below 0.3 later
+(turning/stops): 3.8 s, partly with some progress. Command >= 0.3: 11.3 s, real speed 0.34 m/s mean. Script: scratchpad timing.py (not kept).
+
+## 2026-12-08: faster starts and turns (rn16-rn19; G1_MESSAGE_HOLD=1, 0.35 m/s, ghost lidar, box1/drop/boxes x3)
+| run | change | reached | mean s | closest min/median m |
+|---|---|---|---|---|
+| rn14 | baseline (before clearance fallback fix) | 9/9 | 17.9 | 0.345/0.42 |
+| rn16 | walk_floor (never below v_min while tracking) | 9/9 | 15.5 | 0.31/0.44 |
+| rn17 | goal wz_max 0.45 -> 0.5 | 9/9 | 17.2 | 0.35/0.43 |
+| rn18 | start at 0.3 m/s (scratch copy rt2, not in robot patches) | 8/9 | 16.6 (reached only) | 0.31/0.42 |
+| rn19 | start at 0.3 + walk_floor | 7/9 | 17.7 (reached only) | 0.28/0.45 |
+All 6 'boxes' trials of rn18/19 reached y=1.7 at ~2.6 s headed 1.31-1.39 rad and were capped/blocked by the first box (0/9 'boxes' trials of
+rn14/16/17 were). 3 of them never recovered ("no way through after 15 replans", standing still). Sonnet review of the diff: GO (did not
+see this; its plant had no gait or planner). Start fix NOT adopted. Open: why replanning does not get the robot out once stopped there.
+
+## 2026-12-09: footprint guard with the Isaac camera and lidar (scripts/isaac/footprint_sim.py; fp1-fp6)
+A (standing, empty floor, 6 arm poses incl. hands low in front, waist turned): forward reading "nothing" in all 6 (5 s each), ~700 own points
+masked, floor never flagged. 44-51 cells 0.5-0.7 m BEHIND the robot at 1.2-1.3 m height, same in every pose (not identified).
+B (standing, box 10/15/20 cm put in front): read at 0.45-2.0 m true distance as 0.40-1.95 (about 5 cm below the true pelvis-to-face distance).
+Two readings at 2.5 m (15, 20 cm) were 0.7 m: probably memory after moving the box (not confirmed).
+C (walk 0.35 m/s toward a box 3 m ahead): invalid. The sim's lidar frames are 0.5 s apart and 0.5-0.9 s old when used. With the current joint
+angles the guard flagged the robot's own feet while walking (cells z 0.07-0.11 m under/beside the body) and stopped it at 0.0-0.22 m, box
+still 2.4-2.6 m away. With the joint angles of the frame time (--sync-joints) no such stop, but the guard then latched "pose jumped" at
+about 1.4-1.8 m from the box (slow frames, pose_jump_m 0.6). The turn-away question was not answered by a clean run: in fp4 the stage allowed
+a turn on the spot ("turn_only") with the reading at 0.49 m (turn clearance 0.45 m) and turned 55 degrees, then stayed blocked at 0.30 m.
+Needs: a sensor model with fresh frames, or the robot.
+
+### fp7-fp9 (2026-12-09): the same walk with the sensors at 10 Hz (--two-process: physics+deploy in their own process, frames 0.1 s old)
+fp7 (10 cm box 3 m ahead): walked 0.71 m (stop pose; first note said 0.8 m), then the guard stopped it (reading 0.0-0.08) with the box 2.2 m away and scene clearance 0.95 m; flagged cells
+7-9 cm high in a line 0.27-0.85 m to the right of the body. Cause not found (the scene has no sills or low objects there: rooms are carpet, door
+threshold 0.0).
+fp9 (empty floor, box moved away): walked 3.1 m (x 4.44 -> 7.54) at 0.35 m/s with the forward reading "nothing" until a real wall: no false
+stop. The commanded stop came at reading 0.43 (cap 0.25 at 0.61); the robot coasted on to reading 0.28 (about 0.15 m of coasting). The operator's
+turn on the spot was refused ("blocked", yaw change -0.2 deg, wz passed 0.0): the stage needs a reading >= turn_clearance_m 0.45 to allow a turn.
+=> THE DEAD END IS CONFIRMED with the robot's own stage and 10 Hz sensors: it stops closer than it may turn, and cannot rotate away (no rear sensor).
+=> 1 of 2 walks had an unexplained false stop. Both on the list for the robot (walking check 9).
+CORRECTION to fp9/fp7 above (2026-12-09): all Isaac footprint runs and the c2g/robot_nav sims that used the repo's nav stage ran the isaac6 ObstacleStage (679 lines, turn_clearance_m 0.45). The robot branch (friday-demo b8ddee0) has the OLD 139-line stage: pure turns always pass while the sensor is healthy, no turn clearance, no turn_only. The "dead end" is therefore an isaac6-stage property; on the robot a turn at any distance is allowed (contact risk instead: measured need 0.40-0.45 m for a turn in place). The robot_tree reconstruction used for rn14-rn19 also has the old stage (131 lines, no turn_clearance), so the start-fix failure was NOT the turn-clearance dead end in that harness: cause still unknown.
+
+### fp11 (2026-12-09): 10 cm box 3 m ahead, 10 Hz sensors, floor-plane fit ON (isaac6 stage). fp10 = same, invalid (robot fell at the start).
+Walked 2.4 m, no false stop; capped at reading 0.65, blocked at 0.49 (pelvis 0.60 m from the box face); the stage allowed the turn (turn_only, reading
+0.49 >= 0.45): turned 100 degrees; then walked 1.76 m on and past the box (closest pelvis-to-box 0.59 m, no contact, no fall). Fitted floor
+planes: CORRECTION 2026-12-10 (Opus review, checked in fp11.json): they reached the clamps (slope 0.0524 = 3 deg, offset 0.040 m) in 4 of 216 samples, not 'small'; a fit at a clamp on a flat floor can hide ~10-14 cm objects at 2 m; guard reasons seen also included 'pose jumped'. N=1 with the plane, N=1 without (fp7: false stop at x 5.0; fp9: none), so
+no claim that the plane fit removes the false stop. Plane fit off by default; not in any robot patch.
+
+## pu1-pu3: push test (someone moves the robot while it walks) and the push detector, 2026-12-10
+- Script `scripts/isaac/push_sim.py` (real SONIC deploy, one process, empty floor, walk 0.35 m/s; a force on the pelvis link from 6 s; truth pose/velocity at 20 Hz). Runs: push_b7 (no push), pn_l100/l40/l20 (left 100 N 0.5 s / 40 N 1 s / 20 N 1.5 s), pn_b60/f60/r60 (back / forward / right 60 N 1 s), pd_l40 (detector inside the runtime).
+- Invalid first runs (push_l100, push_l40, push_b60, push_f60, push_r60, push_l20): creating the pelvis force handle AFTER the robot stood moved it back to the scene spawn pose (x 1.26 y 0.99 yaw 1.57) so those runs started with a lurch. Fixed by creating it before the stand-up (pn_* runs start at 4.45, 1.2, yaw 0.03). Not used for conclusions. Also: two earlier script versions fell at start (push_base..push_base4; standalone controller loop), replaced by the session start used by footprint_sim.
+- Normal walk (N=1 clean baseline push_b7 + the 2.5-6 s part of 6 pn_ runs), largest values: 0.5 s window |side| 0.28 m/s, |turn| 0.37 rad/s, fwd 0.41..-0.04; 1.0 s: 0.13, 0.19, 0.39..0.06; 1.5 s: 0.07, 0.11, 0.37..0.14. The robot walks about 70 % of the commanded speed.
+- Force works: 100 N 0.5 s moved the robot 0.49 m sideways in 1 s (peak 1.5 m/s), no fall; 60 N back -0.44 m, 60 N forward +0.72 m, 60 N right 0.38 m, 40 N left 0.49 m, 20 N 1.5 s left 0.27 m. No run fell.
+- Detector (`onboard/nav/disturbance_guard.py`, windows 0.5/1.0/1.5 s, 2 s start grace) replayed on the logs: all 6 pushes detected 0.45-0.95 s after the push started (l100 0.45, l40 0.6, l20 0.95, b60 0.55, f60 0.95 as pushed_on, r60 0.85); no trip before any push.
+- In the runtime (pd_l40: runtime.push_guard on, pose from the simulator's localizer = truth): 40 N left push at 6 s; command zero ~0.7 s later (log: t=6.70; the first note said ~0.9 s); the robot stood still (speed 0, tilt ~2 deg) 4 s with the key still held; release 1.5 s; held again: walked again. No fall.
+- NOT tested: the robot's own odometry (DLIO) quality/latency; arcs and turning commands; other speeds; a person who holds the robot still (held_back rule only unit-tested); pushes during the first 2 s of a walk (grace); the sim truth pose is cleaner than a real one. N=1 per push type.
+- pu4 (pd3_l40, after the Sonnet review fixes: grace tied to a real stop of 0.5 s, back rule only at commands >= 0.3, pose age, exception path only while moving, skill permits not judged): same scenario as pd_l40 in the runtime: push at 6 s, command zero at 6.65 s (pushed_sideways +0.26 m/s), standing (speed 0, tilt 1.8) for 4 s with the key held, release 1.5 s, held again: walked again; no fall. Replay of all 7 logs after the fixes: 6/6 pushes detected, no trip on the clean walk. (pd2_l40 hung with no load/GPU use for 10 min and was killed: not used.) Review findings NOT fixed (coverage limits, in the docstring): held robot at commands 0.15-0.3, pure turns below ~0.4 rad/s, sideways/backward commands held still; pose stamp not checked on the robot (clock unknown).
+
+- pu5 (2026-12-10, Opus review of all local work; findings checked by replaying the guard over the Isaac click-to-go traces rn2-rn19, 125 trials, no pushes): the shipped guard falsely stopped 93 of 125 trials (rn14 8/9, rn16 2/9, rn17 7/9): turning that continues after the command drops (SONIC's facing reference leads the body) read as turned_by_hand (113 trips), tiny backward drift at the start as pushed_back (78), held_back right after the start grace (robot starts stepping 1.5-2.6 s late). Fixes: yaw and forward-on compared with the largest command of the window plus 1 s of history; backward limit 0.10 m/s; held-back only 5 s after the command started; a missing pose no longer restarts the start grace; only non-navigation skill permits are exempt. After the fixes: 43 of 125 trips overall, rn14 3/9, rn15 2/9, rn16 1/9, rn17 1/9, rn18 1/9, rn19 0/9 (mostly held_back); the 6 push logs are still all detected (0.45-0.95 s), clean walk quiet. Still NOT zero false stops in click-to-go, so patch 17 is OFF by default (G1_PUSH_GUARD=1 to turn on). Other corrections from that review: normal-walk maxima recomputed with the guard's own windows (0.5 s turn 0.47 rad/s, lowest forward +0.05, 1.5 s side 0.10); push logs 7 not 5; fast turn limit is ~1.7x normal, not 2x.
