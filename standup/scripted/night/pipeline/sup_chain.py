@@ -275,8 +275,8 @@ def main(out: dict) -> None:
     if not wait(lambda: state() in ("LYING", "SETTLE"), 120):
         raise RuntimeError(f"supervisor never reported LYING (state {state()})")
 
-    cycles = []
-    for k in range(args.cycles + 1):
+    cycles, n_ok = [], 0
+    for k in range(args.cycles + 3):                    # up to 2 failed get-ups do not use up a cycle
         c = {"k": k, "notes": []}
         cycles.append(c)
         out["cycles"] = cycles
@@ -292,7 +292,11 @@ def main(out: dict) -> None:
             wait(lambda: (S["st"] or {}).get("plan") is not None, 30)
         n0 = len(W["msgs"])
         t_req = sim.t
-        rep = request("getup", confirm_clear=True)
+        for _ in range(10):                             # a refusal while the last deploy is still being terminated: retry
+            rep = request("getup", confirm_clear=True)
+            if rep.get("ok") or "still runs" not in str(rep.get("error")):
+                break
+            wait(lambda: False, 3.0)
         c["getup_reply"] = rep
         if not rep.get("ok"):
             c["notes"].append("getup refused")
@@ -307,7 +311,8 @@ def main(out: dict) -> None:
         if state() != "SONIC" or t_son is None:
             c["notes"].append(f"no SONIC (state {state()})")
             c["events"] = (S["st"] or {}).get("events")
-            if state() == "FAULT":
+            out["getup_failures"] = out.get("getup_failures", 0) + 1
+            if state() == "FAULT" or out["getup_failures"] > 2:
                 break
             wait(lambda: state() in ("SETTLE", "LYING"), 60)
             continue
@@ -316,7 +321,8 @@ def main(out: dict) -> None:
         c["swap_pitch_gyro_peak"] = round(max(abs(x[3]) for x in win), 3) if win else None
         c["stood"] = bool(TR[-1][1] > 0.6 and TR[-1][2] < 30)
         c["status_sonic"] = {kk: S["st"][kk] for kk in ("sub_mode", "fall_guard", "sonic")}
-        if k == args.cycles:                             # the final get-up only
+        n_ok += 1
+        if n_ok > args.cycles:                           # the final get-up only
             break
         # walk ~1 m along the freest heading (deploy frame = the robot's yaw at SONIC's start), then idle and grab
         yaw0 = robot.truth()["yaw"]

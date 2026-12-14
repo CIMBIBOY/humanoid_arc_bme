@@ -172,11 +172,19 @@ def run(cfg: dict) -> int:
         f"{cfg.get('sonic_input_endpoint', DEFAULT_INPUT)}, facts {json.dumps(facts)}")
     dt, handled = sup_cfg.dt, 0
     next_t = time.monotonic()
+    loop = {"max_period_s": 0.0, "n_over_2dt": 0, "max_tick_s": 0.0, "prev": None}
     code = 0
     try:
         while True:
+            t0 = time.monotonic()
+            if loop["prev"] is not None:
+                per = t0 - loop["prev"]
+                loop["max_period_s"] = max(loop["max_period_s"], per)
+                loop["n_over_2dt"] += per > 2 * dt
+            loop["prev"] = t0
             server.poll(sup.handle)
             sup.tick()
+            loop["max_tick_s"] = max(loop["max_tick_s"], time.monotonic() - t0)
             if stop_req["n"] > handled:
                 handled = stop_req["n"]
                 sup.handle({"op": "stop"})
@@ -209,7 +217,8 @@ def run(cfg: dict) -> int:
                 time.sleep(0.05)
         elif sonic.alive():
             log(f"EXIT with SONIC writing: deploy pid {sonic.pid} LEFT RUNNING (it balances the robot); stop it with its own 'O'")
-        (run_dir / "summary.json").write_text(json.dumps({"counters": sup.counters, "unsafe_writes": sup.unsafe_writes, "state": sup.state,
+        (run_dir / "summary.json").write_text(json.dumps({"counters": sup.counters, "unsafe_writes": sup.unsafe_writes,
+                                                          "loop": {k: v for k, v in loop.items() if k != "prev"}, "state": sup.state,
                                                           "events": list(sup.events), "faults": list(sup.faults)}, default=str))
         for c in (server, gateway):
             c.close()
