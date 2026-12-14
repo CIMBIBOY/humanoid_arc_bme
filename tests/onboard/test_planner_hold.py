@@ -123,3 +123,25 @@ def test_a_steady_turn_changes_the_message_about_once_a_second():
         t[0] += 0.05
         h(1, 0.35, 0.01 * k, 0.0, 0.2)
     assert h.changes <= 11
+
+
+def test_command_clock_defaults_and_slot():
+    t = [100.0]
+    h = PlannerHold(clock=lambda: t[0], command_clock=True)
+    assert h.enabled and h.lead_s == 1.0 and h.lead_max == 0.5
+    sp, f, _r = h(1, 0.4, 0.0, 0.0, 0.8)
+    assert sp == 0.4 and abs(f - 0.5) < 1e-9                    # lead 1.0 s * 0.8 rad/s, capped at 0.5 rad
+    t[0] += 0.5
+    assert h(1, 0.45, 0.0, 0.0, 0.8)[0] == 0.4                  # an increase waits for the slot
+    assert h(1, 0.30, 0.0, 0.0, 0.8)[0] == 0.30                 # slowing goes out at once
+    t[0] += 1.1
+    assert h(1, 0.45, 0.0, 0.0, 0.8)[0] == 0.45                 # slot due
+
+
+def test_command_clock_off_by_default_and_env(monkeypatch):
+    monkeypatch.delenv("G1_MESSAGE_CLOCK", raising=False)
+    monkeypatch.delenv("G1_MESSAGE_HOLD", raising=False)
+    assert not PlannerHold().enabled
+    monkeypatch.setenv("G1_MESSAGE_CLOCK", "1")
+    h = PlannerHold()
+    assert h.enabled and h.command_clock and h.lead_s == 1.0

@@ -873,7 +873,7 @@ class GrootPlannerController(Controller):
             return old
 
     def status(self):
-        return {"message_hold": self.hold.enabled, "name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
+        return {"message_hold": self.hold.enabled, "message_clock": self.hold.command_clock, "name": self.name, "enabled": self.enabled, "sent": self.sent, "streaming": self._streaming,
                 "stand_hold": self._stand_hold, "stand_on_disarm": self.stand_on_disarm, "hold_reason": getattr(self, "_hold_reason", None),
                 "walk_mode": self.walk_mode, "min_walk_speed": self.min_walk_speed, "start_control": bool(self.start_control),
                 "walk_hysteresis": {"enabled": self.wh_enabled, "start_speed": self.wh_start, "continue_speed": self.wh_continue},
