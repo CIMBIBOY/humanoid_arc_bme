@@ -83,5 +83,5 @@ def test_colcon_build_into_tmp(tmp_path):
     assert (inst / "lib" / "g1_runtime_ros" / "g1_runtime_node").is_file()
     assert (inst / "share" / "g1_runtime_ros" / "config" / "g1_limits.yaml").is_file()
     assert (inst / "share" / "g1_runtime_ros" / "launch" / "g1_runtime.launch.py").is_file()
-    assert list(inst.rglob("humanoid_arc_bme/onboard/runtime/web/static/app.js"))
+    assert list(inst.rglob("humanoid_arc_bme/ui/static/app.js"))
     assert not list((ROOT / "deploy" / "ros2").rglob("*.egg-info"))  # the build does not write into the source tree

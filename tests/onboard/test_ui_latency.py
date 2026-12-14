@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-STATIC = ROOT / "humanoid_arc_bme" / "onboard" / "runtime" / "web" / "static"
+STATIC = ROOT / "humanoid_arc_bme" / "ui" / "static"            # the shared operator page
 sys.path.insert(0, str(Path(__file__).parent))
 
 JS = (STATIC / "app.js").read_text()

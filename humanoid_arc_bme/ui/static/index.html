@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G1 Operator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="nocaps">
+<!-- One page for the robot runtime's web server and the Isaac UI server. Elements with data-cap="a b" show only when the backend's
+     GET /api/capabilities lists one of those panels (no inline styles or scripts: the robot server's CSP allows only this origin's files). -->
+<header>
+  <div class="brand"><b id="brand">G1</b><span id="scene-name">connecting…</span></div>
+  <div class="chips">
+    <div class="chip" id="c-arm"><i></i><span>disarmed</span></div>
+    <div class="chip" id="c-beh" data-cap="behaviour" title="Behaviour supervisor: state and sub-mode"><i></i><span>behaviour</span></div>
+    <div class="chip" id="c-safe" data-cap="sim_state"><i></i><span>safety</span></div>
+    <div class="chip" id="c-task" data-cap="sim_state"><i></i><span>idle</span></div>
+    <div class="chip" id="c-pose" data-cap="sim_state"><i></i><span class="num">pose</span></div>
+    <div class="chip" id="c-rtf" data-cap="sim_state"><i></i><span class="num">–</span></div>
+    <div class="chip" id="c-ctl" data-cap="status" title="Active controller"><i></i><span>controller</span></div>
+    <div class="chip" id="c-loop" data-cap="status" title="Control loop rate and the age of the robot state"><i></i><span class="num">loop</span></div>
+    <div class="chip" id="c-hb" data-cap="status" title="Heartbeats the server receives"><i></i><span class="num">heartbeat</span></div>
+    <div class="chip" id="c-cmd" data-cap="status" title="Velocity command being sent"><i></i><span class="num">sending</span></div>
+    <div class="chip" id="c-link"><i></i><span>link</span></div>
+  </div>
+  <button id="stop" title="STOP (Esc, Space or R): zero command, controller safe state, disarm, latch; also sent to the behaviour supervisor">STOP</button>
+</header>
+
+<main>
+<div id="stage">
+  <!-- simulator: three.js view of the house and the robot -->
+  <canvas id="gl" data-cap="view3d" tabindex="0" aria-label="3D view of the robot and the house"></canvas>
+  <div id="loading" data-cap="view3d">Loading the house and the robot…</div>
+
+  <div class="overlay" id="tools" data-cap="view3d">
+    <div class="glass seg" id="toolseg">
+      <button data-tool="look" class="on" title="Drag to orbit, right-drag to pan, scroll to zoom">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/></svg>Look</button>
+      <button data-tool="goal" title="Click the floor: the robot walks there">
+        <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>Go to</button>
+      <button data-tool="path" title="Click the floor several times: the robot walks through every point">
+        <svg viewBox="0 0 24 24"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 17c5-1 3-9 10-10"/></svg>Path</button>
+      <button data-tool="door" data-cap="doors" title="Click a door to open or close it (simulation tool)">
+        <svg viewBox="0 0 24 24"><path d="M5 21V3h11v18"/><path d="M16 5l3 1v15h-3"/><circle cx="13" cy="12" r=".8"/></svg>Doors</button>
+      <button data-tool="navgoal" data-cap="navmap" title="Click where the robot can stand: it plans on the saved map and walks there after you press Go">
+        <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><path d="M9 9l2 2 4-4"/></svg>Go to (map)</button>
+      <button data-tool="navpose" data-cap="navmap" title="Tell the robot where it is on the saved map: click its position, drag toward its heading">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>Set pose</button>
+    </div>
+    <div class="glass" id="toolhint"></div>
+    <div class="glass" id="pathbar"><span class="hint num" id="pathcount">0 points</span>
+      <button class="btn small" id="pathundo">Undo</button><button class="btn small" id="pathclear">Clear</button><button class="btn small primary" id="pathsend">Send path</button></div>
+    <div class="glass" id="navbar">
+      <div id="navplan" class="hint"></div>
+      <div class="row"><button class="btn small primary" id="navgo">Go</button><button class="btn small" id="navcancel">Cancel</button><span class="hint num" id="navstate"></span></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="layers" data-cap="view3d">
+    <div class="glass seg">
+      <button data-layer="points" class="on">Camera depth</button>
+      <button data-layer="lidarScan" class="on">Lidar scan</button>
+      <button data-layer="lidar" class="on">Lidar map</button>
+      <button data-layer="belief" class="on">Estimated pose</button>
+      <button data-layer="trail" class="on">Trail</button>
+      <button data-layer="walls" class="on">Cut walls</button>
+      <button data-layer="ceiling">Ceiling</button>
+      <button data-layer="trav" data-cap="navmap" class="on" title="Where the planner may walk: green seen floor, grey floor never seen (allowed, costs more), yellow ramp, red refused">Traversable</button>
+      <button data-layer="gpath" data-cap="navmap" class="on">Planned route</button>
+      <button data-layer="gate" class="on" title="What the obstacle guard flagged: red = used for the reading, orange = obstacle cells (incl. remembered), grey = own body ignored, blue = scan; the box is the guard corridor">Safety gate</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="views" data-cap="view3d">
+    <div class="glass seg">
+      <button data-view="follow" class="on">Follow</button><button data-view="top">Top</button><button data-view="robot" title="Behind the robot, looking where it walks">Chase</button><button data-view="free">Free</button>
+    </div>
+  </div>
+
+  <div class="overlay glass" id="legend" data-cap="view3d">
+    <span><i class="lg-robot"></i>Robot (true pose)</span>
+    <span><i class="lg-belief"></i>Estimated pose</span>
+    <span><i class="lg-d435"></i>D435 depth</span>
+    <span><i class="lg-head"></i>Head depth</span>
+    <span><i class="lg-lidar"></i>Lidar</span>
+    <span><i class="lg-goal"></i>Goal / path</span>
+  </div>
+  <div class="glass" id="hover"></div>
+
+  <!-- robot: the lidar map (voxels, DLIO pose, trail), the live scan with the obstacle guard, the costmap; click places a goal -->
+  <canvas id="mapcv" data-cap="map2d" width="900" height="560" title="drag: orbit, wheel: zoom, click: place a goal on the floor"></canvas>
+  <div class="overlay" id="maptools" data-cap="map2d">
+    <div class="glass seg">
+      <label class="tog"><input type="checkbox" id="mapfollow" checked> Follow</label>
+      <button id="mapview3d" title="3D view from behind the robot">3D</button><button id="mapviewtop" title="Top-down view">Top</button>
+      <button id="mapzoomin">+</button><button id="mapzoomout">−</button>
+      <label class="tog" title="Draw the accumulated map points. Off = the map is still built and used for goals, only not drawn."><input type="checkbox" id="ptson"> Map points</label>
+      <label class="tog" data-cap="lidar3d" title="Live scan (1 Hz) and what the obstacle guard sees: its zone, the returns behind its reading"><input type="checkbox" id="scanon" checked> Live scan + guard</label>
+      <label class="tog" data-cap="costmap" title="2D costmap of the accumulated map (1 Hz, view only): red = occupied, dark red = not seen lately, amber = robot-width margin"><input type="checkbox" id="coston" checked> Costmap</label>
+    </div>
+    <div class="glass row" id="goalbar" data-cap="goto">
+      <span>Goal <b id="goaltxt">none</b></span>
+      <button class="btn small primary" id="goalsend" disabled>Send goal</button>
+      <button class="btn small" id="goalcancel" disabled>Cancel goal</button>
+      <span id="goalmsg" class="msg"></span>
+      <span id="goalstate" class="hint"></span>
+    </div>
+    <div class="glass hint" id="mapinfo"></div>
+    <div class="glass hint" id="scaninfo" data-cap="lidar3d"></div>
+  </div>
+
+  <div class="overlay glass" id="pip" data-cap="cameras"><img id="pip-img" alt="camera picture"><div class="cap"><span id="pip-name">camera</span><button class="btn small" id="pip-cycle">Next</button></div></div>
+</div>
+
+<aside>
+  <div class="tabs">
+    <button class="tab on" data-pane="drive">Drive</button><button class="tab" data-pane="behave" data-cap="behaviour">Behaviour</button><button class="tab" data-pane="tell" data-cap="tell">Tell</button><button class="tab" data-pane="see" data-cap="cameras">See</button><button class="tab" data-pane="map" data-cap="map2d">Map</button><button class="tab" data-pane="world" data-cap="doors">World</button><button class="tab" data-pane="tests" data-cap="faults">Tests</button><button class="tab" data-pane="system" data-cap="events resources plots logs">System</button>
+  </div>
+
+  <!-- ============================================================== Drive -->
+  <div class="pane on" id="p-drive">
+    <div class="card" id="armcard">
+      <h3>Power</h3>
+      <div class="row" data-cap="controller"><span class="hint">Controller</span><select id="ctlsel" class="grow"></select></div>
+      <div class="row gap-top"><button class="btn primary" id="arm">Arm</button><button class="btn" id="disarm">Disarm</button><span class="grow"></span>
+        <button class="btn" id="resetstop" data-cap="reset_stop" title="Clear a latched STOP (the robot stays disarmed)">Reset STOP</button>
+        <button class="btn" id="reset" data-cap="scenario_reset" title="Put the robot back at its start pose and restart the controller">Reset robot</button>
+        <button class="btn danger" id="damp" data-cap="damp" title="Vendor damping: the robot goes limp. Only with the robot supported.">Damp</button></div>
+      <div class="msg" id="armmsg">Disarmed. Nothing moves until you arm.</div>
+      <div class="msg cw" id="standmsg" data-cap="status"></div>
+      <details id="pfbox" data-cap="preflight"><summary>Preflight <span id="pfsum"></span></summary><ul id="preflight" class="checks"></ul></details>
+      <button id="hold" title="Hold to run: the robot moves only while this is pressed">HOLD TO RUN</button>
+      <label class="check" data-cap="sim_state"><input type="checkbox" id="latch"> Keep running without holding. STOP, Esc and Space still stop the robot.</label>
+    </div>
+
+    <div class="card" id="drivecard">
+      <h3>Drive</h3>
+      <div class="seg modetabs" id="modetabs" data-cap="drive_modes">
+        <button data-mode="teleop" class="on">Joystick</button><button data-mode="curvature">Path (curvature)</button><button data-mode="waypoints">Waypoints</button><button data-mode="ros">ROS cmd_vel</button>
+      </div>
+      <div id="pane-teleop" class="dpane">
+        <canvas id="pad" width="220" height="220" title="HOLD TO RUN: press and drag: up = forward, left/right = turn; keys W/S forward, Q/E turn, A/D sideways (held); R, Space or Esc = STOP"></canvas>
+        <div class="pad" id="keypad">
+          <button data-k="q">↶<span class="k">Q</span></button><button data-k="w">▲<span class="k">W</span></button><button data-k="e">↷<span class="k">E</span></button>
+          <button data-k="a">◀<span class="k">A</span></button><button data-k="s">▼<span class="k">S</span></button><button data-k="d">▶<span class="k">D</span></button>
+        </div>
+        <div class="hint center gap-top">Hold the pad, a button or a key to move. Releasing commands zero.</div>
+        <div class="sliders">
+          <div class="row"><span class="slabel">Speed scale</span><input type="range" id="spd" min="10" max="100" step="5" value="100" class="grow"><span class="num sval" id="spdv"></span></div>
+          <div class="msg cw" id="spdwarn"></div>
+          <div class="row"><span class="slabel">Turn scale</span><input type="range" id="trn" min="10" max="100" step="5" value="100" class="grow"><span class="num sval" id="trnv"></span></div>
+          <div class="hint">100 % = the limits file's maximum (forward, sideways, turn). SONIC does not step below about 0.3 m/s.</div>
+          <div class="hint" data-cap="status">Envelope (config/g1_limits.yaml, S1-narrowed): <span id="envelope">-</span></div>
+        </div>
+      </div>
+      <div id="pane-curvature" class="dpane" hidden>
+        <label>speed v (m/s) <input id="cv" type="range" min="-100" max="100" value="0"> <span id="cvval">0</span></label>
+        <label>curvature kappa (1/m, left +) <input id="ck" type="range" min="-200" max="200" value="0"> <span id="ckval">0</span></label>
+        <p class="hint">vx = v, wz = v * kappa. If the yaw rate would exceed the envelope, the speed drops and the curvature is kept.
+          The sliders only shape the path: the robot moves only while HOLD TO RUN (or the G key) is pressed.</p>
+      </div>
+      <div id="pane-waypoints" class="dpane" hidden>
+        <p id="navinfo" class="hint"></p>
+        <textarea id="wps" rows="5" placeholder="x y per line, metres, relative to the robot when the path starts (x forward, y left)"></textarea>
+        <button class="btn small gap-top" id="wpsend">Send waypoints</button>
+        <p class="hint">No hold-to-run in this mode: the robot follows the path or the goal until it ends. STOP, Space or Esc stop it.</p>
+      </div>
+      <div id="pane-ros" class="dpane" hidden>
+        <p class="hint">Uses the latest /cmd_vel from the ROS 2 wrapper (zero if older than 0.5 s) and runs the tasks of the Tell tab. The heartbeat from this page is still the deadman.</p>
+      </div>
+    </div>
+
+    <div class="card" id="walkcard" data-cap="walk_settings">
+      <h3>Walking (SONIC)</h3>
+      <div class="row"><span class="hint">SONIC mode</span><select id="wmode" class="grow"></select></div>
+      <p id="wwarn" class="msg cw"></p>
+      <label id="wheightrow" hidden>posture height <input id="wheight" type="range" min="0.2" max="0.8" step="0.05"> <span id="wheightval">-</span></label>
+      <p class="hint">Joystick driving only. Choose it after ARM: arm, disarm, STOP or leaving this tab go back to slow walk. Anything else needs a typed confirmation; only slow walk has been run on this robot.</p>
+      <p id="wnow" class="hint"></p>
+      <p id="wmsg" class="msg"></p>
+      <p class="hint"><b>Hold to run.</b> The robot moves only while you press the pad or hold a drive key
+        (W/S forward-back, Q/E turn, A/D sideways). <b>R</b>, Space or Esc = STOP. Releasing commands zero (the robot stands, still armed). After ARM,
+        release every input once before the first move (a key held across arming is ignored).
+        Leaving this tab or losing the link stops the heartbeat: the robot disarms after the deadman timeout.</p>
+    </div>
+
+    <div class="card" data-cap="safety_gate">
+      <h3>Safety gate <span class="tag" id="gatesrc"></span></h3>
+      <dl class="kv" id="gatekv"></dl>
+      <div class="row gap-top"><button class="btn small" id="gateclear" title="Release the stage's obstacle memory. Only while standing (release every key first)">Clear obstacle memory</button><span class="hint" id="gatemsg"></span></div>
+    </div>
+
+    <div class="card" id="lowcmd" data-cap="release_vendor" hidden>
+      <h3>Low-level path (policy controller on the robot)</h3>
+      <p class="hint">HOLD STEP. Releasing the vendor motion mode means the vendor controller stops balancing: the robot must hang in the gantry.
+        Type <b>RELEASE VENDOR MODE</b>.</p>
+      <div class="row"><input id="reltext" class="grow" autocomplete="off" spellcheck="false"><button class="btn danger" id="relbtn">Release</button></div>
+    </div>
+
+    <div class="card">
+      <h3>Robot</h3>
+      <dl class="kv" id="robotkv"></dl>
+      <div class="msg cw" id="warn"></div>
+      <details data-cap="robot_json"><summary>Raw state</summary><pre id="robot">-</pre></details>
+    </div>
+  </div>
+
+  <!-- ============================================================== Behaviour (supervisor, docs/behaviour_chain.md section 4) -->
+  <div class="pane" id="p-behave">
+    <div class="card">
+      <h3>Behaviour supervisor <span class="tag" id="bh-src"></span></h3>
+      <div class="msg bad" id="bh-down" hidden></div>
+      <dl class="kv" id="bh-kv"></dl>
+      <div class="progress" title="Get-up plan progress"><i id="bh-prog"></i></div>
+    </div>
+    <div class="card">
+      <h3>Commands</h3>
+      <label class="check"><input type="checkbox" id="bh-clear"> <span><b>The area is clear:</b> nobody and nothing within 2 m of the robot. (Expires after 15 s.)</span></label>
+      <div class="row gap-top"><button class="btn primary" id="bh-getup" disabled title="Start the get-up plan for the landed pose (only from LYING or SETTLE)">Get up</button>
+        <button class="btn stopbtn" id="bh-stop" title="Operator STOP: the robot STOP of this page, also to the supervisor (no token needed)">Stop</button>
+        <button class="btn danger" id="bh-damp" title="The supervisor damps the motors: the robot goes limp">Damp</button></div>
+      <label class="check"><input type="checkbox" id="bh-auto"> Automatic get-up after a fall (off by default: it skips the clear-area confirmation)</label>
+      <div class="msg" id="bh-msg"></div>
+    </div>
+    <div class="card"><h3>Last events</h3><ul class="events" id="bh-events"></ul></div>
+  </div>
+
+  <!-- ============================================================== Tell -->
+  <div class="pane" id="p-tell">
+    <div class="card">
+      <h3>Say a command</h3>
+      <div class="row"><input id="sentence" placeholder="go forward 1 meters" autocomplete="off"><button class="btn primary" id="send">Send</button></div>
+      <div class="chiprow gap-top" id="chips"></div>
+      <div class="row gap-top" data-cap="parser"><span class="hint">Understanding</span><span class="grow"></span>
+        <select id="parser"><option value="grammar">Grammar only</option><option value="jev">Grammar + Jev (fake)</option><option value="jev_outage">Grammar + Jev outage</option></select></div>
+      <div class="hint" id="parsersrc" data-cap="parser"></div>
+      <div class="msg" id="taskmsg" data-cap="say"></div>
+    </div>
+    <div id="log"></div>
+    <div class="hint" id="tellhint"></div>
+  </div>
+
+  <!-- ============================================================== See -->
+  <div class="pane" id="p-see">
+    <div class="grid2" data-cap="sim_state">
+      <div class="cam"><img id="i-d435_rgb" alt=""><div class="cap"><span>D435 colour</span></div></div>
+      <div class="cam"><img id="i-d435_depth" alt=""><div class="cap"><span>D435 depth</span><span class="num" id="g-d435"></span></div></div>
+      <div class="cam"><img id="i-head_rgb" alt=""><div class="cap"><span>Head colour</span></div></div>
+      <div class="cam"><img id="i-head_depth" alt=""><div class="cap"><span>Head depth</span><span class="num" id="g-head"></span></div></div>
+    </div>
+    <div class="grad" id="depthgrad" data-cap="sim_state"></div>
+    <div class="hint" data-cap="sim_state">Depth colour: near (light) to far (dark). Grey has no depth.</div>
+    <div class="list" id="cams" data-cap="status"></div>
+    <div class="hint" id="nocams" data-cap="status"></div>
+    <div class="card" data-cap="detector">
+      <h3>Detector <span class="tag" id="detname"></span></h3>
+      <div class="cam"><img id="i-d435_sem" alt=""></div>
+      <div class="hint gap-top" id="detlist"></div>
+    </div>
+    <div class="card" data-cap="sim_state"><h3>What the robot knows</h3><div id="scenelist" class="hint"></div></div>
+  </div>
+
+  <!-- ============================================================== Map (robot) -->
+  <div class="pane" id="p-map">
+    <div class="card">
+      <h3>Click to go</h3>
+      <p class="hint">Click the map to place a goal, then <b>Send goal</b> (bar above the map). The robot needs ARM; then it follows the route on its own
+        (the drive mode switches to Waypoints). STOP, Space or Esc stop it. Orbit with the mouse; colour = height above the floor's base.</p>
+      <div id="navspeedrow">
+        <div class="row"><span class="slabel">Speed</span><input id="wspeed" type="range" step="0.01" class="grow"><span id="wspeedval" class="num sval">-</span></div>
+        <div class="row"><span class="slabel">Turn rate</span><input id="wturn" type="range" step="0.05" class="grow"><span id="wturnval" class="num sval">-</span></div>
+        <label class="check" title="Never ask for less than 0.3 m/s in a turn: the robot does not step below that and would stand. Tested in simulation only."><input type="checkbox" id="wfloor"> Keep walking through turns</label>
+        <div class="hint">Click-to-go only (always slow walk); applies to the next goal.</div>
+        <div id="navmsg" class="msg"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Map and obstacle memory</h3>
+      <div class="row">
+        <button class="btn small" id="mapclear" data-cap="map_clear" title="Forget the accumulated lidar voxels and the trail">Clear map</button>
+        <button class="btn small" id="clrmem" title="Forget the obstacles the guard remembers (low objects under the sensors). Only while standing, after you have SEEN the way is clear.">Clear obstacle memory</button>
+      </div>
+      <div class="msg" id="mapmsg"></div>
+    </div>
+  </div>
+
+  <!-- ============================================================== World (sim) -->
+  <div class="pane" id="p-world">
+    <div class="card">
+      <h3>Doors <span class="tag sim">simulation tool</span></h3>
+      <div class="list" id="doorlist"></div>
+      <div class="hint gap-top">This moves the door directly in the simulator, like a person would. The robot has no door-opening skill yet.</div>
+    </div>
+    <div class="card">
+      <h3>Grasping</h3>
+      <div class="hint">This house has no objects to pick up yet (walls, doors and windows only). Grasping comes with the scene library.</div>
+    </div>
+    <div class="card" data-cap="standins">
+      <h3>What is real here</h3>
+      <dl class="kv" id="standins"></dl>
+    </div>
+  </div>
+
+  <!-- ============================================================== Tests (sim) -->
+  <div class="pane" id="p-tests">
+    <div class="card">
+      <h3>Fault injection</h3>
+      <div class="list" id="faults"></div>
+      <div class="hint gap-top">Switch a fault on while the robot walks: it must reach a safe stop.</div>
+    </div>
+  </div>
+
+  <!-- ============================================================== System (robot) -->
+  <div class="pane" id="p-system">
+    <div class="card" id="rescard" data-cap="resources">
+      <h3>Resources</h3>
+      <pre id="resbox">-</pre>
+      <div id="cpubars"></div>
+      <p id="resnote" class="hint"></p>
+    </div>
+    <div class="card" data-cap="plots">
+      <h3>Plots (60 s)</h3>
+      <canvas id="plotv" width="560" height="140"></canvas>
+      <canvas id="plots" width="560" height="140"></canvas>
+      <p class="legend"><i class="l1"></i>vx target <i class="l2"></i>vx sent <i class="l3"></i>wz sent <i class="l4"></i>gyro z
+        | <i class="l5"></i>state age ms <i class="l6"></i>tilt deg <i class="l7"></i>loop Hz/10</p>
+    </div>
+    <div class="card" data-cap="events"><h3>Events</h3><ul id="events" class="events"></ul></div>
+    <div class="card" data-cap="logs"><h3>Logs</h3><ul id="logs"></ul></div>
+  </div>
+</aside>
+</main>
+
+<div id="toast"></div>
+<div id="hbwarn"></div>
+<div id="conn"><div><b>Connection lost</b><span class="hint" id="conntext">Without heartbeats the robot stops by itself. Retrying…</span></div></div>
+<div id="tokencard" class="modal" hidden><div class="card">
+  <h3>Token</h3>
+  <p class="hint" id="tokenwhy">Paste the token the server printed (or open the printed address that ends in <code>#token=…</code>).</p>
+  <div class="row"><input id="tokenin" type="password" autocomplete="off" placeholder="token" class="grow"><button class="btn primary" id="tokenset">Use</button></div>
+</div></div>
+<div id="ask" class="modal" hidden><div class="card">
+  <div id="ask-text"></div>
+  <input id="ask-input" autocomplete="off" spellcheck="false" hidden>
+  <div class="row gap-top"><span class="grow"></span><button class="btn" id="ask-no">Cancel</button><button class="btn primary" id="ask-ok">Confirm</button></div>
+</div></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

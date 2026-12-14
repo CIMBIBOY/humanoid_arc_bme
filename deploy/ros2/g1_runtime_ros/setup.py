@@ -11,8 +11,8 @@ PKG = "g1_runtime_ros"
 setup(
     name=PKG,
     version="0.2.0",
-    packages=[PKG, "humanoid_arc_bme", "humanoid_arc_bme.onboard", "humanoid_arc_bme.onboard.runtime", "humanoid_arc_bme.onboard.runtime.io", "humanoid_arc_bme.onboard.runtime.web", "humanoid_arc_bme.onboard.api", "humanoid_arc_bme.onboard.nav", "humanoid_arc_bme.onboard.deploy"],
-    package_data={"humanoid_arc_bme.onboard.runtime.web": ["static/*"], "humanoid_arc_bme.onboard.deploy": ["*.sh"]},
+    packages=[PKG, "humanoid_arc_bme", "humanoid_arc_bme.onboard", "humanoid_arc_bme.onboard.runtime", "humanoid_arc_bme.onboard.runtime.io", "humanoid_arc_bme.onboard.runtime.web", "humanoid_arc_bme.onboard.api", "humanoid_arc_bme.onboard.nav", "humanoid_arc_bme.onboard.deploy", "humanoid_arc_bme.ui", "humanoid_arc_bme.behaviour"],
+    package_data={"humanoid_arc_bme.ui": ["static/*"], "humanoid_arc_bme.onboard.deploy": ["*.sh"]},
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + PKG]),
         ("share/" + PKG, ["package.xml"]),
