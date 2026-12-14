@@ -361,8 +361,8 @@ class GrootPlannerController(Controller):
             if self._steady is not None and self.walk_mode in (1, 2):     # no hand fields: the planner keeps the hands
                 return {"upper_body_position": to_deploy_order(self._steady, self.upper_body_order)}
             return {}
-        return {"upper_body_position": to_deploy_order(ub["body"], self.upper_body_order), "left_hand_joints": ub["left"],
-                "right_hand_joints": ub["right"]}
+        hands = {f"{side}_hand_joints": ub[side] for side in ("left", "right") if side in ub}
+        return {"upper_body_position": to_deploy_order(ub["body"], self.upper_body_order), **hands}
 
     SQUAT_MODES = (4, 5, 6)                 # IDEL_SQUAT, IDEL_KNEEL_TWO_LEGS, IDEL_KNEEL (deploy localmotion_kplanner.hpp)
     posture_height_range = (0.35, 0.80)     # m, GUESS; the deploy clamps squat heights at >= 0.2
@@ -572,6 +572,8 @@ class GrootPlannerController(Controller):
             raise RuntimeError("arm commands need S1 joint limits: construct the controller with limits=")
         goal = {}
         for key, vals, n in (("body", body, 17), ("left", left_hand, 7), ("right", right_hand, 7)):
+            if vals is None and key != "body":          # no hands fitted: send no hand fields
+                continue
             v = [float(x) for x in vals]
             if len(v) != n or not all(math.isfinite(x) for x in v):
                 raise ValueError(f"{key}: expected {n} finite values")
@@ -611,6 +613,8 @@ class GrootPlannerController(Controller):
         measured = dict(zip(state.joint_names, state.joint_pos)) if state is not None else {}
         out = {}
         for key, jn in names.items():
+            if key not in goal:
+                continue
             prev = self._ub[key] if self._ub is not None else [measured.get(n) for n in jn]
             if any(p is None for p in prev):
                 raise ValueError(f"state does not report every {key} joint; refusing to move it")

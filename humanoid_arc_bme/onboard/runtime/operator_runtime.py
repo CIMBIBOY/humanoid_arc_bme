@@ -371,6 +371,48 @@ class OperatorRuntime:
             self.lim = self.sup.lim = want
             self._safe_log("forward_limit", {"vx_max": want.vx_max, "walk_mode": mode})
 
+    def say(self, p: dict) -> dict:
+        """POST /api/say {"text": "bring me the cup"}: one sentence to the task stack. {} asks for the task's state."""
+        auto = getattr(self, "autonomy", None)
+        if auto is None:
+            return {"ok": False, "reason": "no task system (start with G1_FETCH=1)"}
+        text = str(p.get("text") or "").strip()[:200]
+        if not text:
+            st = getattr(auto.stack.executor, "status", None)
+            st = st() if callable(st) else st
+        elif text.lower() in ("what do you see", "status"):
+            message = auto.look()
+            self._safe_log("say", {"text": text, "message": message})
+            return {"ok": True, "state": "", "phase": "", "message": message}
+        else:
+            if not self.sup.armed and text.lower() != "stop":
+                return {"ok": False, "reason": "ARM first"}
+            import dataclasses
+
+            from humanoid_arc_bme.onboard.command.types import Fetch, Move, Pick
+            cmd = auto.stack.parser.parse(text)
+            if isinstance(cmd, (Move, Pick, Fetch)):
+                if not p.get("accept"):                      # the gateway's Confirm: walking at SONIC's minimum speed is the operator's call
+                    more = " After the pick it steps straight back, without seeing low things behind it." if isinstance(cmd, Fetch) else ""
+                    return {"ok": False, "reason": "not confirmed", "confirm": f"'{text}': the robot may walk at 0.30 m/s for this task "
+                            f"only, then reach with its arm. It keeps going without a button held: STOP (Space) stops it.{more}"}
+                st = auto.do(dataclasses.replace(cmd, relax=True))
+            else:
+                st = auto.say(text)
+            if st is None:
+                return {"ok": False, "reason": "no camera picture or robot state yet"}
+            self._safe_log("say", {"text": text, "state": st.state, "message": st.message})
+        if st is None:
+            return {"ok": True, "state": "idle", "phase": "", "message": ""}
+        return {"ok": True, "state": st.state, "phase": st.phase, "message": st.message}
+
+    def set_grabbing(self, on: bool) -> None:
+        """From the task loop, every tick. True keeps the obstacle stage off for 0.3 s: a stalled or dead task loop turns it on again."""
+        was = self.clock() <= getattr(self, "_grab_until", -math.inf)
+        self._grab_until = self.clock() + 0.3 if on else -math.inf
+        if on != was:
+            self._safe_log("grab_guards", {"off": bool(on)})
+
     def walk_settings(self) -> dict:
         from . import path_follow, sonic_modes
 
@@ -766,7 +808,10 @@ class OperatorRuntime:
             for e in events:
                 self._log_event("s1_" + e.rule, {"subject": e.subject, "requested": e.requested, "applied": e.applied})
             cmd = (base.vx, base.vy, base.wz)
-            cmd = self._obstacle_stage(now, cmd, permit)  # tightening only; a stop is an explicit zero step (streaming continues)
+            if self.mode == "ros" and now <= getattr(self, "_grab_until", -math.inf):
+                self.obstacle_info = {"reason": "off_grabbing"}                    # operator 2026-12-14: no guard while grabbing
+            else:
+                cmd = self._obstacle_stage(now, cmd, permit)  # tightening only; a stop is an explicit zero step (streaming continues)
             cmd = self._push_stop(now, cmd, permit)
             self.last_cmd = cmd
             info = self.controller.step(now, self.dt, self.state, cmd)

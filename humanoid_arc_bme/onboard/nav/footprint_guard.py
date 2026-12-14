@@ -612,6 +612,7 @@ class DepthPoints:
         from ..pipeline.perception.sensing import depth_to_points
 
         f = self.source.latest()
+        self.raw = f                              # (rgb, depth): the task stack's camera when the guard owns the device
         if isinstance(f, tuple):                 # sensors/hub camera: (rgb, depth)
             f = f[1]
         if f is not None and (self._frame is None or f.stamp != self._frame.stamp):

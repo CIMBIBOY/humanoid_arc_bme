@@ -152,7 +152,8 @@ def build_stack(cfg: dict, semantics=None, arm=None, door=None) -> RobotStack:
                                            "path_start_turn_rad_wide", "path_swap_max_err_rad", "path_swap_max_dist_m") if ex.get(k) is not None},
                               **({"path_diagonal": bool(ex["path_diagonal"])} if "path_diagonal" in ex else {}),
                               **({"avoid_enabled": bool(ex["avoid_enabled"])} if "avoid_enabled" in ex else {}),
-                              pick_skill=str(ex.get("pick_skill", "arm_task")))
+                              pick_skill="pick_object",   # the only pick on the robot (operator 2026-12-14)
+                              **({"reach_z_range": tuple(float(v) for v in ex["reach_z_range"])} if "reach_z_range" in ex else {}))
     if semantics is None and not cfg.get("detector", {}).get("enabled", True):
         from humanoid_arc_bme.onboard.pipeline.stubs import NullSemantics
 

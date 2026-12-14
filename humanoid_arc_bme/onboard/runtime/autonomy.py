@@ -29,6 +29,7 @@ class AutonomyLoop:
         self.lock = threading.Lock()          # shared with the command gateway: held while the stack steps
         self.latest = None                    # newest SensorFrame (for the gateway; read without the lock)
         self._armed_before = False
+        self._stepped = None
         self._last_stop_logged = None
         self.last_error = ""
         self._stop = threading.Event()
@@ -41,6 +42,33 @@ class AutonomyLoop:
             return None
         with self.lock:
             return self.stack.say(text, f)
+
+    def do(self, cmd):
+        """Submit an already parsed command (the page's confirmed Move / Pick / Fetch). Needs a fresh frame."""
+        f = self.hub.frame(self.clock(), self.rt.state)
+        if f is None:
+            return None
+        with self.lock:
+            return self.stack.command(cmd, f)
+
+    def look(self) -> str:
+        """"What do you see": the objects in the newest picture with their distance, or why there are none to report."""
+        f = self.hub.frame(self.clock(), self.rt.state)
+        if f is None:
+            return "no depth picture or robot state yet"
+        if f.rgb is None:
+            return "no colour picture from the camera"
+        with self.lock:
+            self.stack.say("what do you see", f)                       # perceives the newest picture, moves nothing
+            scene = self.stack.scene(f.stamp)
+        error = getattr(self.stack.semantics, "last_error", None)
+        if error:
+            return f"detector fault: {error}"
+        if not scene:
+            return "I see nothing I know (cup, bottle, bowl)"
+        return "I see: " + ", ".join(f"{'' if o.color in ('', 'unknown') else o.color + ' '}{o.label} {o.range_m:.1f} m "
+                                     f"{'left' if o.position_body[1] > 0 else 'right'} {abs(o.position_body[1]):.1f}, {o.position_body[2] * 100:.0f} cm high"
+                                     for o in scene)
 
     def tick(self) -> None:
         """One cycle. Never raises: a fault cancels the task and zeroes the external command."""
@@ -81,6 +109,7 @@ class AutonomyLoop:
                 self._push(ZERO)
                 return
             with self.lock:
+                self._unlatch_stamp(frame.stamp)
                 out = self.stack.step(frame, dt)
                 permit = getattr(getattr(self.stack, "executor", None), "permit", None)
                 sd = getattr(self.stack, "stop_detail", None)
@@ -105,13 +134,17 @@ class AutonomyLoop:
                 self.rt.set_skill_permit(permit)                # None when no confirmed skill task runs: the global envelope
             if getattr(out, "brake", False) and hasattr(self.rt, "brake"):
                 self.rt.brake()                                 # arrival: IDLE at once, no speed ramp (SONIC stops fastest from IDLE)
+            grab = getattr(self.stack, "grabbing", None)
+            grab = bool(grab()) if grab is not None else False
+            if hasattr(self.rt, "set_grabbing"):
+                self.rt.set_grabbing(grab)                      # the runtime's obstacle stage stands aside (expires by itself)
             self._push(out.base)
             ctrl = self.ctrl if self.ctrl is not None else getattr(self.rt, "controller", None)
             if ctrl is not None and hasattr(ctrl, "set_posture"):
                 ctrl.set_posture(getattr(out, "posture", None))
             if ctrl is not None and hasattr(ctrl, "set_upper_body"):
                 if out.arm is not None:
-                    ctrl.set_upper_body(out.arm.body, out.arm.left, out.arm.right)
+                    self._arm(ctrl, out.arm)
                 else:
                     ctrl.release_upper_body()
         except Exception as exc:  # noqa: BLE001
@@ -125,9 +158,28 @@ class AutonomyLoop:
                     self.rt.set_skill_permit(None)
                 ctrl = self.ctrl if self.ctrl is not None else getattr(self.rt, "controller", None)
                 if arm is not None and ctrl is not None and hasattr(ctrl, "set_upper_body"):
-                    ctrl.set_upper_body(arm.body, arm.left, arm.right)   # e.g. a stopped door task: hand open, arm held
+                    self._arm(ctrl, arm)   # e.g. a stopped door task: hand open, arm held
             except Exception:  # noqa: BLE001
                 pass
+
+    def _unlatch_stamp(self, stamp: float) -> None:
+        """A pause of over 1 s between two steps latches the runner's `bad_stamp` stop until a reset (on the robot the CPU does
+        pause; in the sim the clock waits). Operator 2026-12-14: a gate with nothing flagged must clear: start perception again."""
+        runner = getattr(self.stack, "runner", None)
+        gap = None if self._stepped is None else stamp - self._stepped
+        self._stepped = stamp
+        if getattr(runner, "_stamp_fault", False) and hasattr(self.stack, "reset_perception"):
+            self.stack.reset_perception()
+            if hasattr(self.rt, "_safe_log"):
+                self.rt._safe_log("stamp_latch_reset", {"last_gap_s": None if gap is None else round(gap, 2)})
+
+    def _arm(self, ctrl, arm) -> None:
+        hands = getattr(self.hub, "hands", None)
+        if hasattr(hands, "command"):                  # no hands fitted: the stand-in takes the hand command, none is sent
+            hands.command(arm.left, arm.right)
+            ctrl.set_upper_body(arm.body, None, None)
+        else:
+            ctrl.set_upper_body(arm.body, arm.left, arm.right)
 
     def _push(self, cmd) -> None:
         if getattr(self.rt, "mode", None) == "ros":

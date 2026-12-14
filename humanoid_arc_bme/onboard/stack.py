@@ -144,12 +144,16 @@ class RobotStack:
             return None
         return (e.pose.position[0], e.pose.position[1], e.pose.yaw())
 
+    def grabbing(self) -> bool:
+        fn = getattr(self.executor, "grabbing", None)
+        return bool(fn()) if fn is not None else False
+
     def _obs(self, f: SensorFrame) -> TaskObservation:
         # a stop that still lets the robot turn (runner reason turn_only) does not block an in-place TURN phase (c2g_sonic_m3: the stop of a
         # wall ahead while turning away from it counted as 'blocked'); a go/approach phase is still blocked by it
         turning_ok = "turn_only" in self._reasons and getattr(self.executor, "_phase", "") == "turn"
         return TaskObservation(f.stamp, self._xyyaw(f), self._fresh_scene(f.stamp), f.joints, f.base_speed,
-                               self._safety == "stop" and not turning_ok, f.safe, tuple(self._cands),
+                               self._safety == "stop" and not turning_ok and not self.grabbing(), f.safe, tuple(self._cands),
                                f.head_depth if f.head_depth is not None else f.down_depth, f.roll, f.pitch, f.held, f.pose,
                                self._gap(), f.yaw_rate, self._cells(), self._scene_t if self._fresh_scene(f.stamp) else None)
 
@@ -307,7 +311,8 @@ class RobotStack:
             self._safety, self._reasons = r.safety.level, r.safety.reasons
             self.stop_detail = getattr(r, "stop_detail", None)
             self._cands = r.grasp_candidates
-            base = self.executor.apply_floor(r.command_out) if hasattr(self.executor, "apply_floor") else tuple(r.command_out)
+            guarded = out.base if self.grabbing() else r.command_out          # grabbing: the runner's stop and caps do not apply
+            base = self.executor.apply_floor(guarded) if hasattr(self.executor, "apply_floor") else tuple(guarded)
             self.executor.last_guard_out = tuple(base)          # for the executor's no-motion message (R27)
             _tl = os.environ.get("HAB_TICK_LOG")                 # diagnostics only: one JSON line per stack tick (executor branch + internals + every command stage)
             if _tl:

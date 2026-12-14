@@ -223,7 +223,7 @@ def _blind_patch(known: np.ndarray, at: tuple, radius_cells: float) -> np.ndarra
     return out
 
 
-def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, max_goal_m: float = 30.0, stamps=None, now=None,
+def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.30, max_goal_m: float = 30.0, stamps=None, now=None,
          extra_xy=None, blind_m: float = 1.2, partial: bool = False, origin=None, edge_m: float = 0.45,
           prefer=None, closest: bool = False) -> list:
     """[(x, y), ...] from start to goal (odom metres)."""
@@ -349,7 +349,7 @@ def plan(idx, voxel, start, goal, wide_m: float = None, closest_ok: bool = False
         except ValueError:
             return route
     if wide_m is None:                  # more room first when the walking message is held (turns reach the robot later), then the usual
-        widths = (0.55, 0.45) if os.environ.get("G1_MESSAGE_HOLD") == "1" else (0.40,)   # preferred; where nothing fits, _plan's own 0.35. Guard corridor: 0.25 each side
+        widths = (0.55, 0.45) if os.environ.get("G1_MESSAGE_HOLD") == "1" else (0.35,)   # preferred; where nothing fits, _plan's own 0.30 (operator, 2026-12-14). Guard corridor: 0.25 each side
     else:
         widths = (wide_m,)
     for width in widths:

@@ -372,7 +372,7 @@ def test_held_message_clearance_falls_back_through_the_usual_width(monkeypatch):
     class Leg(list):
         partial = False
 
-    def fake(idx, voxel, start, goal, inflate_m=0.35, **kw):
+    def fake(idx, voxel, start, goal, inflate_m=0.30, **kw):
         tried.append(inflate_m)
         if inflate_m > 0.5:
             raise ValueError("does not fit")
@@ -384,7 +384,7 @@ def test_held_message_clearance_falls_back_through_the_usual_width(monkeypatch):
     tried.clear()
     monkeypatch.delenv("G1_MESSAGE_HOLD")
     P.plan(None, 0.1, (0, 0), (1, 0))
-    assert tried == [0.40]
+    assert tried == [0.35]
 
 
 def test_a_route_blocked_for_one_look_is_not_replanned():

@@ -286,13 +286,26 @@ def build_operator(args, clock=time.monotonic):
         except (ValueError, TypeError) as e:
             raise SystemExit(f"robot_runtime.yaml obstacle_stage: {e}")
         rt._log_event("obstacle_stage_config", {"mode": rt.obstacle.mode, **{k: v for k, v in rcfg["obstacle_stage"].items()}})
+    if os.environ.get("G1_APPROACH") == "1" and hasattr(rt.obstacle, "d_margin"):
+        from humanoid_arc_bme.onboard.nav.obstacle_stage import approach
+        approach(rt.obstacle)
+        rt._log_event("approach_mode", {"d_margin": rt.obstacle.d_margin, "hard_floor_m": rt.obstacle.hard_floor_m})
+        print(f"CLOSE APPROACH: the guard lets the robot walk to about {rt.obstacle.d_margin + 0.15:.2f} m from its centre line", flush=True)
     rt.autonomy = None
     if getattr(args, "autonomy", None):
         from .autonomy_main import build_autonomy, load_config
 
         acfg = load_config(args.autonomy)
         refuse_sim_only(acfg, args.autonomy)
-        rt.autonomy = build_autonomy(rt, acfg, controller=None)
+        extra = {}
+        if os.environ.get("G1_FETCH") == "1":
+            from .fetch_support import GuardCamera, StandInHands
+            if str((acfg.get("obstacle", {}) or {}).get("source")) == "footprint":
+                extra["camera"] = GuardCamera(rt)          # the guard's process owns the depth camera
+            if os.environ.get("G1_NO_HANDS") != "0":       # no Dex3 hands fitted
+                extra["hands"] = StandInHands(limits)
+                print("NO HANDS: hand readings are pretended, no hand command is sent", flush=True)
+        rt.autonomy = build_autonomy(rt, acfg, controller=None, **extra)
         rt.autonomy_cfg = acfg
         if nav is not None and hasattr(nav, "require_external_pose"):
             nav.require_external_pose = True            # the localizer feeds the follower (autonomy loop); without it: stop, not dead-reckon

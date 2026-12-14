@@ -1359,6 +1359,15 @@ class TaskExecutor:
             picking = self.busy() and self._cmd_text in ("Pick", "Place") and (self._phase != "approach" or self._dock == "dock")
         return picking or self._site is not None
 
+    def grabbing(self) -> bool:
+        """A Pick or Place, or a Fetch's walk up to the object and grasp (not its search, way back or hand-over). The obstacle guards are
+        off meanwhile (operator 2026-12-14: the space around the robot is checked by eye; STOP stays)."""
+        if not self.busy():
+            return False
+        if self._cmd_text == "Fetch":
+            return self._phase in ("approach", "settle", "plan", "grasp", "grasp_obj")
+        return self._cmd_text in ("Pick", "Place")
+
     def _arm_hold(self, obs) -> ArmTargets | None:
         if self.arm is None and self.door is None:
             return None
