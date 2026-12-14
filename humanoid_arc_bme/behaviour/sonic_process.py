@@ -88,8 +88,6 @@ class SonicProcess:
         self._logf = None
         self._kill_t: float | None = None
         self.stop_touched_t: float | None = None
-        self._off, self._buf = 0, ""
-        self.flags: dict = {}
 
     # ------------------------------------------------------------------ checks
     def missing_markers(self) -> list[str]:
@@ -121,7 +119,7 @@ class SonicProcess:
         self.log = str(self.run_dir / f"sonic_{self.k}.log")
         for p in (self.gate, self.gate + ".status", self.stop_file, self.log):
             Path(p).unlink(missing_ok=True)
-        self.proc, self.flags = None, {}
+        self.proc = None
         return self.gate, self.log
 
     def spawn(self) -> None:
@@ -144,29 +142,7 @@ class SonicProcess:
         self._logf = open(self.log, "w")
         self.proc = subprocess.Popen(self.cfg.argv(), cwd=self.cfg.deploy_dir, env=env, stdin=subprocess.DEVNULL, stdout=self._logf,
                                      stderr=subprocess.STDOUT, start_new_session=True)
-        self._kill_t, self.stop_touched_t, self._off, self._buf, self.flags = None, None, 0, "", {}
-
-    def scan_log(self) -> dict:
-        """New lines of the deploy log -> flags: loaded, open, stop_armed, stop_tripped, handover_on, handover_done, error (line)."""
-        if self.log is None:
-            return self.flags
-        try:
-            with open(self.log, "rb") as f:
-                f.seek(self._off)
-                new = f.read(1 << 20)
-        except OSError:
-            return self.flags
-        self._off += len(new)
-        lines = (self._buf + new.decode(errors="replace")).split("\n")
-        self._buf = lines.pop()[-4096:]
-        for ln in lines:
-            for key, pat in (("loaded", "[start-gate] loaded"), ("open", "[start-gate] open"), ("stop_armed", "[stop-gate] armed"),
-                             ("stop_tripped", "[stop-gate] TRIPPED"), ("handover_on", "[handover] v4 on"), ("handover_done", "[handover] done")):
-                if pat in ln:
-                    self.flags.setdefault(key, self.clock())
-            if "[standing-start] ERROR" in ln:          # v3 / v4 refusals (SsFail): the deploy exits having sent nothing
-                self.flags.setdefault("error", ln.strip()[:300])
-        return self.flags
+        self._kill_t, self.stop_touched_t = None, None
 
     def env_check(self) -> tuple[bool, str]:
         """/proc/<pid>/environ has our gate and a valid ramp (sonic_start.deploy_env_check)."""

@@ -607,6 +607,8 @@ def classify_posture(tilt: float, height: float, sc: SafetyCfg) -> str:
 
 
 DAMP_ALWAYS = {"key_d", "remote_L2B"}
+GIVE_UP_TICKS, GIVE_UP_TICKS_FROZEN = 50, 100   # failing loop ticks before the runner gives up: 1 s; 2 s while an upright robot is frozen
+QUIT_DAMP_S = 1.0                               # damping sent this long before a process stops writing (the motors keep the last command)
 POLICY_CANNOT_RUN = {"stale_lowstate", "tick_frozen", "nonfinite", "exception", "mode_pr"}
 OPERATOR_STOPS = {"key", "remote_B", "time_limit"}
 # faults that, on an upright robot, are only noted: the policy keeps balancing and the hand-over stays possible
@@ -925,6 +927,7 @@ class Runner:
         self.sonic_log, self.sonic_loaded, self.sonic_log_check_t = sonic_log, False, -1e9
         self.sonic_cfg = self.sonic_mode = self.sonic_error = None
         self.sonic_mode_ok, self.sonic_exit, self.sonic_loaded_seen = False, None, False
+        self.sonic_stop_armed = self.sonic_handover_on = False   # '[stop-gate] armed' (stop-gate patch), '[handover] v4 on' (patch v4)
         self.sonic_ramp_s = 0.5               # from the deploy's 'mode:' line
         self.sonic_pose_captured = self.sonic_control_t = self.sonic_init_done_t = self.sonic_safety_stop_t = None
         self.rw: dict | None = None           # post-release watch state (watch_released)
@@ -1334,6 +1337,7 @@ class Runner:
                 self._log_off, self._log_ino, self._log_buf = 0, st.st_ino, ""
                 self.sonic_cfg = self.sonic_mode = None
                 self.sonic_loaded = self.sonic_loaded_seen = False
+                self.sonic_stop_armed = self.sonic_handover_on = False
             with open(self.sonic_log, "rb") as f:
                 f.seek(self._log_off or 0)
                 new = f.read(1 << 20)
@@ -1356,6 +1360,10 @@ class Runner:
                 # counts only after a config line and a good mode line (a MISSING mode line = the stock ramp: refuse)
                 self.sonic_loaded = bool(self.sonic_cfg and self.sonic_mode and self.sonic_mode_ok)
                 self.sonic_loaded_seen = True
+            elif "[stop-gate] armed" in ln:
+                self.sonic_stop_armed = True
+            elif "[handover] v4 on" in ln:
+                self.sonic_handover_on = True
             elif "[standing-start] pose captured" in ln and self.sonic_pose_captured is None:
                 self.sonic_pose_captured = now
             elif "Init Done" in ln and self.sonic_init_done_t is None:
@@ -1368,6 +1376,21 @@ class Runner:
                 m = re.search(r"exiting \((\d+)\)", ln)
                 self.sonic_exit = int(m.group(1)) if m else -1
                 self.sonic_error = ln.strip()
+
+    def poll_deploy_log(self, t: float | None = None) -> None:
+        """Public form of the deploy-log reader, for an orchestrator that waits for the deploy before start() (behaviour supervisor)."""
+        self._read_sonic_log(t)
+
+    def tick_guarded(self, t: float) -> bool:
+        """One loop iteration as run() does it: tick(), or on an exception its exception path. True = the loop keeps failing and the
+        caller gives up (GIVE_UP_TICKS failing ticks, GIVE_UP_TICKS_FROZEN while an upright robot is frozen in ESTOP_HOLD)."""
+        try:
+            self.tick(t)
+            self.exc_count = 0
+            return False
+        except Exception as e:  # noqa: BLE001
+            self.on_loop_exception(t, e)
+            return self.exc_count >= (GIVE_UP_TICKS_FROZEN if self.phase == "ESTOP_HOLD" else GIVE_UP_TICKS)
 
     def deploy_status_last(self) -> str | None:
         """LAST line of <gate>.status (patch v3): 'loaded', 'pose-ok', 'pose-bad: ...', 'open', 'refused: ...',
@@ -1808,10 +1831,10 @@ class Runner:
                 self.on_loop_exception(t, e)
                 # give up after 1 s of failing ticks (damping), or 2 s when an upright robot is frozen: a frozen G1 falls in
                 # about 1.4 s (agent 2, Isaac), so it is down by then; it then gets 1 s of damping, the motors' last command
-                if self.exc_count >= (100 if self.phase == "ESTOP_HOLD" else 50):
+                if self.exc_count >= (GIVE_UP_TICKS_FROZEN if self.phase == "ESTOP_HOLD" else GIVE_UP_TICKS):
                     if self.live and self.phase == "ESTOP_HOLD" and self.link.foreign_lowcmd() <= self.foreign0:
                         self.set_phase(t, "DAMP", "(the loop keeps failing: damping for 1 s, then the runner exits)")
-                        for _ in range(int(round(1.0 / dt))):
+                        for _ in range(int(round(QUIT_DAMP_S / dt))):
                             if self.link.foreign_lowcmd() > self.foreign0:
                                 break
                             try:
@@ -1827,7 +1850,7 @@ class Runner:
                 next_t = self.link.now()
             self.link.sleep_until(next_t)
         if self.live and self.quit_from_damp:  # 'q': damping for 1 s more, so the last command the motors saw is surely damping
-            for _ in range(int(round(1.0 / dt))):
+            for _ in range(int(round(QUIT_DAMP_S / dt))):
                 if self.link.foreign_lowcmd() > self.foreign0:
                     break  # SONIC writes: never fight it
                 s = self.link.latest()

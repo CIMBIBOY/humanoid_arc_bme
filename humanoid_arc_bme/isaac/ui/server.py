@@ -87,6 +87,9 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
     class AutoGetup(BaseModel):
         value: StrictBool
 
+    class Release(BaseModel):
+        confirm_unsupervised: StrictBool = False                    # strict: only a JSON true hands the robot to SONIC unsupervised
+
     class Getup(BaseModel):
         confirm_clear: StrictBool = False                           # strict: only a JSON true confirms the area is clear
 
@@ -137,6 +140,14 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
     @app.post("/api/behaviour/damp", dependencies=[Depends(auth)])
     def behaviour_damp() -> JSONResponse:
         return behaviour_answer("damp", {})
+
+    @app.post("/api/behaviour/resume", dependencies=[Depends(auth)])
+    def behaviour_resume() -> JSONResponse:
+        return behaviour_answer("resume", {})
+
+    @app.post("/api/behaviour/release", dependencies=[Depends(auth)])
+    def behaviour_release(r: Release) -> JSONResponse:
+        return behaviour_answer("release", r.model_dump())
 
     @app.post("/api/behaviour/auto_getup", dependencies=[Depends(auth)])
     def behaviour_auto_getup(a: AutoGetup) -> JSONResponse:

@@ -231,7 +231,7 @@ class WebApp:
                     return 404, "text/plain", b"no such log"
                 return 200, "application/octet-stream", (rt.runlog.dir / name).read_bytes()
             return 404, "text/plain", b"not found"
-        if path in ("/api/behaviour/getup", "/api/behaviour/damp", "/api/behaviour/auto_getup"):
+        if path in ("/api/behaviour/getup", "/api/behaviour/damp", "/api/behaviour/resume", "/api/behaviour/release", "/api/behaviour/auto_getup"):
             code, r = self.behaviour.command(path.rsplit("/", 1)[1], p)
             return self._json(r, code)
         if path == "/api/walk":

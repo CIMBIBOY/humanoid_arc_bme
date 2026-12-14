@@ -12,7 +12,7 @@ import json
 import threading
 
 DEFAULT_ENDPOINT = "tcp://127.0.0.1:5571"
-OPS = ("status", "getup", "stop", "damp", "sub_mode", "auto_getup")
+OPS = ("status", "getup", "stop", "damp", "resume", "release", "sub_mode", "auto_getup")
 
 
 class BehaviourClient:
@@ -67,11 +67,14 @@ class BehaviourClient:
 
 class SubModeReporter:
     """Robot runtime -> supervisor: the SONIC sub-mode ('grab' while TaskExecutor.grabbing(), else 'walk'). report() is called every
-    stack tick and never blocks: only a CHANGE is queued, a daemon thread sends the newest value (and retries every retry_s until the
-    supervisor has acknowledged it), so a slow or absent supervisor never delays the control tick."""
+    stack tick and never blocks: a daemon thread sends the newest value on a change (retrying every retry_s until acknowledged) and
+    re-sends it every resend_s even when acknowledged, so a restarted supervisor, or one that reset the sub-mode to walk at a new
+    get-up, has the runtime's value again within resend_s; a slow or absent supervisor never delays the control tick."""
 
-    def __init__(self, client: BehaviourClient, retry_s: float = 1.0):
-        self.client, self.retry_s = client, retry_s
+    def __init__(self, client: BehaviourClient, retry_s: float = 1.0, resend_s: float = 2.0, clock=None):
+        import time
+        self.client, self.retry_s, self.resend_s, self._clock = client, retry_s, resend_s, clock or time.monotonic
+        self._acked_t = 0.0
         self._want: str | None = None
         self._acked: str | None = None
         self._evt = threading.Event()
@@ -89,11 +92,11 @@ class SubModeReporter:
             self._evt.wait(self.retry_s)
             self._evt.clear()
             want = self._want
-            if want is None or want == self._acked:
+            if want is None or (want == self._acked and self._clock() - self._acked_t < self.resend_s):
                 continue
             r = self.client.request("sub_mode", value=want)
             if r.get("ok"):
-                self._acked = want
+                self._acked, self._acked_t = want, self._clock()
                 self.sent += 1
             else:
                 self.failed += 1

@@ -1,31 +1,41 @@
 """Behaviour supervisor of the G1: the bracket LYING -> GETUP -> HANDOVER -> SONIC (walk / grab) -> FALL_REFLEX -> SETTLE -> next get-up
-(docs/behaviour_chain.md sections 1, 2 and 4). One process, one 50 Hz loop thread, the motor authority of the robot.
+(docs/behaviour_chain.md sections 1, 2 and 4). One process, one loop thread at the get-up layouts' rate, the motor authority of the robot.
 
 Pure logic: every dependency is injected (DDS link, SONIC process, ZMQ gateway, plans, fall-guard / runner / starter factories, clocks),
 so the transitions are tested with fakes (tests/behaviour). `tick()` is one control period; the control socket calls `handle(request)`
-between ticks from the same thread.
+between ticks from the same thread. Timing and posture numbers come from the get-up layout (dt, safety.stale_s, safety.lying_tilt_deg)
+and from getup_runner (GIVE_UP_TICKS, GIVE_UP_TICKS_FROZEN, QUIT_DAMP_S, decide_estop): nothing is copied.
 
 Writers of rt/lowcmd (`self.writer`), one at a time:
   None      LYING / SETTLE / STOPPED / FAULT: nothing of ours writes (the last writer's final command was damping).
-  'runner'  GETUP / HANDOVER: the get-up runner (getup_scripted.ScriptedRunner, robot code, unchanged) publishes through the link;
+  'runner'  GETUP / HANDOVER / runner holds: the get-up runner (getup_scripted.ScriptedRunner, robot code) publishes through the link;
             it stops at the start gate and never publishes after SONIC's first command (its RELEASED invariant).
-  'sonic'   SONIC / POLICY_HOLD after the hand-over: the deploy. The supervisor publishes NOTHING while SONIC may write.
-  'guard'   FALL_REFLEX: the fall guard's command, first published in the SAME tick in which SONIC's stop gate is touched.
-  'damp'    DAMP: kp 0 / kd 8 on every motor (getup_runner.Cmd.damping), then silence once the robot lies still.
+  'sonic'   SONIC / POLICY_HOLD after the hand-over, and DAMP through SONIC's own stop (no stop-gate patch): the deploy.
+  'guard'   FALL_REFLEX (and its frozen hold): the fall guard's command, first published in the SAME tick in which SONIC's stop gate
+            is touched, or in which the runner was released (a fall while the runner held a standing robot).
+  'damp'    DAMP: kp 0 / kd 8 on every motor (getup_runner.Cmd.damping), then silence once the robot is still.
 _publish() refuses (and counts) any command while SONIC may still write; the runner has its own invariant.
+sonic_may_write(): the deploy is alive and EITHER its rt/lowcmd is arriving (after the stop gate only messages newer than the touch +
+STOP_GRACE_S count: a deploy that ignores its stop gate is seen, the supervisor stops publishing and faults, it never fights) OR its
+start gate was touched and it was not given up (stop gate touched, or no first command after the gate: gate_failed).
 
 Decisions (non-negotiable rules of the task, docs section 1):
-  * a get-up starts only on the operator's `getup` with confirm_clear (auto_getup, default False, replaces the confirmation);
-  * the chain is refused when the deploy binary lacks a patch marker ([start-gate] always; [handover] / [stop-gate] unless the config
-    explicitly runs without them: `handover_hold: false` / `fall_guard: false`);
+  * a get-up starts only on the operator's `getup` with confirm_clear (auto_getup, default False, toggled by the token-protected op);
+  * the chain is refused when the deploy binary lacks a patch marker; before a plan starts the deploy must also have PRINTED
+    '[stop-gate] armed' and '[handover] v4 on' (unless the config explicitly runs without them: `fall_guard: false` /
+    `handover_hold: false`), read with the runner's own deploy-log reader;
   * the gated deploy is spawned when the get-up is accepted and the plan starts only after its '[start-gate] loaded' line (its model
-    load starves the CPU for tens of seconds; the robot lies meanwhile and nobody writes);
-  * the fall guard is armed in every SONIC sub-mode (walk and grab alike) and in POLICY_HOLD under SONIC;
-  * operator stop / damp follow getup_runner.decide_estop: a running get-up gets them as its own keys ('x', 'd'); under SONIC a stop
-    is POLICY_HOLD (runtime messages no longer forwarded, the supervisor streams planner IDLE: SONIC keeps balancing) and only an
-    explicit damp drops a standing robot (stop gate + damping in one tick); during the reflex a stop is only noted;
-  * an exception while we write: the runner's on_loop_exception (damping a lying robot), damping in the reflex / damp phases, nothing
-    while SONIC writes; max_exceptions in a row -> FAULT (`fatal`: the CLI damps 1 s if we are the writer and exits 3).
+    load starves the CPU; the robot lies meanwhile and nobody writes); a vendor-mode release runs in a thread meanwhile;
+  * the fall guard is armed in every SONIC sub-mode, in POLICY_HOLD under SONIC, and while the runner holds a STANDING robot
+    (HOLD_FOR_SONIC, GATE_OPEN, POLICY_HOLD, ESTOP_HOLD): there a fire releases the runner and the reflex is the same process' command;
+  * operator stop / damp follow getup_runner.decide_estop: a running get-up gets them as its own keys ('x', 'd'); under SONIC a stop is
+    POLICY_HOLD (runtime messages no longer forwarded, the supervisor streams planner IDLE: SONIC keeps balancing; `resume` forwards
+    again) and only an explicit damp drops a standing robot; during the reflex a stop is only noted; a reflex that ends (or times out)
+    with the robot upright freezes its last command (decide_estop) until the operator damps;
+  * an exception while we write: the runner's exception path, damping in the reflex / damp phases, nothing while SONIC writes;
+    GIVE_UP_TICKS failing ticks in a row (GIVE_UP_TICKS_FROZEN while an upright robot is frozen) -> FAULT, `fatal`.
+  * exit: a signal is an operator stop; the process exits only once nothing of ours writes and SONIC does not write (`safe_to_exit`),
+    or after the operator's explicit `release` (SONIC left running UNSUPERVISED).
 """
 from __future__ import annotations
 
@@ -47,31 +57,29 @@ GUARD_WORD = {"armed": "armed", "disarmed": "disarmed", "falling": "falling", "s
 RUNNER_GETUP = ("PRECHECK", "RAMP", "REPOSITION", "POLICY")
 RUNNER_HANDOVER = ("HOLD_FOR_SONIC", "GATE_OPEN")
 RUNNER_HOLD = ("POLICY_HOLD", "ESTOP_HOLD")
+RUNNER_STANDING_HOLDS = RUNNER_HANDOVER + RUNNER_HOLD    # the runner holds a standing robot: the fall guard is armed
+STOP_GRACE_S = 0.1       # s: SONIC rt/lowcmd ARRIVING (receive time) later than the stop-gate touch + this = the gate is ignored (the patch
+                         # stops within 2 ms; the margin is for a delayed DDS callback on a loaded host)
 
 
 @dataclasses.dataclass
 class SupervisorConfig:
-    dt: float = 0.02                      # loop period (s) = the get-up layouts' control_hz 50
     auto_getup: bool = False
     fall_guard: bool = True               # False: explicit override, a deploy without the stop-gate patch (no reflex, no pre-emption)
     handover_hold: bool = True            # False: explicit override, a deploy without the v4 hand-over patch (v3 hand-over)
     vendor_mode_check: bool = True        # robot: release the vendor motion mode at a confirmed get-up (the sim has no such service)
     deploy_load_timeout_s: float = 300.0
-    lowstate_stale_s: float = 0.1         # = the layouts' safety.stale_s
-    lying_tilt_deg: float = 60.0          # = the layouts' safety.lying_tilt_deg
     still_gyro: float = 0.3               # rad/s, |gyro| below this ...
     still_dq: float = 0.5                 # ... and every |dq| below this (rad/s) ...
-    still_s: float = 2.0                  # ... for this long = lying still (end of DAMP, SETTLE)
-    damp_out_s: float = 1.0               # damping sent at least this long before going silent (as the runner's 'q')
+    still_s: float = 2.0                  # ... for this long = still (end of DAMP, SETTLE)
     sonic_kill_after_fire_s: float = 0.6  # stop-gated deploy terminated this long after the guard fired
     reflex_max_s: float = 20.0
     starter_tail_s: float = 0.6           # SONIC: the start sender's stream continues this long after its 1 s start window
     idle_fill_s: float = 0.5              # SONIC: no runtime message forwarded for this long -> the supervisor streams planner IDLE
     idle_hz: float = 20.0
-    sonic_stall_s: float = 0.2            # SONIC: no foreign rt/lowcmd for this long -> fault (the guard stays armed)
+    sonic_stall_s: float = 0.2            # no rt/lowcmd from SONIC for this long: noted (the guard stays armed)
     auto_getup_still_s: float = 3.0
     foreign_quiet_s: float = 1.0          # no other rt/lowcmd writer for this long before a get-up / an idle damp
-    max_exceptions: int = 50              # = the runner's 1 s of failing ticks
 
 
 class Supervisor:
@@ -81,6 +89,8 @@ class Supervisor:
         self.make_guard, self.make_runner, self.make_starter = make_guard, make_runner, make_starter
         self.chain_refusal = chain_refusal
         self.clock, self.wall, self.log = clock, wall, log
+        lay = next(iter(plans.values())).layout()           # every registered layout has the same rate and safety posture numbers
+        self.dt, self.stale_s, self.lying_tilt_deg = lay.dt, lay.safety.stale_s, lay.safety.lying_tilt_deg
         self.state, self.writer = "STOPPED", None
         self.idle_state = "LYING"             # where an aborted get-up returns to (LYING before the first get-up, SETTLE after)
         self.sub_mode_req = "walk"
@@ -94,10 +104,12 @@ class Supervisor:
         self.plan_name: str | None = None
         self.runner = self.starter = self.guard = None
         self.getup_phase: str | None = None   # 'loading' | 'plan'
+        self.vendor: dict | None = None       # vendor-mode release thread result {done, ok, why}
         self.t_state = self.clock()
         self.n_getup = 0
         self.stop_pending = self.damp_pending = False
         self.t_fire = self.kill_at = self.damp_until = None
+        self.after_damp = "SETTLE"
         self.last_cmd = None
         self.next_idle_t = 0.0
         self.exc_streak, self.fatal = 0, False
@@ -108,7 +120,8 @@ class Supervisor:
         self._rate_hist: collections.deque = collections.deque(maxlen=200)
         self.auto_retry_t = -1e9
         self.counters = {"getups": 0, "sonic": 0, "fires": 0, "published": 0}
-        self.fire_info: dict | None = None
+        self.sonic_given_up = False           # the gated deploy never took over (gate_failed): terminated, never a writer
+        self.exit_requested = self.released = False
         if chain_refusal:
             self.fault(f"chain refused: {chain_refusal}")
 
@@ -136,9 +149,21 @@ class Supervisor:
             self.noted.add(key)
             self.event(msg)
 
+    def posture(self) -> str:
+        return "lying" if self.lying else "upright"
+
     def sonic_may_write(self) -> bool:
-        """The deploy is alive, its start gate was touched and its stop gate was not: it may be writing rt/lowcmd."""
-        return self.sonic.alive() and self.sonic.gate_touched() and self.sonic.stop_touched_t is None
+        """See the module docstring: rt/lowcmd actually arriving from the deploy, or its start gate touched and not given up."""
+        if not self.sonic.alive():
+            return False
+        _q, ts = self.link.sonic_cmd()
+        stop_t = self.sonic.stop_touched_t
+        arriving = ts is not None and self.clock() - ts < self.cfg.sonic_stall_s
+        if stop_t is not None:
+            return arriving and ts > stop_t + STOP_GRACE_S
+        if arriving:
+            return True
+        return self.sonic.gate_touched() and not self.sonic_given_up
 
     def runner_writing(self) -> bool:
         return self.runner is not None and self.runner.publishing()
@@ -156,14 +181,18 @@ class Supervisor:
     def _damping(self):
         return G.Cmd.damping(self.s.q if self.s is not None else None)
 
+    @staticmethod
+    def _cmd(out: dict):
+        return G.Cmd(np.asarray(out["q"], float), np.asarray(out["kp"], float), np.asarray(out["kd"], float))
+
     # ================================================================== observation
     def _observe(self, t: float) -> None:
         s = self.link.latest()
         self.s = s
-        self.fresh = s is not None and t - s.t <= self.cfg.lowstate_stale_s and G.imu_valid(s.quat)
+        self.fresh = s is not None and t - s.t <= self.stale_s and G.imu_valid(s.quat)
         if self.fresh:
             self.pose = classify_pose(s.quat)
-            self.lying = G.tilt_deg(s.quat) > self.cfg.lying_tilt_deg
+            self.lying = G.tilt_deg(s.quat) > self.lying_tilt_deg
             still = (float(np.linalg.norm(s.gyro)) < self.cfg.still_gyro and np.all(np.isfinite(s.dq))
                      and float(np.max(np.abs(s.dq))) < self.cfg.still_dq)
             self.still_since = (self.still_since if self.still_since is not None else t) if still else None
@@ -206,6 +235,10 @@ class Supervisor:
         st = self.starter
         return st is not None and st.gate_t is not None and t - st.gate_t <= st.START_S + self.cfg.starter_tail_s
 
+    def give_up_ticks(self) -> int:
+        frozen = (self.state == "POLICY_HOLD" and self.writer == "guard") or (self.runner is not None and self.runner.phase == "ESTOP_HOLD")
+        return G.GIVE_UP_TICKS_FROZEN if frozen else G.GIVE_UP_TICKS
+
     def _on_exception(self, t: float, e: Exception) -> None:
         self.exc_streak += 1
         if self.exc_streak == 1 or self.exc_streak % 50 == 0:
@@ -218,10 +251,11 @@ class Supervisor:
                     if self.runner.phase == "DAMP" and not self.sonic_may_write():
                         self.link.publish(self._damping())    # same process, same DDS writer: the runner's damping on its behalf
             elif self.writer in ("guard", "damp") and not self.sonic_may_write():
-                self.link.publish(self._damping())
+                hold = self.state == "POLICY_HOLD" and self.last_cmd is not None      # a frozen upright robot stays frozen
+                self.link.publish(self.last_cmd if hold else self._damping())
         except Exception:  # noqa: BLE001 - the next tick tries again
             pass
-        if self.exc_streak >= self.cfg.max_exceptions and not self.fatal:
+        if self.exc_streak >= self.give_up_ticks() and not self.fatal:
             self.fatal = True
             self.fault(f"{self.exc_streak} failing ticks in a row: supervisor gives up")
             self.state = "FAULT"
@@ -229,7 +263,7 @@ class Supervisor:
     # ================================================================== idle states
     def _idle(self, t: float) -> None:
         if self.sonic.alive() and not self.sonic_may_write():
-            self.sonic.terminate()                    # a gated deploy left over (never wrote, or stop-gated)
+            self.sonic.terminate()                    # a gated deploy left over (never wrote, given up, or stop-gated)
         if self.state == "FAULT":
             return
         if self.fresh and not self.lying and self.state != "STOPPED":
@@ -262,17 +296,25 @@ class Supervisor:
             return "another program wrote rt/lowcmd within the last second"
         if self.sonic.alive():
             return f"a deploy of this supervisor still runs (pid {self.sonic.pid}); wait for it to end"
+        if self.exit_requested:
+            return "the supervisor is shutting down"
         return None
+
+    def _vendor_job(self, box: dict) -> None:
+        """Vendor motion mode check + release (blocks for seconds on the robot): in a thread, never in the control loop."""
+        try:
+            vm = self.link.vendor_mode()
+            box["ok"] = (not vm) or bool(self.link.release_vendor_mode())
+            box["why"] = "" if box["ok"] else f"the vendor motion mode '{vm}' did not release"
+        except Exception as e:  # noqa: BLE001
+            box["ok"], box["why"] = False, f"vendor mode: {type(e).__name__}: {e}"
+        box["done"] = True
 
     def start_getup(self, t: float, auto: bool = False) -> tuple[bool, str]:
         why = self.getup_refusal(t)
         if why:
             return False, why
         plan = self.plans[plan_for(self.pose)]
-        if self.cfg.vendor_mode_check:
-            vm = self.link.vendor_mode()
-            if vm and not self.link.release_vendor_mode():
-                return False, f"the vendor motion mode '{vm}' did not release"
         try:
             gate, slog = self.sonic.prepare()
             self.n_getup += 1
@@ -285,9 +327,16 @@ class Supervisor:
         except Exception as e:  # noqa: BLE001 - a refusal, nothing was sent
             return False, f"{type(e).__name__}: {e}"
         runner.deploy_pids = [self.sonic.pid]
+        self.vendor = {"done": False, "ok": False, "why": ""}
+        if self.cfg.vendor_mode_check:
+            threading.Thread(target=self._vendor_job, args=(self.vendor,), name="vendor-mode", daemon=True).start()
+        else:
+            self.vendor.update(done=True, ok=True)
         self.runner, self.starter, self.plan_name, self.getup_phase = runner, starter, plan.name, "loading"
         self._runner_ev = 0
         self.guard = None
+        self.sonic_given_up = False
+        self.sub_mode_req = "walk"                     # the runtime re-reports grab (SubModeReporter re-sends its value)
         self.stop_pending = self.damp_pending = False
         self.link.clear_keys()
         self.counters["getups"] += 1
@@ -303,28 +352,46 @@ class Supervisor:
         self.getup_phase = None
         self.set_state(self.idle_state)
 
+    def deploy_not_ready(self) -> str | None:
+        """None when the deploy may take the robot later: loaded, and the patches it must run announced themselves in its log."""
+        r = self.runner
+        if not r.sonic_loaded:
+            return "loading"
+        if self.cfg.fall_guard and not r.sonic_stop_armed:
+            return "the deploy did not print '[stop-gate] armed' (SONIC_STOP_GATE_FILE not honoured: no pre-emption, no reflex)"
+        if self.cfg.handover_hold and not r.sonic_handover_on:
+            return "the deploy did not print '[handover] v4 on' (SONIC_HANDOVER_HOLD not honoured)"
+        return None
+
     def _step_GETUP(self, t: float) -> None:
         if self.starter is not None:
             self.starter.pump()
         if self.getup_phase == "loading":
-            fl = self.sonic.scan_log()
-            if fl.get("error") or not self.sonic.alive():
-                return self._abort_getup(f"the deploy ended while loading: {fl.get('error') or 'process exited'}")
+            r = self.runner
+            r.poll_deploy_log(t)
+            failed = r.deploy_failed()
+            if failed or not self.sonic.alive():
+                return self._abort_getup(f"the deploy ended while loading: {failed or 'process exited'}")
             if t - self.t_state > self.cfg.deploy_load_timeout_s:
                 return self._abort_getup(f"the deploy did not load within {self.cfg.deploy_load_timeout_s:.0f} s")
-            if not (fl.get("loaded") and self.gateway.connected()):
+            if self.vendor["done"] and not self.vendor["ok"]:
+                return self._abort_getup(self.vendor["why"])
+            notready = self.deploy_not_ready()
+            if notready == "loading" or not (self.gateway.connected() and self.vendor["done"]):
                 return
+            if notready:
+                return self._abort_getup(notready)
             ok, msg = self.sonic.env_check()
             if not ok:
                 return self._abort_getup("deploy environment: " + msg)
             if not self.fresh:
                 return self._abort_getup("no fresh rt/lowstate")
-            bad = self.runner.precheck(self.s, self.lowstate_rate(), foreign_since=self._foreign[0] if self.foreign_quiet(t) else -1)
+            bad = r.precheck(self.s, self.lowstate_rate(), foreign_since=self._foreign[0] if self.foreign_quiet(t) else -1)
             if bad:
                 return self._abort_getup("precheck: " + "; ".join(bad))
             self.getup_phase = "plan"
             self.writer = "runner"
-            self.runner.start(t)
+            r.start(t)
             self.event(f"deploy loaded ({msg}); plan {self.plan_name} starts")
             return
         self._tick_runner(t)
@@ -333,17 +400,10 @@ class Supervisor:
 
     def _tick_runner(self, t: float) -> None:
         r = self.runner
-        try:
-            r.tick(t)
-        except Exception as e:  # noqa: BLE001 - the runner's own exception path (as its run() loop)
-            r.on_loop_exception(t, e)
-            r.exc_count = getattr(r, "exc_count", 0) + 1
-            if r.exc_count >= self.cfg.max_exceptions:
-                self.fatal = True
-                self.fault(f"the get-up runner failed {r.exc_count} ticks in a row")
-        else:
-            r.exc_count = 0
-        for tt, m in r.events[self._runner_ev:]:
+        if r.tick_guarded(t):
+            self.fatal = True
+            self.fault(f"the get-up runner failed {r.exc_count} ticks in a row")
+        for _tt, m in r.events[self._runner_ev:]:
             self.event("runner: " + m)
         self._runner_ev = len(r.events)
         ph = r.phase
@@ -351,28 +411,57 @@ class Supervisor:
             self.set_state("GETUP")
         elif ph in RUNNER_HANDOVER:
             if r.gate_failed:
-                self.note_once(f"gate_failed{self.n_getup}", "SONIC did not take over after the start gate: the get-up balancer holds the "
-                                                              "robot (operator: stop = hold, damp = drop)")
+                self._give_up_sonic(t)
             self.set_state("HANDOVER", "plan done; the balancer holds the robot until SONIC's first command" if ph == "HOLD_FOR_SONIC" else "")
         elif ph in RUNNER_HOLD:
+            if r.gate_failed:
+                self._give_up_sonic(t)
             self.set_state("POLICY_HOLD", f"runner {ph}: the get-up balancer holds the robot")
         elif ph == "RELEASED":
-            if r.exit_code == 0 and self.sonic.gate_touched():
-                self._enter_sonic(t)
-            else:
-                self.writer = None
-                self.fault("another program wrote rt/lowcmd during the get-up (not the gated deploy): the runner stopped publishing")
-                self._drop_runner()
-                self.set_state("FAULT")
+            if r.exit_code == 0 and self.sonic.gate_touched() and not self.sonic_given_up:
+                return self._enter_sonic(t)
+            self.writer = None
+            self.fault("another program wrote rt/lowcmd during the get-up (not the gated deploy): the runner stopped publishing")
+            self._drop_runner()
+            return self.set_state("FAULT")
         elif ph == "DAMP":
             self.set_state("DAMP", f"runner fault {r.fault}: damping")
             if self.fresh and self.still_for(t) >= self.cfg.still_s:      # lying, or sitting / propped: damped and still either way
                 self._drop_runner()
-                self._damp_out(t, f"get-up ended ({r.fault}); robot still, pose {self.pose}")
+                return self._damp_out(t, f"get-up ended ({r.fault}); robot still, pose {self.pose}")
         elif ph == "FINISHED":
             self._drop_runner()
             self.writer = None
-            self.set_state(self.idle_state, "runner finished")
+            return self.set_state(self.idle_state, "runner finished")
+        if ph in RUNNER_STANDING_HOLDS:
+            self._guard_runner_hold(t)
+
+    def _give_up_sonic(self, t: float) -> None:
+        """The deploy did not take over after the start gate (the runner holds the robot again): stop-gate and terminate it, so it can
+        never start writing under the runner later."""
+        if self.sonic_given_up:
+            return
+        self.sonic_given_up = True
+        self.sonic.touch_stop_gate()
+        self.sonic.terminate()
+        self.note_once(f"gate_failed{self.n_getup}", "SONIC did not take over after the start gate: deploy stop-gated and terminated; the "
+                                                     "get-up balancer holds the robot (operator: stop = hold, damp = drop)")
+
+    def _guard_runner_hold(self, t: float) -> None:
+        """Fall guard over a standing robot held by the runner; on a fire the runner is released and the reflex takes its place."""
+        r = self.runner
+        if not (self.cfg.fall_guard and r.upright and self.fresh):
+            return
+        if self.guard is None:
+            self.guard = self.make_guard()
+            self.guard.reset()
+            self.guard.arm()
+        s = self.s
+        q_cmd = r.last_cmd.q if r.last_cmd is not None else s.q
+        out = self.guard.step(t, s.q, s.dq, s.quat, s.gyro, None, q_cmd)
+        if out is not None and self.guard.state not in ("armed", "disarmed"):
+            r.set_phase(t, "RELEASED", "(the fall guard took the motors: reflex)")
+            self._fire(t, out)
 
     def _drop_runner(self) -> None:
         r, self.runner = self.runner, None
@@ -433,37 +522,57 @@ class Supervisor:
             self._drop_runner()
 
     def _fire(self, t: float, out: dict) -> None:
-        """The fall guard fired: SONIC's stop gate, then the reflex command, in this tick (stop gate first: SONIC's writer stops within
-        one 2 ms tick; our first command follows immediately)."""
-        self.sonic.touch_stop_gate()
+        """The fall guard fired: SONIC's stop gate (if a deploy is alive), then the reflex command, in this tick (SONIC's writer stops
+        within one 2 ms tick; our first command follows immediately). From a runner hold the runner was released just before."""
+        if self.sonic.alive():
+            self.sonic.touch_stop_gate()
         if self.runner is not None:
             self._drop_runner()
         self.writer = "guard"
         self.t_fire, self.kill_at = t, t + self.cfg.sonic_kill_after_fire_s
         self.counters["fires"] += 1
-        self.fire_info = {"t": t, "reason": self.guard.reason, "direction": self.guard.direction, "sub_mode": self.sub_mode_req}
-        self._publish(G.Cmd(np.asarray(out["q"], float), np.asarray(out["kp"], float), np.asarray(out["kd"], float)))
+        self._publish(self._cmd(out))
         if out.get("hand_q") is not None:
             self.note_once("hand_q", "the reflex has a Dex3 hand command: not sent (hand_curl is off in the robot spec)")
         d = self.guard.direction
-        self.set_state("FALL_REFLEX", f"fall guard fired ({self.guard.reason}, direction {d if d is None else round(d)} deg): stop gate "
-                                      "touched, reflex command sent")
+        self.set_state("FALL_REFLEX", f"fall guard fired ({self.guard.reason}, direction {d if d is None else round(d)} deg, sub-mode "
+                                      f"{self.sub_mode_req}): stop gate touched, reflex command sent")
 
     def _step_POLICY_HOLD(self, t: float) -> None:
-        """Held by the get-up balancer (runner POLICY_HOLD / ESTOP_HOLD) or by SONIC after an operator stop (guard armed, IDLE)."""
-        return self._tick_runner(t) if self.writer == "runner" else self._step_SONIC(t)
+        """Held by the get-up balancer (runner), by SONIC after an operator stop (guard armed, IDLE), or by the frozen reflex command."""
+        if self.writer == "runner":
+            return self._tick_runner(t)
+        if self.writer == "guard":
+            return self._step_reflex_hold(t)
+        return self._step_SONIC(t)
 
     # ================================================================== fall reflex, damping
-    def _step_FALL_REFLEX(self, t: float) -> None:
+    def _sonic_ignores_stop(self, t: float) -> bool:
+        """After the stop gate: SONIC's rt/lowcmd still arriving = the gate is not honoured. Stop publishing, FAULT: never fight it."""
+        if self.sonic.stop_touched_t is None or not self.sonic_may_write():
+            return False
+        self.writer = None
+        self.fault("SONIC kept publishing rt/lowcmd after its stop gate was touched: the supervisor stopped publishing (never two "
+                   "writers); the deploy is terminated")
+        self.sonic.terminate()
+        self.set_state("FAULT")
+        return True
+
+    def _kill_stop_gated(self, t: float) -> None:
         if self.kill_at is not None and t >= self.kill_at:
             self.kill_at = None
             self.sonic.terminate()
+
+    def _step_FALL_REFLEX(self, t: float) -> None:
+        if self._sonic_ignores_stop(t):
+            return
+        self._kill_stop_gated(t)
         out = None
         if self.fresh:
             s = self.s
             out = self.guard.step(t, s.q, s.dq, s.quat, s.gyro, None, None)
         if out is not None:
-            self._publish(G.Cmd(np.asarray(out["q"], float), np.asarray(out["kp"], float), np.asarray(out["kd"], float)))
+            self._publish(self._cmd(out))
         elif self.last_cmd is not None:
             if self.fresh:
                 self.note_once(f"recovered{self.counters['fires']}", "the guard handed back (not a fall) but SONIC is stop-gated: "
@@ -471,12 +580,23 @@ class Supervisor:
             self._publish(self.last_cmd)
         done = self.guard.state == "done" or (out is None and self.lying and self.still_for(t) >= self.cfg.still_s)
         if done or t - self.t_fire > self.cfg.reflex_max_s:
-            self._damp_out(t, f"reflex {'done' if done else 'timed out'}: guard pose {self.guard.pose}, landed "
-                              f"{round(t - self.t_fire, 2)} s after the fire")
+            how = f"reflex {'done' if done else 'timed out'} {round(t - self.t_fire, 2)} s after the fire, guard pose {self.guard.pose}"
+            if G.decide_estop("reflex_end", self.posture()) == "damp":
+                self._damp_out(t, how)
+            else:                                 # never damp an upright robot by itself: freeze, the operator damps
+                self.set_state("POLICY_HOLD", how + ": robot UPRIGHT, last command frozen (decide_estop); 'damp' drops it")
+
+    def _step_reflex_hold(self, t: float) -> None:
+        if self._sonic_ignores_stop(t):
+            return
+        self._kill_stop_gated(t)
+        self._publish(self.last_cmd)
+        if self.fresh and self.lying and self.still_for(t) >= self.cfg.still_s:
+            self._damp_out(t, "frozen robot is down and still")
 
     def _damp_out(self, t: float, why: str, then: str = "SETTLE") -> None:
         self.writer = "damp"
-        self.damp_until, self.after_damp = t + self.cfg.damp_out_s, then
+        self.damp_until, self.after_damp = t + G.QUIT_DAMP_S, then
         if self.state == "DAMP":
             self.event(why)
         self.set_state("DAMP", why)
@@ -485,9 +605,15 @@ class Supervisor:
     def _step_DAMP(self, t: float) -> None:
         if self.writer == "runner":
             return self._tick_runner(t)
-        if self.kill_at is not None and t >= self.kill_at:
-            self.kill_at = None
-            self.sonic.terminate()
+        if self.writer == "sonic":                    # SONIC's own stop (no stop-gate patch): it damps; we never write
+            if t >= self.damp_until and self.fresh and self.still_for(t) >= self.cfg.still_s:
+                self.sonic.terminate()
+                self.writer = None
+                self.set_state("SETTLE", f"SONIC damped the robot and it is still; deploy terminated; pose {self.pose}")
+            return
+        if self._sonic_ignores_stop(t):
+            return
+        self._kill_stop_gated(t)
         self._publish(self._damping())
         if t >= self.damp_until and ((self.fresh and self.still_for(t) >= self.cfg.still_s) or self.after_damp == "FAULT"):
             self.writer = None
@@ -504,8 +630,9 @@ class Supervisor:
             self._damp_out(t, why + ": SONIC stop-gated, damping (an upright robot drops)")
         else:
             self.gateway.send(SS.command_message(False, True, False))
-            self.writer = None
-            self.set_state("DAMP", why + ": no stop gate; SONIC's own stop (its damping) requested")
+            self.writer = "sonic"
+            self.damp_until, self.after_damp = t + G.QUIT_DAMP_S, "SETTLE"
+            self.set_state("DAMP", why + ": no stop gate; SONIC's own stop (its damping) requested, SONIC stays the writer")
 
     # ================================================================== operator
     def handle(self, req: dict) -> dict:
@@ -525,6 +652,10 @@ class Supervisor:
                 return self.operator_stop(t)
             if op == "damp":
                 return self.operator_damp(t)
+            if op == "resume":
+                return self.operator_resume(t)
+            if op == "release":
+                return self.operator_release(t, req)
             if op == "sub_mode":
                 v = req.get("value")
                 if v not in SUB_MODES:
@@ -558,17 +689,32 @@ class Supervisor:
             self.link.push_key("x")               # the runner's e-stop table: lying -> damping, upright -> policy hold
             self.event("operator stop -> get-up runner (decide_estop)")
             return {"ok": True, "state": st}
-        if self.writer == "sonic":
-            act = G.decide_estop("key", "upright" if not self.lying else "lying")
-            if act == "damp":
+        if self.writer == "sonic" and st == "SONIC":
+            if G.decide_estop("key", self.posture()) == "damp":
                 self._sonic_damp(t, "operator stop, robot not upright")
             else:
-                self.set_state("POLICY_HOLD", "operator stop: SONIC holds (planner IDLE from the supervisor), runtime not forwarded; "
-                                              "damp drops it")
+                self.set_state("POLICY_HOLD", "operator stop: runtime commands no longer forwarded, SONIC holds on the supervisor's "
+                                              "IDLE planner stream; 'resume' forwards again, 'damp' drops the robot")
             return {"ok": True, "state": self.state}
-        self.event(f"operator stop noted in {st} (writer {self.writer}): the {'reflex protects the landing' if st == 'FALL_REFLEX' else 'damping continues'}; "
+        self.event(f"operator stop noted in {st} (writer {self.writer}): the {'reflex protects the landing' if st == 'FALL_REFLEX' else 'hold / damping continues'}; "
                    "'damp' damps")
         return {"ok": True, "state": st}
+
+    def operator_resume(self, t: float) -> dict:
+        if self.state == "POLICY_HOLD" and self.writer == "sonic" and self.sonic_may_write():
+            self.stop_pending = False
+            self.set_state("SONIC", "operator resume: runtime commands forwarded to SONIC again")
+            return {"ok": True, "state": self.state}
+        return {"ok": False, "error": f"resume only from POLICY_HOLD under SONIC (now {self.state}, writer {self.writer})"}
+
+    def operator_release(self, t: float, req: dict) -> dict:
+        if req.get("confirm_unsupervised") is not True:
+            return {"ok": False, "error": "release needs confirm_unsupervised: true (SONIC keeps running WITHOUT fall guard or supervisor)"}
+        if not (self.writer == "sonic" and self.state in ("SONIC", "POLICY_HOLD") and self.sonic_may_write()):
+            return {"ok": False, "error": f"release only while SONIC owns the motors (now {self.state}, writer {self.writer})"}
+        self.released = True
+        self.fault(f"RELEASED by the operator: SONIC (pid {self.sonic.pid}) runs UNSUPERVISED, no fall guard; the supervisor exits")
+        return {"ok": True, "state": self.state, "released": True}
 
     def operator_damp(self, t: float) -> dict:
         st = self.state
@@ -584,14 +730,22 @@ class Supervisor:
             self.link.push_key("d")
             self.event("operator damp -> get-up runner")
             return {"ok": True, "state": st}
-        if self.writer == "sonic":
+        if self.writer == "sonic" and st != "DAMP":
             self._sonic_damp(t, "operator damp")
             return {"ok": True, "state": self.state}
         if self.writer == "guard":
-            self._damp_out(t, "operator damp during the fall reflex")
+            self._damp_out(t, "operator damp during the fall reflex / its hold")
             return {"ok": True, "state": self.state}
         self.event("operator damp: already damping")
         return {"ok": True, "state": st}
+
+    def request_exit(self) -> None:
+        """A signal: an operator stop; the process exits once safe_to_exit()."""
+        if not self.exit_requested:
+            self.exit_requested = True
+            self.event("exit requested (signal): operator stop; exit once nothing of ours writes and SONIC does not write "
+                       "(damp a standing robot, or 'release' it to SONIC)")
+        self.operator_stop(self.clock())
 
     # ================================================================== status (docs section 4)
     def status(self) -> dict:
@@ -619,8 +773,8 @@ class Supervisor:
 
     # ================================================================== exit
     def safe_to_exit(self) -> bool:
-        """Nothing of ours writes (idle), or SONIC does (it is left running: it balances the robot)."""
-        return self.writer is None or self.writer == "sonic"
+        """Nothing of ours writes and SONIC does not write; or the operator released the robot to SONIC."""
+        return self.released or (self.writer is None and not self.sonic_may_write())
 
 
 def guard_factory(spec: dict, back_traj: dict):
@@ -634,9 +788,10 @@ def guard_factory(spec: dict, back_traj: dict):
 
 
 def runner_factory(run_dir, verbose: bool = True, layout_overrides: dict | None = None):
-    """ScriptedRunner of a plan on the supervisor's link, with the gate, the deploy log and the start sender of this get-up.
-    layout_overrides {section: {field: value}} (config `getup_layout_overrides`): ISAAC ON A LOADED SHARED PC ONLY (e.g. safety.overrun_factor
-    when other users' jobs stall the loop); the robot config never sets it, the robot runs the layouts exactly as pinned."""
+    """ScriptedRunner of a plan on the supervisor's link, with the gate, the deploy log and the start sender of this get-up (the log
+    does not exist yet when the runner is built: the runner reads it from its first line).
+    layout_overrides {section: {field: value}} (config `getup_layout_overrides`, honoured only with sim_loopback): ISAAC ON A LOADED
+    SHARED PC ONLY (e.g. safety.overrun_factor); the robot runs the layouts exactly as pinned."""
     import os
 
     def make(plan, link, gate, slog, starter, n):
@@ -647,10 +802,8 @@ def runner_factory(run_dir, verbose: bool = True, layout_overrides: dict | None 
                 if not hasattr(obj, k):
                     raise ValueError(f"getup_layout_overrides: {sec}.{k} is not a layout field")
                 setattr(obj, k, type(getattr(obj, k))(v))
-        r = plan.runner_class()(lay, None, link, live=True, handover=True, log_path=os.path.join(str(run_dir), f"getup_{n}_{plan.name}.npz"),
-                                verbose=verbose, gate_file=gate, sonic_log=slog, starter=starter, reposition="off")
-        r._log_off, r._log_ino = 0, None          # the deploy's log is fresh per spawn: its first lines count (config, mode, loaded)
-        return r
+        return plan.runner_class()(lay, None, link, live=True, handover=True, log_path=os.path.join(str(run_dir), f"getup_{n}_{plan.name}.npz"),
+                                   verbose=verbose, gate_file=gate, sonic_log=slog, starter=starter, reposition="off")
     return make
 
 
@@ -658,4 +811,3 @@ def starter_factory(clock=time.monotonic):
     def make(transport):
         return SS.SonicStarter(transport, clock=clock)
     return make
-

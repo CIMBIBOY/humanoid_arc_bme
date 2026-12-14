@@ -131,10 +131,15 @@ def test_robot_behaviour_proxy_and_token_rules(robot):
     code, body, _ = req(base + "/api/behaviour/status")
     st = json.loads(body)
     assert code == 200 and st["available"] and st["state"] == "LYING" and st["pose"] == "supine"
-    for path, body_ in (("getup", {"confirm_clear": True}), ("damp", {}), ("auto_getup", {"value": True})):
+    for path, body_ in (("getup", {"confirm_clear": True}), ("damp", {}), ("auto_getup", {"value": True}), ("resume", {}),
+                        ("release", {"confirm_unsupervised": True})):
         assert req(base + "/api/behaviour/" + path, body_, token=None)[0] == 401, path
         assert req(base + "/api/behaviour/" + path, body_, token="wrong" * 5)[0] == 401, path
-    assert not sup.ops("getup") and not sup.ops("damp") and not sup.ops("auto_getup")
+    assert not sup.ops("getup") and not sup.ops("damp") and not sup.ops("auto_getup") and not sup.ops("resume") and not sup.ops("release")
+    assert req(base + "/api/behaviour/resume", {})[0] == 200 and sup.ops("resume") == [{"op": "resume"}]
+    assert req(base + "/api/behaviour/release", {})[0] == 400 and not sup.ops("release")   # explicit confirmation required
+    assert req(base + "/api/behaviour/release", {"confirm_unsupervised": True})[0] == 200
+    assert sup.ops("release") == [{"op": "release", "confirm_unsupervised": True}]
     assert req(base + "/api/behaviour/getup", {})[0] == 400                          # the area-clear confirmation is required
     assert req(base + "/api/behaviour/getup", {"confirm_clear": "true"})[0] == 400   # literally true, not a string
     assert not sup.ops("getup")
@@ -229,8 +234,13 @@ def test_sim_behaviour_proxy_stop_and_token(sim):
     h = {"Authorization": "Bearer tok"}
     assert c.get("/api/behaviour/status").status_code == 401
     assert c.get("/api/behaviour/status", headers=h).json()["state"] == "LYING"
-    for path, body in (("getup", {"confirm_clear": True}), ("damp", {}), ("auto_getup", {"value": False})):
+    for path, body in (("getup", {"confirm_clear": True}), ("damp", {}), ("auto_getup", {"value": False}), ("resume", {}),
+                       ("release", {"confirm_unsupervised": True})):
         assert c.post("/api/behaviour/" + path, json=body).status_code == 401, path
+    assert c.post("/api/behaviour/resume", headers=h).status_code == 200 and sup.ops("resume") == [{"op": "resume"}]
+    assert c.post("/api/behaviour/release", json={}, headers=h).status_code == 400 and not sup.ops("release")
+    assert c.post("/api/behaviour/release", json={"confirm_unsupervised": "true"}, headers=h).status_code == 422   # strict bool
+    assert c.post("/api/behaviour/release", json={"confirm_unsupervised": True}, headers=h).status_code == 200 and sup.ops("release")
     assert c.post("/api/behaviour/getup", json={}, headers=h).status_code == 400
     assert c.post("/api/behaviour/getup", json={"confirm_clear": "true"}, headers=h).status_code == 422   # strict bool
     assert not sup.ops("getup")
@@ -304,3 +314,10 @@ def test_robot_task_row_keeps_davids_buttons():
     js = (backend.STATIC / "app.js").read_text()
     row = '["What do you see?", "what do you see"], ["Bring me the cup", "bring me the cup"], ["Release", "release"], ["Stop task", "stop"], ["Arms down", "arms down"]'
     assert row in js
+
+
+def test_behaviour_panel_has_resume():
+    """The panel's Resume button (POLICY_HOLD under SONIC -> forwarding again) calls the token-protected resume op."""
+    from humanoid_arc_bme.ui.backend import STATIC
+    html, js = (STATIC / "index.html").read_text(), (STATIC / "app.js").read_text()
+    assert 'id="bh-resume"' in html and '$("bh-resume").onclick' in js and 'API.behaviour("resume")' in js
