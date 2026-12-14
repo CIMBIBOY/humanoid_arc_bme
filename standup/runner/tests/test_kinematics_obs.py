@@ -1,4 +1,5 @@
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -7,7 +8,7 @@ import pytest
 import getup_runner as g
 from getup_helpers import PRONE, SUPINE, UPRIGHT, quat_pitch
 
-MJCF = Path("/var/lib/sim-cache/work/GR00T-WholeBodyControl/gear_sonic_deploy/g1/g1_29dof.xml")
+MJCF = Path(os.environ.get("GR00T_WBC_DIR", "/nonexistent")) / "gear_sonic_deploy" / "g1" / "g1_29dof.xml"   # GR00T-WholeBodyControl checkout
 
 
 def test_height_zero_pose_matches_model_spawn_height():
