@@ -51,6 +51,7 @@ runner:                        # PipelineRunner profile for a robot with no neck
   guard_camera: down
   max_range: 1.0
   require_lidar: false         # true once the Livox is mounted and verified
+  costmap_corridor: footprint  # 2026-12-14 user decision (was unset = inflated 0.65 m): only cells inside the swept body (footprint_half_width_m 0.37) count. Back = inflated.
 executor:
   reach_x_m: 0.25              # where the object's centre must stand in the body frame before the arm moves
   reach_y_m: 0.05

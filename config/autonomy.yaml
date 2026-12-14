@@ -74,8 +74,8 @@ runner:                        # PipelineRunner profile for a robot with no neck
   ground_recover_ticks: 3      # recover after 3 good ones; inside the grace the last good distance shrinks at 0.5 m/s. Thresholds unchanged
   camera_arm_radius_m: 0.10    # R22 (b): depth points within 0.10 m of the arm skeleton (measured joints) are the robot's own arms. GUESS
   near_body_min_z_m: 0.12      # costmap only: lower points within 0.6 m of the body are floor/feet returns (Isaac R16); 0 = off
-  costmap_corridor: inflated   # inflated (unchanged): anything within ~0.65 m of the path stops, a side wall reads as an obstacle 0.2-0.4 m
-                               # AHEAD (Isaac R7/R8). footprint: only cells inside the swept body (+0.10 m) count. A user decision (less margin).
+  costmap_corridor: footprint   # 2026-12-14 user decision: footprint = only cells inside the swept body (footprint_half_width_m 0.37) count. Was inflated (anything
+                               # within ~0.65 m of the path stops; a side wall read as an obstacle 0.2-0.4 m AHEAD, Isaac R7/R8). Back to the old behaviour: inflated.
   camera_obstacles: false      # 2026-11-28 operator decision: stop distance = lidar + cost map (lidar points, 30 s memory) only; camera = floor fit/gate
                                # and approach mode. false means NO camera drop/step detection. true = old camera+lidar fusion
   footprint_subtract_inflation: false   # footprint mode only (2026-11-28): false = the cost-map term is the cell's near edge as distance from the
