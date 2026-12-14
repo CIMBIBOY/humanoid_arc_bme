@@ -139,7 +139,7 @@ def run(cfg: dict) -> int:
     if bad:
         print("REFUSED (nothing sent):\n  " + "\n  ".join(bad), flush=True)
         return 2
-    if G.sonic_running() is not False:
+    if sonic_config(cfg).exclusive_host and G.sonic_running() is not False:
         print("REFUSED: a SONIC deploy already runs on this host (or pgrep failed): the supervisor starts its own; stop it first", flush=True)
         return 2
     run_dir = Path(os.path.expanduser(str(cfg.get("run_dir", "~/g1_runs/behaviour")))) / time.strftime("%Y%m%d_%H%M%S")

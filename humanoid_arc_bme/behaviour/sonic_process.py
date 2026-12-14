@@ -10,7 +10,8 @@ deploy folder, with the patch series' environment:
 Fail closed: `missing_markers()` reads the binary for the log markers the three patches print ([start-gate], [handover], [stop-gate]);
 the supervisor refuses the chain when one is missing (handover / stop-gate only with an explicit override in the config).
 
-One deploy at a time: spawn() refuses while any g1_deploy* process runs on this host (sonic_start.deploy_pids), ours included. The
+One deploy at a time: spawn() refuses while any g1_deploy* process runs on this host (sonic_start.deploy_pids), ours included
+(exclusive_host; off only for Isaac on a shared PC). The
 child gets its own session (a Ctrl-C in the supervisor's terminal does not reach it) and is NOT killed with the supervisor: a running
 SONIC that writes rt/lowcmd is the only thing balancing a standing robot. terminate() is called only for a deploy that never wrote
 (gate not touched) or one whose stop gate was touched; it is non-blocking (SIGTERM, SIGKILL after kill_after_s, reaped by poll()).
@@ -53,6 +54,8 @@ class SonicConfig:
     stop_gate: bool = True
     env: dict = dataclasses.field(default_factory=dict)          # further SONIC_* knobs (SONIC_HANDOVER_SHADOW_S, ...)
     kill_after_s: float = 3.0
+    exclusive_host: bool = True                  # robot: refuse while ANY deploy runs on the host. Isaac on a shared PC: False (other
+                                                 # simulations run their own deploys on their own private DDS domains)
 
     def argv(self) -> list[str]:
         bad = [a for a in list(self.model_args) + list(self.extra_args) if a in _OWNED_ARGS]
@@ -125,7 +128,7 @@ class SonicProcess:
         """Start the prepared deploy behind its start gate. Refuses while any deploy process runs on this host."""
         if self.gate is None or self.alive():
             raise SonicError("spawn() needs prepare() first and no running deploy of this supervisor")
-        others = self._deploy_pids()
+        others = self._deploy_pids() if self.cfg.exclusive_host else []
         if others:
             raise SonicError(f"a SONIC deploy already runs on this host (pid {others}): one writer on rt/lowcmd; stop it first")
         env = {k: v for k, v in os.environ.items() if k not in _DROP_ENV and not k.startswith("SONIC_")}
