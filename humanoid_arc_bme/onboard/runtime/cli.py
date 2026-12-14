@@ -206,6 +206,7 @@ def build_operator(args, clock=time.monotonic):
         from .groot_controller import FakeTransport, GrootPlannerController, ZmqPubTransport, deploy_start, find_deploy
 
         endpoint = (rcfg.get("groot") or {}).get("endpoint", "tcp://127.0.0.1:5556")
+        sonic_input = (rcfg.get("groot") or {}).get("sonic_input_endpoint")    # set: the behaviour supervisor owns 5556; we connect to its gateway
         ub_order = str((rcfg.get("groot") or {}).get("upper_body_order", "sonic"))   # the SONIC deploy reads its own slot order
         if ub_order not in ("sonic", "ours"):
             raise SystemExit(f"robot_runtime.yaml groot.upper_body_order: sonic | ours, not {ub_order!r}")
@@ -221,7 +222,8 @@ def build_operator(args, clock=time.monotonic):
         if di not in ("proc", "none"):                   # any other value would silently disable the BLOCKER-A check
             raise SystemExit(f"robot_runtime.yaml groot.deploy_identity: proc | none, not {di!r}")
         try:                                    # MEDIUM-5: a wrong limits / walk-mode combination stops serve here, not at every tick
-            groot = GrootPlannerController(FakeTransport() if args.io == "fake" else ZmqPubTransport(endpoint),
+            groot = GrootPlannerController(FakeTransport() if args.io == "fake" else
+                                           (ZmqPubTransport(sonic_input, connect=True) if sonic_input else ZmqPubTransport(endpoint)),
                                            enabled=True, limits=limits, upper_body_order=ub_order, stand_on_disarm=stand, walk_mode=wm,
                                            start_control=bool(gc.get("start_control", False)),   # ARM also starts the deploy's policy (robot_runtime.yaml)
                                            min_walk_speed=float(gc.get("min_walk_speed", 0.0)), walk_hysteresis=gc.get("walk_hysteresis"), walk_wz_max=gc.get("walk_wz_max"), steady_upper_body=bool(gc.get("steady_upper_body", False)),

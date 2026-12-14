@@ -105,7 +105,8 @@ class RobotStack:
     def __init__(self, semantics: SemanticsModel | None = None, arm: ArmPickPlace | None = None,
                  runner: PipelineRunner | None = None, executor_cfg: ExecutorConfig | None = None,
                  parser: LocalGrammarParser | None = None, perception_period_s: float = 0.2, max_scene_age_s: float = 0.6, door=None,
-                 walk_profile=None):
+                 walk_profile=None, behaviour=None):
+        self.behaviour = behaviour                      # optional behaviour.client.SubModeReporter: grab / walk changes to the supervisor
         self.semantics = semantics if semantics is not None else NullSemantics()
         self.runner = runner if runner is not None else PipelineRunner(
             default_runner_config(), semantics=self.semantics, proposer=AnalyticGraspProposer(seed=0))
@@ -286,6 +287,8 @@ class RobotStack:
     def step(self, f: SensorFrame, dt: float) -> StackOutput:
         """Never raises. On any internal fault the base command is zero and the arm holds its last targets."""
         try:
+            if self.behaviour is not None:
+                self.behaviour.report(self.grabbing())          # non-blocking; only changes are sent
             if getattr(self.executor, "_phase", "") == "grasp_obj" and self.executor.busy():
                 # arm motion: the target is fixed and no guard applies (grabbing), so detection and the runner are skipped. They took
                 # over 1 s per step on the robot, and the arm target moved 9 times in 15 s (2026-12-15): the pick timed out.

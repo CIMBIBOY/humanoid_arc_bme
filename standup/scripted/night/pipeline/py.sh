@@ -2,7 +2,7 @@
 # Run a python script under Isaac Sim 5.1 (IsaacLab-sim51) with this tree's humanoid_arc_bme package, the numpy<2 overlay of humanoid_arc,
 # and the SONIC deploy environment (sonic_env/env.sh, built for this machine). Usage: py.sh script.py [args]
 set -euo pipefail
-TREE=/home/satiadmin/isaacsim/wt_night_front
+TREE=${TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}     # the worktree this script lives in
 ARC=/home/satiadmin/isaacsim/humanoid_arc
 SONIC_ENV=${SONIC_ENV:-/media/satiadmin/data0/humanoid_arc_data/sonic_env}
 [[ -f $SONIC_ENV/env.sh ]] && source $SONIC_ENV/env.sh

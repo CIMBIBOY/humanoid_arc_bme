@@ -1,0 +1,55 @@
+# Behaviour supervisor: runbook
+
+Contract: docs/behaviour_chain.md. Code: humanoid_arc_bme/behaviour/. Config: config/behaviour.yaml.
+Status: CPU-tested and run in Isaac (full chain over DDS with the patched sim deploy). NOT run on the robot yet.
+Isaac (2026-12-14, `SCRIPT=sup_chain.py run_instance.sh`, run sup_chain_r3): 3 back get-ups, 2 pushes (1.4 m/s), 2 guard fires, 0 writer
+overlaps, 0 SONIC commands after a stop gate. The run passed the sim-only `--overrun-factor 4` (busy shared PC; two earlier runs faulted
+`overrun_period` at the pinned 2.0), but its worst loop period was 43 ms, which the pinned layout also accepts.
+
+## Build once (separate deploy copy; only with the go of the robot owner)
+
+Never patch or build in the original `~/GR00T-WholeBodyControl/gear_sonic_deploy`. Make a copy and patch that:
+
+    cd ~/GR00T-WholeBodyControl && cp -a gear_sonic_deploy gear_sonic_deploy_chain && cd gear_sonic_deploy_chain
+    F=src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp        # every patch touches only this file
+    patch $F < <repo>/standup/handover/sonic_standing_start_v3.patch          # 1. start gate + standing start v3 ('[start-gate]')
+    patch $F < <repo>/standup/scripted/night/fable/sonic_handover_v4.patch    # 2. hand-over v4, SONIC_HANDOVER_HOLD=1 ('[handover]')
+    patch $F < <repo>/standup/scripted/night/pipeline/sonic_stop_gate.patch   # 3. stop gate, SONIC_STOP_GATE_FILE ('[stop-gate]')
+    source scripts/setup_env.sh && just build
+
+If the copy already has patch 1 (the robot tree has v3 today), `patch` reports it as applied: answer no, go on with 2 and 3.
+Each patch is opt-in by env: unset, the binary behaves as before. Checked on the PC (patch applies with offsets and fuzz 2): from the source reconstructed out of the sim
+build, the order 1-2-3 and the order 1-3-2 give the same file, identical to the sim build's source. Not checked against the robot's tree.
+
+Then, without the robot moving: `python -m humanoid_arc_bme.behaviour check --iface <if>` must print `OK: the chain may run`
+(markers in the binary, plan pins, fall-guard spec). The supervisor refuses to start a get-up otherwise.
+
+Library path of the deploy: what `scripts/setup_env.sh` exports (TensorRT lib, /usr/lib/aarch64-linux-gnu/nvidia, CUDA lib64).
+Put it into `sonic.ld_library_path` once:
+`bash -c 'source scripts/setup_env.sh >/dev/null 2>&1; echo $LD_LIBRARY_PATH'`, or start the supervisor from a shell that sourced it.
+
+## Once per boot
+
+    sudo jetson_clocks          # the max-performance step deploy.sh did on every start (the supervisor never runs sudo)
+
+## Start order
+
+1. Robot lying on the floor, area clear, e-stop / remote in hand. Vendor motion mode is released by the supervisor at the first
+   confirmed get-up (`vendor_mode_check: true`).
+2. No SONIC deploy running (the supervisor refuses otherwise: it starts its own, from the copy, behind its gates).
+3. Supervisor: `python -m humanoid_arc_bme.behaviour run --iface <if>` (python with unitree_sdk2py, numpy, pyyaml, pyzmq, as the
+   get-up runner). Its state goes STOPPED -> LYING once rt/lowstate shows a robot lying still. Nothing is sent.
+4. Runtime with `groot.sonic_input_endpoint: tcp://127.0.0.1:5572` in robot_runtime.yaml (it connects to the gateway instead of binding
+   5556) and `behaviour: {endpoint: tcp://127.0.0.1:5571}` in the autonomy config (grab / walk sub-mode reports).
+5. Operator: Get up (UI, "area is clear" confirm) = `{"op":"getup","confirm_clear":true}` on 5571. The deploy loads behind its start gate
+   (tens of seconds, nothing sent), then the plan, hand-over, SONIC. Walk / grab as before; the fall guard is armed throughout.
+6. After a fall: FALL_REFLEX, DAMP, SETTLE (pose shown). Supine / prone: Get up again. Side / other: roll the robot, then Get up.
+
+Stop: SONIC holds (POLICY_HOLD, runtime not forwarded). Damp: stop gate + damping (an upright robot drops). Ctrl-C on the supervisor:
+operator stop, then exit once nothing of ours writes; if SONIC owns the motors the deploy is LEFT RUNNING (stop it with its own 'O').
+
+## Open before the robot
+
+- Runtime deploy-identity check: every fall starts a NEW deploy process; the runtime's check needs its confirm_deploy_restarted.
+- Robot log 2026-12-15: HOLD_FOR_SONIC at +60 ms with `sent 0` at every swap; re-check with v4 before trusting the hand-over.
+- Dex3 hands: the supervisor does not command them (the guard's hand curl is off in the spec).

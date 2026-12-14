@@ -795,7 +795,7 @@ class PickObjectSkill:
         """`paused` (HOLD released): checks only (STOP, pose, tilt, joint limits, the grip while holding); nothing moves."""
         if self.status != RUNNING:
             return self._out(self._final)
-        self._dt = min(0.2, max(1e-3, now - self._last))
+        self._dt = min(0.5, max(1e-3, now - self._last))        # robot: ~0.4 s between steps; 0.2 halved the arm speed
         self._last_obs = obs
         self._last = now
         holding = self.phase in HELD
@@ -1001,7 +1001,8 @@ class PickObjectSkill:
             return st
         if not closing:
             self._close_hist.append((now, max(self._to_goal.values())))
-            self._close_hist = [(t, e) for t, e in self._close_hist if t >= now - cfg.close_avg_s - 1e-9]
+            recent = [(t, e) for t, e in self._close_hist if t >= now - cfg.close_avg_s - 1e-9]
+            self._close_hist = recent if len(recent) >= 2 else self._close_hist[-2:]      # a slow loop (robot: 2.5 Hz) still has two
             mean = float(np.mean([e for _, e in self._close_hist]))
             aligned = mean < self._align_tol and len(self._close_hist) >= 2
             if aligned:
