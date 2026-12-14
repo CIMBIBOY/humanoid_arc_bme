@@ -26,7 +26,8 @@ STATUS = {"state": "LYING", "sub_mode": None, "pose": "supine", "plan": None, "p
 class FakeSupervisor:
     """A REP socket answering the section-4 protocol; records every request."""
 
-    def __init__(self, endpoint="tcp://127.0.0.1:*"):
+    def __init__(self, endpoint="tcp://127.0.0.1:*", delay_s: float = 0.0):
+        self.delay_s = delay_s                                             # answer this late (a loaded supervisor)
         self.ctx = zmq.Context.instance()
         self.sock = self.ctx.socket(zmq.REP)
         self.sock.setsockopt(zmq.LINGER, 0)
@@ -45,6 +46,7 @@ class FakeSupervisor:
                 continue
             msg = json.loads(self.sock.recv())
             self.got.append(msg)
+            time.sleep(self.delay_s)
             op = msg["op"]
             if op == "status":
                 rep = dict(STATUS)
@@ -265,7 +267,10 @@ def test_one_endpoint_the_supervisors_config(tmp_path, monkeypatch):
     f = tmp_path / "b.yaml"
     f.write_text("control_endpoint: tcp://127.0.0.1:6001\n")
     assert E.supervisor_endpoint(f) == "tcp://127.0.0.1:6001"
-    for bad in ("control_endpoint: tcp://10.0.0.2:6001\n", "iface: eth0\n", "[: bad yaml"):
+    f.write_text("iface: eth0\n")                                                     # no key: the default, as the supervisor itself uses
+    from humanoid_arc_bme.behaviour.client import DEFAULT_ENDPOINT
+    assert E.supervisor_endpoint(f) == DEFAULT_ENDPOINT
+    for bad in ("control_endpoint: tcp://10.0.0.2:6001\n", "[: bad yaml", "- a list\n"):
         f.write_text(bad)
         with pytest.raises(ValueError):
             E.supervisor_endpoint(f)
@@ -290,6 +295,20 @@ def test_stop_forward_retries_until_the_supervisor_answers():
         assert len(late.ops("stop")) == 1
     finally:
         late.close()
+        p.close()
+
+
+def test_stop_forward_to_a_slow_supervisor_reports_stopped_once():
+    """A supervisor answering 0.6 s late (loaded host) gets ONE stop and the page sees 'stopped' (re-audit: 0.4 s tries sent 6 stops
+    and reported NOT reached although every stop arrived)."""
+    sup = FakeSupervisor(delay_s=0.6)                                     # binds a free port itself (no free_endpoint race)
+    p = BehaviourProxy(sup.endpoint, timeout_s=0.2, forward_s=3.0)
+    try:
+        seq = p.stop_async()
+        assert _wait(lambda: p.last_stop["result"] != "pending", 4.0) and p.last_stop["seq"] == seq
+        assert p.last_stop["result"] == "stopped" and len(sup.ops("stop")) == 1
+    finally:
+        sup.close()
         p.close()
 
 

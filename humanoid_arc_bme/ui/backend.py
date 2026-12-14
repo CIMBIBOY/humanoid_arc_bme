@@ -47,6 +47,8 @@ def capabilities(backend: str, drop=(), add=(), **info) -> dict:
 BEHAVIOUR_COMMANDS = ("getup", "stop", "damp", "resume", "release", "auto_getup")
 LINK_ERRORS = ("supervisor not answering", "supervisor link", "bad reply", "no behaviour client", "no supervisor endpoint")   # no answer at all
 STOP_FORWARD_S = 3.0                       # the supervisor STOP forward retries this long (each try: one client timeout)
+STOP_TRY_S = 1.0                           # one STOP try waits this long: a supervisor answers within a 20 ms tick; a short try made a slow
+                                           # (loaded) one count as "NOT reached" while it did receive every retried stop
 
 
 def _link_failed(reply: dict) -> bool:
@@ -90,11 +92,12 @@ class BehaviourProxy:
             c = self._clients.get(which)
             if c is None:
                 try:
+                    timeout = STOP_TRY_S if which == "stop" else self.timeout_s
                     if self._factory is not None:
-                        c = self._factory(self.endpoint, self.timeout_s)
+                        c = self._factory(self.endpoint, timeout)
                     else:
                         from humanoid_arc_bme.behaviour.client import BehaviourClient
-                        c = BehaviourClient(self.endpoint, timeout_s=self.timeout_s)
+                        c = BehaviourClient(self.endpoint, timeout_s=timeout)
                 except Exception as e:  # noqa: BLE001 - no pyzmq on this machine: the panel says so
                     return None, f"no behaviour client: {type(e).__name__}: {e}"
                 self._clients[which] = c

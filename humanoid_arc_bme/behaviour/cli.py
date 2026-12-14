@@ -29,6 +29,7 @@ from pathlib import Path
 import yaml
 
 from .standup_core import REPO
+from .client import DEFAULT_ENDPOINT
 
 DEFAULT_CONFIG = REPO / "config" / "behaviour.yaml"
 
@@ -193,7 +194,7 @@ def ports_taken(cfg: dict) -> list[str]:
     from .gateway import DEFAULT_INPUT
     want = [("SONIC input (sonic.zmq_port)", "127.0.0.1", sonic_port(cfg))]
     for name, ep in (("gateway input", cfg.get("sonic_input_endpoint", DEFAULT_INPUT)),
-                     ("control socket", cfg.get("control_endpoint", "tcp://127.0.0.1:5571"))):
+                     ("control socket", cfg.get("control_endpoint") or DEFAULT_ENDPOINT)):
         u = urlparse(str(ep))
         if u.scheme == "tcp" and u.port:
             want.append((name, u.hostname or "127.0.0.1", u.port))
@@ -319,7 +320,7 @@ def run(cfg: dict) -> int:
     link = SupervisorLink(str(cfg["iface"]), int(cfg.get("domain", 0)), sim_loopback=bool(cfg.get("sim_loopback", False)))
     sc = sonic_config(cfg)
     gateway = SonicGateway(sc.zmq_port, str(cfg.get("sonic_input_endpoint", DEFAULT_INPUT)))
-    server = ControlServer(str(cfg.get("control_endpoint", "tcp://127.0.0.1:5571")))
+    server = ControlServer(str(cfg.get("control_endpoint") or DEFAULT_ENDPOINT))
     sonic = SonicProcess(sc, run_dir)
     logf = open(run_dir / "events.log", "a")
 

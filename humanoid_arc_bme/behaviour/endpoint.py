@@ -3,6 +3,8 @@
 `control_endpoint` in config/behaviour.yaml (the file `python -m humanoid_arc_bme.behaviour run` reads by default) is what the
 supervisor binds. The robot web server, the Isaac UI server and the runtime's sub-mode reporter all read it from there, so nobody
 keeps a second copy of the port. G1_BEHAVIOUR_ENDPOINT may override it (tests, a second sim), through the same loopback check.
+A supervisor started with another --config or --control is NOT found here: start the servers with the same G1_BEHAVIOUR_ENDPOINT.
+A config without control_endpoint means the client's DEFAULT_ENDPOINT, as for the supervisor itself (cli.py).
 Light module (yaml only): the web servers import it without the supervisor's dependencies.
 """
 from __future__ import annotations
@@ -44,10 +46,10 @@ def supervisor_endpoint(config: str | Path | None = None) -> str:
         cfg = yaml.safe_load(path.read_text()) or {}
     except Exception as e:  # noqa: BLE001 - missing file, bad yaml, no pyyaml: one error type for the callers
         raise ValueError(f"cannot read {path}: {type(e).__name__}: {e}") from None
-    ep = cfg.get("control_endpoint") if isinstance(cfg, dict) else None
-    if not ep:
-        raise ValueError(f"{path} has no control_endpoint")
-    return check_local_endpoint(str(ep))
+    if not isinstance(cfg, dict):
+        raise ValueError(f"{path}: a mapping expected")
+    from .client import DEFAULT_ENDPOINT
+    return check_local_endpoint(str(cfg.get("control_endpoint") or DEFAULT_ENDPOINT))
 
 
 def resolve(endpoint: str | None = None) -> tuple[str, str]:
