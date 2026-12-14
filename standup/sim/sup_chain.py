@@ -37,9 +37,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 DEPS = Path(os.environ.get("ARC_DEPS", str(REPO / ".deps")))   # numpy<2 overlay (py.sh exports it)
-if not os.environ.get("ARC_ISAAC_PY"):
-    sys.exit("sup_chain.py: set ARC_ISAAC_PY to Isaac's python.sh (py.sh sets it from ISAACLAB_DIR); it runs the supervisor process")
-PYSH = Path(os.environ["ARC_ISAAC_PY"])
+if not os.environ.get("ISAAC_PYSH"):
+    sys.exit("sup_chain.py: run it through standup/sim/py.sh (it sets ISAAC_PYSH, Isaac's python.sh, which runs the supervisor process)")
+PYSH = Path(os.environ["ISAAC_PYSH"])
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--scene", required=True)
