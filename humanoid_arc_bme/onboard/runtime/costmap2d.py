@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .planner2d import floor_height
+from .planner2d import floor_height, supported
 
 
 def costmap(idx: np.ndarray, stamps: np.ndarray, voxel: float, pose_xy, now: float, radius: float = 6.0, z_min: float = 0.15,
@@ -34,7 +34,7 @@ def costmap(idx: np.ndarray, stamps: np.ndarray, voxel: float, pose_xy, now: flo
     out.update(unknown=(np.argwhere(~seen) + base).ravel().tolist(), unknown_res=2 * voxel)
     near = np.hypot(ij[:, 0] - n, ij[:, 1] - n) * voxel <= 3.0
     floor = floor_height(z, near, voxel)
-    band = (z - floor >= z_min) & (z - floor <= z_max)
+    band = supported(idx[inside], (z - floor >= z_min) & (z - floor <= z_max))
     size = 2 * n + 1
     occ = np.zeros((size, size), dtype=bool)
     fresh = np.zeros_like(occ)

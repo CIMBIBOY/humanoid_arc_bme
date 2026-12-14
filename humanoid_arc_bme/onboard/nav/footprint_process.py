@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import multiprocessing as mp
+import os
 import signal
 import threading
 import time
@@ -43,6 +44,19 @@ def realsense_camera(cfg: dict):
         return open_()
 
 
+def _reset_and_open(camera_factory, cfg):
+    """A camera that went silent: reset the device (opening it again alone does not bring frames back), then open it."""
+    try:
+        import pyrealsense2 as rs
+
+        for dev in rs.context().query_devices():
+            dev.hardware_reset()
+        time.sleep(8.0)
+    except ImportError:
+        pass
+    return camera_factory(cfg)
+
+
 def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)          # the parent decides when to stop; a vanished parent closes the pipe
     camera = depth = None
@@ -51,9 +65,11 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
         try:
             if fcfg.require_depth:
                 camera = camera_factory(cfg)
-                depth = DepthPoints(camera, stride=stride)
+                depth = DepthPoints(camera, stride=stride, reopen=lambda: _reset_and_open(camera_factory, cfg))
             guard = FootprintGuard(SimpleNamespace(latest=lambda: inbox.lidar), depth=depth, joints_fn=lambda: inbox.joints,
                                    attitude_fn=lambda: inbox.attitude, pose_fn=(lambda: inbox.pose) if fcfg.memory else None, cfg=fcfg)
+            if os.path.isdir(os.path.expanduser("~/g1_runs")):
+                guard.debug_path = os.path.expanduser("~/g1_runs/guard_hits.jsonl")
         except Exception as e:  # noqa: BLE001 - the parent reports it and refuses to start
             conn.send(("error", f"{type(e).__name__}: {e}"))
             return
@@ -75,6 +91,8 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
                 stamp, fwd, rear = guard.snapshot()
                 if stamp is not None:
                     out["result"] = (guard.clock(), stamp, fwd, rear)
+                    out["sides"] = guard.turn_sides()
+                    out["odom"] = guard.obstacle_points()
                 if msg["view"] and time.monotonic() - last_view >= VIEW_PERIOD_S:
                     last_view = time.monotonic()
                     out["view"] = (time.monotonic(), guard.view3d(*msg["view"]))       # its age_s / stale are as of now
@@ -85,7 +103,7 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
     except (EOFError, OSError, KeyboardInterrupt):
         pass
     finally:
-        for thing in (depth, camera):                      # close the camera properly: an unclosed one has dropped off USB
+        for thing in (depth, getattr(depth, "source", camera)):      # close the camera properly: an unclosed one has dropped off USB
             if thing is not None:
                 try:
                     thing.close()
@@ -148,6 +166,8 @@ class ProcessGuardWorker:
                 out = self._conn.recv()
                 self.info, self.error = out["info"], out["error"]
                 self._result = None if out["result"] is None else (*out["result"], out["gen"])
+                self._sides = out.get("sides")
+                self._odom = out.get("odom") or []
                 if out["view"] is not None:
                     self._view = out["view"]
                 self._stop.wait(max(0.005, self.period - (time.monotonic() - t)))
@@ -162,6 +182,14 @@ class ProcessGuardWorker:
         if now - r[0] > self.max_result_age_s or now - r[1] > self.max_input_age_s:
             return None
         return r[2] if direction >= 0 else r[3]
+
+    def obstacle_points(self) -> list:
+        """FootprintGuard.obstacle_points of the current result ([] without a fresh reading)."""
+        return [] if self(1) is None else getattr(self, "_odom", [])
+
+    def turn_sides(self) -> tuple | None:
+        """FootprintGuard.turn_sides of the current result, or None without a fresh reading."""
+        return None if self(1) is None else getattr(self, "_sides", None)
 
     def why(self, direction: int = 1) -> str | None:
         if self(direction) is not None:

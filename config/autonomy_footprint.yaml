@@ -41,6 +41,9 @@ obstacle:                      # the runtime's obstacle stage, shared by EVERY d
   # why), the DLIO pose for the memory, and the 8 standing-still checks of docs/ROBOT_MERGE_WEDNESDAY.md section 1 before any walking.
   footprint:
     half_width: 0.25           # the same 0.50 m corridor as the lidar guard
+    memory_confirm: 3          # 2026-12-14: remember a cell only after 3 updates (0.3 s) saw it; one noisy depth frame left phantoms
+    live_confirm: 2            # 2026-12-14 operator: a reading must repeat (2 of the last 3 updates) before it stops the robot
+    pose_jump_settle_s: 2.0    # 2026-12-14 operator: after a localisation jump forget and look again by itself (was: CLEAR MEMORY)
     require_depth: true        # lidar + the DOWN depth camera. The camera must be FREE (this runtime never stops other programs). false = lidar + memory only.
     memory: true               # needs DLIO healthy; false = a low object is forgotten once it is too close to be seen
     depth_stride: 4

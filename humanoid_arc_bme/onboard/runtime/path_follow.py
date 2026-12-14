@@ -27,11 +27,13 @@ FIX_JUMP_M, FIX_JUMP_RAD = 0.3, 0.4
 # idle), so navigation walks at 0.31-0.35 and needs a limits file with vx >= 0.35 (g1_limits_today.yaml); S1 still clamps downstream.
 GOAL_LIMITS = {"v_fwd_max": 0.35, "v_back_max": 0.33, "v_min": 0.31, "wz_max": 0.45, "goal_pos_tol": 0.3}
 # how it takes corners: heading error that makes it stop and turn (at a segment start / while tracking), and how much corners are rounded
-TUNE = {"align_enter": 0.8, "rotate_min_angle": 1.3, "corner_radius": 0.5,
+TUNE = {"align_enter": 0.52, "rotate_min_angle": 0.52,          # 30 deg (operator 2026-12-14): less is steered while walking
+        "corner_radius": 0.5,
         "min_lookahead": 0.3, "max_lookahead": 0.9, "slow_radius": 0.9,     # pure pursuit: aim point distance; turn radius below which it slows
         "walk_floor": False,                                                  # never ask for a forward speed the robot would not step at
-        "start_speed": 0.0,                                                   # a walk starts at this speed, not from zero (0 = off; G1_WALK_START=1 -> 0.3)
-        "predict_s": 0.4}                                                     # steer from where the robot will be after its response delay
+        "start_speed": 0.0,                                                   # a walk starts at this speed, not from zero (0 = off; the page sets 0.3)
+        "predict_s": 1.3}                                                     # steer from where the robot will be after its response delay
+                                                                              # (robot 2026-12-14: the body starts turning 1.3 s after the command; 1.3 best in sim)
 GOAL_SPEED_MAX = 0.5
 
 
@@ -66,13 +68,13 @@ def goal_walk_settings() -> dict:
 
 
 def set_steer_delay(env: str | None = None) -> float:
-    """How far ahead click-to-go steers (s): 0.4, or G1_STEER_DELAY (0 .. 0.6; 0 = off). Unreadable -> off."""
-    raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "0.4"
+    """How far ahead click-to-go steers (s): 1.3, or G1_STEER_DELAY (0 .. 1.5; 0 = off). Unreadable -> off."""
+    raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "1.3"
     try:
         s = float(raw)
     except ValueError:
         s = 0.0
-    TUNE["predict_s"] = min(0.6, s) if s > 0 else 0.0          # (nan and negative -> off)
+    TUNE["predict_s"] = min(1.5, s) if s > 0 else 0.0          # (nan and negative -> off)
     return TUNE["predict_s"]
 
 
@@ -85,9 +87,11 @@ if os.environ.get("G1_WALK_FLOOR") == "1":
 if os.environ.get("G1_MESSAGE_HOLD") == "1":
     TUNE["slow_radius"] = 0.45          # hold the speed through gentle turns: every speed change is a new walking message
 GOAL_START_S = 60.0                      # a goal not started within this is dropped
-MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 30, 0.8, 0.5, 60.0      # twice as quick to react since 2026-12-11
+MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 30, 2.0, 0.5, 15.0      # twice as quick to react since 2026-12-11
 REPLAN_PERIOD_S = 0.25
 PARTIAL_GAIN_M = 0.3        # a new goal's part route must end at least this much nearer to the goal than the robot is
+MAP_BLOCKED_BEFORE_REPLAN_S = 1.0
+PIVOT_OVER = 1.75                 # walk_wz_max: a wanted turn rate this many times the walking limit is turned in place
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
 TRAVEL_FACTOR, TRAVEL_EXTRA_M = 3.0, 10.0   # a goal is dropped after walking this much more than its straight distance (exploring in circles)
 
@@ -160,10 +164,14 @@ class NavSessionAdapter:
         extra = [(x, y) for t, x, y in self.virtual if now - t <= VIRTUAL_TTL_S]
         path, at = Route([(fix[1], fix[2])]), (fix[1], fix[2])
         why, self._why = getattr(self, "_why", None) or "new goal", None
+        prefer, self._prefer = getattr(self, "_prefer", None), None
         asked, t0 = [(float(g[0]), float(g[1])) for g in goals], time.perf_counter()
         try:
             for g in goals:
-                leg = self.planner(at, (float(g[0]), float(g[1])), extra, **({} if origin is None else {"origin": origin}))
+                kw = {} if origin is None else {"origin": origin}
+                if prefer is not None:                        # a replan: stay near the route being walked
+                    kw["prefer"] = prefer
+                leg = self.planner(at, (float(g[0]), float(g[1])), extra, **kw)
                 path += leg[1:]
                 at = (float(g[0]), float(g[1]))
                 if getattr(leg, "partial", False):
@@ -221,6 +229,7 @@ class NavSessionAdapter:
         self.goal_path = [list(p) for p in path]
         self._pending, self._active = True, True
         self._blocked_since, self._planned_at = None, self.clock()
+        self._map_blocked_since = self._prefer = None
         if self.gen != gen:                  # STOP (lock free) landed while loading
             self._pending, self._active = False, False
             self.s.stop()
@@ -281,6 +290,10 @@ class NavSessionAdapter:
                 return math.hypot(here[0] - ax - t * dx, here[1] - ay - t * dy)
             remaining = goal_path[min(range(len(goal_path) - 1), key=off) + 1:]
         in_map = self.route_clear is not None and not self.route_clear([here] + [tuple(p) for p in remaining], extra)
+        # the map flickers: the route counts as blocked only when it stays so (the guard stops the robot meanwhile if something is there)
+        since = getattr(self, "_map_blocked_since", None)
+        self._map_blocked_since = (now if since is None else since) if in_map else None
+        in_map = in_map and now - self._map_blocked_since >= MAP_BLOCKED_BEFORE_REPLAN_S
         if not (blocked or in_map or failed or extend or self.hold_route) or now - self._planned_at < REPLAN_GAP_S:
             return None
         self._planned_at = now
@@ -290,7 +303,8 @@ class NavSessionAdapter:
         self.replans += 1
         if blocked:                                                   # remember what the guard sees, across the corridor
             c, s = math.cos(fix[3]), math.sin(fix[3])
-            self.virtual = [v for v in self.virtual if now - v[0] <= VIRTUAL_TTL_S]
+            # only the newest wall: they piled up over a goal and fenced the robot in (robot, 2026-12-14: 14 of 23 such replans failed)
+            self.virtual = []
             self.virtual += [(now, fix[1] + c * d - s * side, fix[2] + s * d + c * side) for side in (-0.15, 0.0, 0.15)]
         goals = list(self.goals)
         while len(goals) > 1 and math.dist(here, goals[0]) < 0.5:
@@ -300,6 +314,8 @@ class NavSessionAdapter:
                 if self.gen == gen0:
                     self.hold_route = True
         self._why = "blocked" if blocked else "map" if in_map else "extend" if extend else "follower failed" if failed else "waiting for a way"
+        if goals == list(self.goals):
+            self._prefer = [here] + [tuple(p) for p in remaining]
         try:
             route = self.plan_goal(goals, origin=self.origin)
         except ValueError as e:
@@ -307,6 +323,9 @@ class NavSessionAdapter:
                 if self.gen == gen0:
                     self.hold_route = True            # stand until a way is found or the operator acts
                     self.goal_reason = f"waiting: {e}"
+                    # the walls remembered from guard stops must not seal the route for a minute (robot, 2026-12-14): the next try
+                    # plans without them. The guard still stops the robot at anything that is really there.
+                    self.virtual = []
             return "no route"
         with self.lock or contextlib.nullcontext():
             if self.gen != gen0 or route.gen != gen0 or not self._active:
@@ -416,6 +435,19 @@ class NavSessionAdapter:
         if self.goal_path is not None:
             if TUNE["walk_floor"] and self.s.follower.state == "TRACK" and 0.05 < vx < GOAL_LIMITS["v_min"]:
                 vx = GOAL_LIMITS["v_min"]                         # (the obstacle stage runs after this and still caps or stops it)
+            limit = TUNE.get("walk_wz_max")
+            if limit:
+                # A bend too tight to walk at this turn rate is turned IN PLACE (then walked), instead of walking a wide arc off the
+                # route; back to walking once the wanted rate is within the limit again.
+                if abs(wz) > PIVOT_OVER * limit and vx > 0.05:
+                    self._pivot = True
+                elif abs(wz) <= limit:
+                    self._pivot = False
+                if vx > 0.05:
+                    if getattr(self, "_pivot", False):
+                        vx = 0.0
+                    else:                                         # the controller limits it too; steer-ahead must use what is sent
+                        wz = max(-limit, min(limit, wz))
             self._sent.append((now, vx, wz))
         return (vx, vy, wz)
 

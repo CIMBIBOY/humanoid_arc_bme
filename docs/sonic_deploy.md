@@ -57,6 +57,8 @@ Options: `--config FILE`, `--dry-run` (print only), `--yes` (no questions).
 | `G1_DEPTH=1` / `0` | from `ui.obstacle_guard` | depth guard / lidar guard |
 | `G1_HEADING_FOLLOW=1` | off | walk where the body points (see below) |
 | `G1_MAP_KEEP_S=<s>` | 60 | how long the map remembers a point |
+| `G1_MESSAGE_CLOCK=1` | off | walking changes go out on a 1 s beat (not yet run on the robot) |
+| `G1_MAP_PROCESS=0` | on | keep map, costmap and planner inside the runtime process (the old way) |
 | `G1_LEVEL=0` | on | stop levelling the lidar by torso tilt |
 | `G1_WALK_FLOOR=0` | on | let a goal slow below walking speed in turns (the robot then stands) |
 | `G1_NO_MAP=1` | off | no map, no goals (saves CPU) |
@@ -83,6 +85,8 @@ Each run folder gets `nav.jsonl` (every plan with its reason, route and planning
 and `nav_maps/goal_NNN.npz`. The costmap shows never-seen floor in grey. The map is kept 60 s (`G1_MAP_KEEP_S`); **Clear map** empties it.
 (10 minutes was tried on 2026-12-11: stale points turned it red and slowed planning.)
 Replanning reacts in about half the time it did.
+
+Cells above the floor are erased once two scans in a row see through them (about 0.4 s), and count only once two scans have hit them.
 
 ## Walking sideways: heading follow (`G1_HEADING_FOLLOW=1`, off by default)
 `G1_HEADING_FOLLOW=1 sonic --ui` makes the walking direction follow the measured body heading (at most 30 deg from the commanded one), so a

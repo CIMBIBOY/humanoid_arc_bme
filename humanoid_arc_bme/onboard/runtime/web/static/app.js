@@ -96,7 +96,9 @@
       src = "keys";
     }
     const held = src !== "none";
-    const vx = held ? clampv((fx >= 0 ? fx * e.vx_max : -fx * e.vx_min) * s, e.vx_min, e.vx_max) : 0;
+    // reverse is all or nothing: the speed slider scaled it below the 0.3 m/s the robot starts walking at (2026-12-14: S never stepped).
+    // A stick pushed only slightly back (sideways, turning) does not reverse.
+    const vx = !held ? 0 : fx >= 0 ? clampv(fx * e.vx_max * s, e.vx_min, e.vx_max) : fx < -0.3 ? e.vx_min : 0;
     return { mode: "teleop", held: held, vx: vx, vy: held ? clampv(fy * e.vy_max * s, -e.vy_max, e.vy_max) : 0,
              wz: held ? clampv(fw * e.wz_max * tscale(), -e.wz_max, e.wz_max) : 0, src: src };
   }

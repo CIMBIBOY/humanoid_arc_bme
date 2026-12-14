@@ -96,7 +96,7 @@ joints:                           # rad, from the URDF
 # limit wins), so going faster needs two independent edits (here and base_vel_max). A heartbeat outside this envelope
 # is rejected (400), not clipped (UI-04).
 operator:
-  vx_min: -0.1            # m/s (backwards; protocol cap -0.1)
+  vx_min: -0.3            # m/s (backwards). 2026-12-14 operator: -0.1 never walked, the robot does not step below ~0.3 (was -0.1)
   vx_max: 0.5             # m/s
   vy_max: 0.3             # m/s, absolute
   wz_max: 0.5             # rad/s, absolute

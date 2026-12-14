@@ -206,6 +206,14 @@ def check_walk_mode(walk_mode, limits=None, allow_walk_mode_2: bool = False) -> 
                          "explicitly or cap vx at <= 0.8")
 
 
+# Steady upper body (operator, 2026-12-14: the planner's own waist and arm motion swayed the robot and the hands touched the body):
+# waist upright, arms in the measured standing pose with the shoulders 8 deg further out. Order: g1_layout.UPPER_BODY_JOINTS. The deploy
+# hands these to the policy as the pose to FOLLOW, not as motor commands: the policy still balances. Untried on the robot.
+STEADY_BODY = (0.0, 0.0, 0.0,
+               -0.037, 0.373, -0.642, 1.071, -0.114, 0.006, 0.063,
+               0.023, -0.369, 0.671, 1.164, -0.231, 0.144, -0.126)
+
+
 class GrootPlannerController(Controller):
     name = "groot"
     _message_builder = staticmethod(build_planner_message)   # simulation subclasses may swap in isaac/planner_extras.py; the robot never does
@@ -217,7 +225,7 @@ class GrootPlannerController(Controller):
                  upper_body_order: str = "sonic", stand_on_disarm: str = "stream", walk_hysteresis: dict | None = None,
                  facing_state_path: str | None = None, max_facing_lead_rad: float = 0.5, allow_walk_mode_2: bool = False,
                  deploy_identity=None, imu_max_age_s: float = 0.5, deploy_age=None, identity_off: bool = False,
-                 max_restart_age_s: float = 600.0, facing_resync: bool = False):
+                 max_restart_age_s: float = 600.0, facing_resync: bool = False, walk_wz_max: float | None = None, steady_upper_body: bool = False):
         """upper_body_order: "sonic" (default) = the SONIC deploy (the real robot; slots reordered by SONIC_UB_ORDER_MOTOR); "ours" =
         UPPER_BODY_JOINTS order, ONLY for receivers that read stack order (the simulator's stand-in / WBC, cpusim) - set it explicitly
         there. Hand fields are the Dex3 7-joint order either way (unchanged)."""
@@ -289,6 +297,15 @@ class GrootPlannerController(Controller):
                 self._ref_why = ("facing state file has no SONIC deploy identity (older package or deploy_identity none): the frame "
                                  "cannot be checked: restart the SONIC deploy, then serve --deploy-restarted, then ARM")
         # walk-start hysteresis (opt-in, default off): start at >= start_speed from standing, keep walking down to continue_speed
+        if walk_wz_max is not None and not (math.isfinite(walk_wz_max) and walk_wz_max > 0.0):
+            raise ValueError("walk_wz_max: > 0 rad/s, or unset")
+        self.walk_wz_max = None if walk_wz_max is None else float(walk_wz_max)    # turn rate while WALKING; in place is not limited
+        # G1_WALK2_SLOW=1: send normal walk (mode 2) below its 0.8 m/s range AS ASKED. Operator 2026-12-14, for the arm position. An
+        # earlier run on the robot did not move there; whether the policy steps, or how fast, is untested.
+        self.slow_mode_2 = os.environ.get("G1_WALK2_SLOW") == "1"
+        self.steady_upper_body = bool(steady_upper_body) and os.environ.get("G1_STEADY") != "0"
+        self._steady: list[float] | None = None       # last applied steady pose (None = the planner's own upper body)
+        self._posture = None
         wh = dict(walk_hysteresis or {})
         self.wh_enabled = bool(wh.get("enabled", False))
         self.wh_start, self.wh_continue = float(wh.get("start_speed", 0.3)), float(wh.get("continue_speed", 0.1))
@@ -341,6 +358,8 @@ class GrootPlannerController(Controller):
     def _optional(self) -> dict:
         ub = self._ub
         if ub is None:
+            if self._steady is not None and self.walk_mode in (1, 2):     # no hand fields: the planner keeps the hands
+                return {"upper_body_position": to_deploy_order(self._steady, self.upper_body_order)}
             return {}
         return {"upper_body_position": to_deploy_order(ub["body"], self.upper_body_order), "left_hand_joints": ub["left"],
                 "right_hand_joints": ub["right"]}
@@ -388,7 +407,7 @@ class GrootPlannerController(Controller):
             idle = not walking
         else:
             idle = v <= self.move_eps or v < self.min_walk_speed
-        if self.walk_mode == MODE_WALK and v < MODE_SPEED_RANGE[MODE_WALK][0]:
+        if self.walk_mode == MODE_WALK and v < MODE_SPEED_RANGE[MODE_WALK][0] and not self.slow_mode_2:
             idle = True                                   # walk mode starts at 0.8 m/s: below it stand (never raised to 0.8; robot rule 2026-12-11)
             self._walking = False
         if idle:
@@ -400,7 +419,7 @@ class GrootPlannerController(Controller):
             return self._message_builder(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0, **self._optional())
         mode = self._mode_for(v)
         lo, hi = MODE_SPEED_RANGE[mode]
-        speed = min(v, hi) if mode == MODE_SLOW_WALK else max(min(v, hi), lo)   # dead band below min_walk_speed (never raised), mode range
+        speed = min(v, hi) if mode == MODE_SLOW_WALK or self.slow_mode_2 else max(min(v, hi), lo)      # (slow_mode_2: never raised)   # dead band below min_walk_speed (never raised), mode range
         speed, yaw, rel = self.hold(mode, speed, self.yaw, math.atan2(vy, vx), self._cmd[2] if abs(self._cmd[2]) > self.turn_eps else 0.0)
         self.walk_correction = 0.0
         if self.heading_follow and self._body_yaw is not None:
@@ -477,7 +496,7 @@ class GrootPlannerController(Controller):
         (stream) or repeated for idle_burst_s (burst). Never sends the deploy's stop control or anything but the IDLE planner message."""
         self._streaming = False
         self._cmd = (0.0, 0.0, 0.0)
-        self._ub = self._ub_goal = None
+        self._ub = self._ub_goal = self._steady = None
         self._posture = None
         self._walking = False                             # LOW-1: walk hysteresis starts from standing again
         self.walk_mode = self.default_mode                # disarm / STOP / fault: IDLE now, the base mode next time
@@ -521,7 +540,7 @@ class GrootPlannerController(Controller):
                     self._send_idle()
                     self._last_send = self._next_send(now)
                 return
-            if not (0.0 <= now - self._last_step <= self.step_deadline):  # loop stalled or dead (or clock fault)
+            if not (-0.05 <= now - self._last_step <= self.step_deadline):  # loop stalled or dead (or clock fault)
                 self._fault = f"control loop silent for {now - self._last_step:.3f} s (deadline {self.step_deadline} s)"
                 self._enter_stand_hold(now)                   # the robot keeps standing: IDLE continues from this sender thread
                 return
@@ -567,6 +586,21 @@ class GrootPlannerController(Controller):
         with self._lock:
             self._ub_goal = None
             self._ub = None
+
+    def _advance_steady(self, state, dt: float) -> None:
+        """Ease the upper body towards STEADY_BODY while walking modes are on and nothing else commands the arms. Joints that are
+        not reported: leave the planner's motion alone (never a fault)."""
+        if not (self.steady_upper_body and self._streaming and self.limits is not None and self._ub is None and self._ub_goal is None
+                and self.walk_mode in (1, 2) and self._posture is None):
+            self._steady = None
+            return
+        prev = self._steady
+        if prev is None:
+            measured = dict(zip(state.joint_names, state.joint_pos)) if state is not None else {}
+            prev = [measured.get(n) for n in UPPER_BODY_JOINTS]
+            if any(q is None for q in prev):
+                return
+        self._steady, _events = clamp_joint_targets(UPPER_BODY_JOINTS, list(STEADY_BODY), prev, max(dt, 1e-3), self.limits)
 
     def _advance_upper_body(self, state, dt: float) -> None:
         """Rate-limit and clamp the arm/hand goal against the last applied targets (the measured pose on the first tick)."""
@@ -760,6 +794,9 @@ class GrootPlannerController(Controller):
         if not all(math.isfinite(x) for x in cmd) or not (math.isfinite(dt) and dt >= 0):
             raise ValueError("groot step: non-finite command or dt")
         with self._lock:
+            if self.walk_wz_max is not None and (self._walking or math.hypot(cmd[0], cmd[1]) >= self.wh_start - 1e-6):
+                # turning hard while walking made the policy take huge steps and almost fall (operator, 2026-12-14)
+                cmd = (cmd[0], cmd[1], max(-self.walk_wz_max, min(self.walk_wz_max, cmd[2])))
             if self.enabled and self._streaming:
                 self._cmd, self._last_step = cmd, now
                 if abs(cmd[2]) > self.turn_eps:
@@ -799,6 +836,7 @@ class GrootPlannerController(Controller):
                 else:
                     self._resync_t = None
                 self._advance_upper_body(state, dt)
+                self._advance_steady(state, dt)
         if self._thread is None:
             self.pump(now)
         return {"sent": self.sent, "yaw": self.yaw, "planner": self.last_planner, "command_msg": self.last_command}

@@ -79,6 +79,15 @@ class Robot:
 @pytest.mark.parametrize("yaw0", [0.0, math.pi, -1.6])
 def test_closed_loop_reaches_the_goal_around_the_wall(yaw0):
     r = Robot(WALL, yaw=yaw0)
+    ask, sent = r.nav.command, []                                    # the G1 answers about 1.3 s late (robot logs, 2026-12-14)
+
+    def late(state):
+        sent.append((r.t, ask(state)))
+        while len(sent) > 1 and r.t - sent[1][0] >= 1.3:
+            sent.pop(0)
+        return sent[0][1] if r.t - sent[0][0] >= 1.3 else (0.0, 0.0, 0.0)
+
+    r.nav.command = late
     r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
     low, vmax = r.run(90.0)
     assert math.hypot(r.x - 3.0, r.y) < 0.4, (r.x, r.y, r.nav.status()["state"], r.nav.status()["reason"])
@@ -189,6 +198,9 @@ def test_no_way_round_means_stand_and_no_replan_without_hold():
         raise ValueError("no route to the goal in the map")
     r.nav.planner, r.nav.route_clear = no_route, lambda path, extra: False
     r.t += 2.5
+    r.fix()
+    assert r.nav.maintain() is None                            # one look is not enough: the map flickers
+    r.t += 1.1
     r.fix()
     assert r.nav.maintain() == "no route" and r.nav.command(None) == (0.0, 0.0, 0.0)
     held = [False]
@@ -346,8 +358,8 @@ def test_a_pit_touching_the_blind_disc_is_not_crossed():
 def test_steer_delay_setting():
     from humanoid_arc_bme.onboard.runtime import path_follow as PF
     try:
-        assert PF.set_steer_delay("") == 0.4 and PF.set_steer_delay("0") == 0.0
-        assert PF.set_steer_delay("0.2") == 0.2 and PF.set_steer_delay("3") == 0.6
+        assert PF.set_steer_delay("") == 1.3 and PF.set_steer_delay("0") == 0.0
+        assert PF.set_steer_delay("0.2") == 0.2 and PF.set_steer_delay("3") == 1.5
         assert PF.set_steer_delay("0,4") == 0.0 and PF.set_steer_delay("nan") == 0.0 and PF.set_steer_delay("-1") == 0.0
     finally:
         PF.set_steer_delay("")
@@ -373,3 +385,15 @@ def test_held_message_clearance_falls_back_through_the_usual_width(monkeypatch):
     monkeypatch.delenv("G1_MESSAGE_HOLD")
     P.plan(None, 0.1, (0, 0), (1, 0))
     assert tried == [0.40]
+
+
+def test_a_route_blocked_for_one_look_is_not_replanned():
+    r = Robot([])
+    r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
+    r.run(3.0)
+    seen = iter([False, True, False, True])                    # route_clear: blocked, clear, blocked, clear
+    r.nav.route_clear = lambda path, extra: next(seen)
+    for _ in range(4):
+        r.t += 0.6
+        r.fix()
+        assert r.nav.maintain() is None

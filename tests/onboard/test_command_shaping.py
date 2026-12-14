@@ -105,9 +105,9 @@ def _modes(seq, clock=None, **kw):
     return out
 
 
-def test_hysteresis_is_on_in_the_shipped_config_and_start_continue_are_0_3_and_0_1():
+def test_hysteresis_is_on_in_the_shipped_config_and_start_continue_are_both_0_3():
     wh = yaml.safe_load((CONFIG_DIR / "robot_runtime.yaml").read_text())["groot"]["walk_hysteresis"]
-    assert wh["enabled"] is True and wh["start_speed"] == 0.3 and wh["continue_speed"] == 0.1 and wh["hold_s"] == 1.5
+    assert wh["enabled"] is True and wh["start_speed"] == 0.3 and wh["continue_speed"] == 0.3 and wh["hold_s"] == 1.5
     g = yaml.safe_load((CONFIG_DIR / "robot_runtime.yaml").read_text())["groot"]
     assert g["walk_start_floor"] is True and g["min_walk_speed"] == 0.3
 
