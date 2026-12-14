@@ -87,6 +87,13 @@ def test_disarm_stop_emergency_send_idle_never_stop_control():
     assert "not supported" in c.damp(0.4)
 
 
+def test_a_step_landing_just_after_the_sender_read_the_clock_is_not_a_fault():
+    tx, c = make(step_deadline_s=0.15)
+    c._streaming, c._last_step = True, 1.0002
+    c.pump(1.0)
+    assert c._fault is None
+
+
 def test_step_deadline_sends_idle_and_latches_fault():
     tx, c = make(step_deadline_s=0.15)
     c.on_arm(0.0, None)

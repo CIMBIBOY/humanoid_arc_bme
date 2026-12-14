@@ -87,10 +87,11 @@ if os.environ.get("G1_WALK_FLOOR") == "1":
 if os.environ.get("G1_MESSAGE_HOLD") == "1":
     TUNE["slow_radius"] = 0.45          # hold the speed through gentle turns: every speed change is a new walking message
 GOAL_START_S = 60.0                      # a goal not started within this is dropped
-MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 30, 0.8, 0.5, 60.0      # twice as quick to react since 2026-12-11
+MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 30, 2.0, 0.5, 15.0      # twice as quick to react since 2026-12-11
 REPLAN_PERIOD_S = 0.25
 PARTIAL_GAIN_M = 0.3        # a new goal's part route must end at least this much nearer to the goal than the robot is
 MAP_BLOCKED_BEFORE_REPLAN_S = 1.0
+PIVOT_OVER = 1.75                 # walk_wz_max: a wanted turn rate this many times the walking limit is turned in place
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
 TRAVEL_FACTOR, TRAVEL_EXTRA_M = 3.0, 10.0   # a goal is dropped after walking this much more than its straight distance (exploring in circles)
 
@@ -302,7 +303,8 @@ class NavSessionAdapter:
         self.replans += 1
         if blocked:                                                   # remember what the guard sees, across the corridor
             c, s = math.cos(fix[3]), math.sin(fix[3])
-            self.virtual = [v for v in self.virtual if now - v[0] <= VIRTUAL_TTL_S]
+            # only the newest wall: they piled up over a goal and fenced the robot in (robot, 2026-12-14: 14 of 23 such replans failed)
+            self.virtual = []
             self.virtual += [(now, fix[1] + c * d - s * side, fix[2] + s * d + c * side) for side in (-0.15, 0.0, 0.15)]
         goals = list(self.goals)
         while len(goals) > 1 and math.dist(here, goals[0]) < 0.5:
@@ -433,6 +435,19 @@ class NavSessionAdapter:
         if self.goal_path is not None:
             if TUNE["walk_floor"] and self.s.follower.state == "TRACK" and 0.05 < vx < GOAL_LIMITS["v_min"]:
                 vx = GOAL_LIMITS["v_min"]                         # (the obstacle stage runs after this and still caps or stops it)
+            limit = TUNE.get("walk_wz_max")
+            if limit:
+                # A bend too tight to walk at this turn rate is turned IN PLACE (then walked), instead of walking a wide arc off the
+                # route; back to walking once the wanted rate is within the limit again.
+                if abs(wz) > PIVOT_OVER * limit and vx > 0.05:
+                    self._pivot = True
+                elif abs(wz) <= limit:
+                    self._pivot = False
+                if vx > 0.05:
+                    if getattr(self, "_pivot", False):
+                        vx = 0.0
+                    else:                                         # the controller limits it too; steer-ahead must use what is sent
+                        wz = max(-limit, min(limit, wz))
             self._sent.append((now, vx, wz))
         return (vx, vy, wz)
 

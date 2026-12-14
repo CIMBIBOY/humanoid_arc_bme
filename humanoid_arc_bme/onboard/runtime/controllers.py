@@ -192,7 +192,7 @@ class VendorLocoController(Controller):
                     r = self._call(self.client.GetFsmId)
                     self.fsm_id = r[1] if isinstance(r, tuple) and len(r) == 2 and r[0] == 0 else None
                 return
-            if not (0.0 <= now - self._last_step <= self.step_deadline):  # UI-02: loop stalled or dead (or clock fault)
+            if not (-0.05 <= now - self._last_step <= self.step_deadline):  # UI-02: loop stalled or dead (or clock fault)
                 self._latest = None  # stop renewing the vendor's duration; the zero below is the last velocity call
                 self._fault = f"control loop silent for {now - self._last_step:.3f} s (deadline {self.step_deadline} s)"
                 self._zero()

@@ -385,6 +385,10 @@ class OperatorRuntime:
         out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
                          "warn": m.warn, "usable": sonic_modes.usable(m, base.vx_max),
                          "confirm": "" if m.id == sonic_modes.DEFAULT_ID else sonic_modes.confirm_phrase(m)} for m in sonic_modes.MODES]
+        for m in out["modes"]:
+            if m["id"] == sonic_modes.WALK_ID:        # the page shows this note: say why the robot stands (operator, 2026-12-14)
+                m["warn"] = ("SLOW normal walk (G1_WALK2_SLOW): never seen to work on this robot." if getattr(c, "slow_mode_2", False) else
+                             "THE ROBOT STANDS BELOW 0.8 m/s in this mode: raise the speed slider, or choose slow walk. " + m["warn"])
         out["limits"] = {"vx": self.lim.vx_max, "wz": self.lim.wz_max}
         out["sending"] = getattr(c, "last_planner", None)
         return out

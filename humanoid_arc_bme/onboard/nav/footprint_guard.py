@@ -132,6 +132,8 @@ def obstacle_cells(levelled: np.ndarray, floor_z: float, cfg: FootprintConfig) -
     return np.c_[centres, top[keep]]
 
 
+TURNING_RAD_S, TURN_SETTLE_S = 0.15, 1.0       # planner points are not learnt while turning, or just after
+SOLID_AFTER_S, SOLID_KEEP_S = 1.0, 1.5
 TURN_HALF_WIDTH_M = 0.50          # cells this far to a side still count for a turn in place
 
 
@@ -190,6 +192,9 @@ class FootprintGuard:
     _candidate: dict = {}                  # the same
     _recent: tuple = ()                    # raw cell centres of the last two updates (live_confirm)
     _settle_until: float = -math.inf       # after a pose jump
+    _solid: dict = {}                      # odom 0.1 m cell -> (first, last) time seen live (route planner)
+    _solid_pose: tuple | None = None
+    _turned_at: float = -math.inf
 
     def __init__(self, lidar, depth=None, joints_fn=None, attitude_fn=None, pose_fn=None, cfg: FootprintConfig = FootprintConfig(),
                  clock=time.monotonic, body: OwnBody | None = None):
@@ -221,6 +226,7 @@ class FootprintGuard:
             self.generation += 1
             self._mem, self._pose, self._jumped, self._key = np.zeros((0, 4)), None, False, None
             self._last_hit, self._recent, self._candidate, self._settle_until = {}, (), {}, -math.inf
+            self._solid, self._solid_pose = {}, None
             self._stamp, self._cells = None, np.zeros((0, 3))          # no reading until the next update
             self.info = {"reason": "memory cleared"}
 
@@ -262,6 +268,7 @@ class FootprintGuard:
             if self._jumped and c.pose_jump_settle_s > 0:
                 # the remembered points sit in the old frame: forget them and look again (operator 2026-12-14). Not ready until then.
                 self._mem, self._last_hit, self._recent, self._candidate = np.zeros((0, 4)), {}, (), {}
+                self._solid, self._solid_pose = {}, None
                 self._jumped, self._settle_until = False, self.clock() + c.pose_jump_settle_s
             self._pose = pose if self.clock() < self._settle_until else self._pose
             if self.clock() < self._settle_until:
@@ -307,6 +314,7 @@ class FootprintGuard:
         cells = obstacle_cells(p, 0.0, c)
         cells = cells[np.hypot(cells[:, 0], cells[:, 1]) >= c.body_inside_m]      # the robot itself (own-body mask leaks, its rope)
         cells = self._steady(cells)
+        self._track_solid(cells, pose)
         if c.memory:
             cells = self._remember(cells, np.vstack(seen_floor), pose, views)
             self._pose = pose
@@ -327,11 +335,17 @@ class FootprintGuard:
         self._recent = (history + (cells[:, :2].copy(),))[-2:]
         if not history or not len(cells):
             return cells
+        # grid lookup, not point against point (that took 0.1-0.7 s with a few thousand cells and starved the guard, 2026-12-14)
+        res = c.cell_m
+        r = int(c.live_match_m / res + 1e-9)
+        offsets = np.array([(i, j) for i in range(-r, r + 1) for j in range(-r, r + 1) if i * i + j * j <= r * r + 1e-9])
+        key = lambda a: (a[:, 0] + (1 << 20)) * (1 << 21) + a[:, 1] + (1 << 20)
+        ij = np.floor(cells[:, :2] / res).astype(np.int64)
         seen = np.ones(len(cells), dtype=int)
         for old in history:
             if len(old):
-                d = cells[:, None, :2] - old[None, :, :]
-                seen += (np.einsum("ijk,ijk->ij", d, d) <= c.live_match_m ** 2 + 1e-9).any(axis=1)
+                around = (np.floor(old[:, :2] / res).astype(np.int64)[:, None, :] + offsets[None, :, :]).reshape(-1, 2)
+                seen += np.isin(key(ij), key(around))
         return cells[seen >= min(c.live_confirm, 1 + len(history))]
 
     def _explain(self, names: list, clouds: list, cells: np.ndarray) -> None:
@@ -432,6 +446,36 @@ class FootprintGuard:
         ahead = (x > 0.0) & (np.abs(y) <= TURN_HALF_WIDTH_M)
         return tuple(float(r[m].min()) if m.any() else math.inf for m in (ahead & (y >= 0.0), ahead & (y < 0.0)))
 
+    def _track_solid(self, live: np.ndarray, pose) -> None:
+        """Cells fit for the route planner: seen LIVE, again and again for SOLID_AFTER_S, while the robot was NOT turning. Turning
+        smeared one-off and remembered points into ghost obstacles beside goals (robot, 2026-12-14). The guard itself is unchanged."""
+        if pose is None:
+            return
+        t = self.clock()
+        was, self._solid_pose = self._solid_pose, (t, pose[2])
+        if was is not None and t > was[0] and abs(math.remainder(pose[2] - was[1], 2.0 * math.pi)) / (t - was[0]) > TURNING_RAD_S:
+            self._turned_at = t
+        if t - self._turned_at < TURN_SETTLE_S:          # turning: learn nothing new, forget nothing
+            self._solid = {k: (t - (last - first), t) for k, (first, last) in self._solid.items()}      # (no older either)
+            return
+        c, s = math.cos(pose[2]), math.sin(pose[2])
+        odom = live[:, :2] @ np.array([[c, s], [-s, c]]) + (pose[0], pose[1]) if len(live) else np.zeros((0, 2))
+        keys = {(int(i), int(j)) for i, j in np.floor(odom / 0.1).astype(np.int64).tolist()}
+        solid = {k: v for k, v in self._solid.items() if t - v[1] <= SOLID_KEEP_S}
+        for k in keys:
+            first, last = solid.get(k, (t, t))
+            solid[k] = (first if t - last <= SOLID_KEEP_S else t, t)
+        self._solid = solid
+
+    def obstacle_points(self, within_m: float = 3.0) -> list:
+        """[(x, y), ...] odom positions of the SOLID cells (see _track_solid) near the robot, for the route planner, which only has
+        the lidar map and so led the robot up to things only the depth camera sees."""
+        pose = self._pose
+        if pose is None or self._stamp is None:
+            return []
+        pts = [((i + 0.5) * 0.1, (j + 0.5) * 0.1) for (i, j), (first, last) in self._solid.items() if last - first >= SOLID_AFTER_S]
+        return [p for p in pts if math.hypot(p[0] - pose[0], p[1] - pose[1]) <= within_m]
+
     def snapshot(self) -> tuple:
         """(oldest input stamp or None, forward reading, rear reading)."""
         if self._stamp is None:
@@ -488,6 +532,7 @@ class GuardWorker:
             stamp, fwd, rear = self.guard.snapshot()
             self._result = None if stamp is None else (self.guard.clock(), stamp, fwd, rear, gen)
             self._sides = self.guard.turn_sides()
+            self._odom = self.guard.obstacle_points()
             self.error = None
         except Exception as e:  # noqa: BLE001 - any failure means no reading
             self._result, self.error = None, f"{type(e).__name__}: {e}"
@@ -516,6 +561,10 @@ class GuardWorker:
             return None
         return r[2] if direction >= 0 else r[3]
 
+    def obstacle_points(self) -> list:
+        """FootprintGuard.obstacle_points of the current result ([] without a fresh reading)."""
+        return [] if self(1) is None else getattr(self, "_odom", [])
+
     def turn_sides(self) -> tuple | None:
         """FootprintGuard.turn_sides of the current result, or None without a fresh reading."""
         return None if self(1) is None else getattr(self, "_sides", None)
@@ -543,8 +592,13 @@ class DepthPoints:
         def __init__(self, stamp, points):
             self.stamp, self.points = stamp, points
 
-    def __init__(self, source, stride: int = 4, max_range: float = 3.0, start: bool = True):
+    def __init__(self, source, stride: int = 4, max_range: float = 3.0, start: bool = True, reopen=None, stall_s: float = 4.0,
+                 retry_s: float = 15.0, clock=time.monotonic):
         self.source, self.stride, self.max_range = source, int(stride), float(max_range)
+        # reopen: () -> a new camera source. A camera that stops delivering is closed and opened again (operator, 2026-12-14: it
+        # stayed silent for 105 s and the guard held the robot until the page was restarted). None = never.
+        self.reopen, self.stall_s, self.retry_s, self.clock = reopen, float(stall_s), float(retry_s), clock
+        self._fresh_at, self._next_try, self.reopens = clock(), 0.0, 0
         self._frame = None
         self.error: str | None = None
         self._stop = threading.Event()
@@ -562,6 +616,7 @@ class DepthPoints:
             f = f[1]
         if f is not None and (self._frame is None or f.stamp != self._frame.stamp):
             self._frame = self._Frame(f.stamp, depth_to_points(f, max_range=self.max_range, stride=self.stride))
+            self._fresh_at = self.clock()
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -572,6 +627,24 @@ class DepthPoints:
             except Exception as e:  # noqa: BLE001 - the frame goes stale and the guard stops
                 self.error = f"{type(e).__name__}: {e}"
                 self._stop.wait(0.2)
+            self.revive()
+
+    def revive(self) -> None:
+        """Open a silent camera again (in the camera's own thread: the guard keeps answering, and stays stopped, meanwhile)."""
+        now = self.clock()
+        if self.reopen is None or self._stop.is_set() or now - self._fresh_at < self.stall_s or now < self._next_try:
+            return
+        self._next_try = now + self.retry_s
+        print(f"depth camera silent for {now - self._fresh_at:.0f} s: opening it again")
+        try:
+            getattr(self.source, "close", lambda: None)()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.source = self.reopen()
+            self.reopens += 1
+        except Exception as e:  # noqa: BLE001 - tried again after retry_s
+            self.error = f"{type(e).__name__}: {e}"
 
     def latest(self):
         return self._frame

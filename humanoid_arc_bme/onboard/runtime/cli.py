@@ -224,7 +224,7 @@ def build_operator(args, clock=time.monotonic):
             groot = GrootPlannerController(FakeTransport() if args.io == "fake" else ZmqPubTransport(endpoint),
                                            enabled=True, limits=limits, upper_body_order=ub_order, stand_on_disarm=stand, walk_mode=wm,
                                            start_control=bool(gc.get("start_control", False)),   # ARM also starts the deploy's policy (robot_runtime.yaml)
-                                           min_walk_speed=float(gc.get("min_walk_speed", 0.0)), walk_hysteresis=gc.get("walk_hysteresis"),
+                                           min_walk_speed=float(gc.get("min_walk_speed", 0.0)), walk_hysteresis=gc.get("walk_hysteresis"), walk_wz_max=gc.get("walk_wz_max"), steady_upper_body=bool(gc.get("steady_upper_body", False)),
                                            facing_state_path=fpath, allow_walk_mode_2=bool(gc.get("allow_walk_mode_2", False)),
                                            deploy_identity=(find_deploy if args.io != "fake" and di == "proc" else None),
                                            deploy_age=(deploy_start if args.io != "fake" and di == "proc" else None),
@@ -372,6 +372,7 @@ def build_operator(args, clock=time.monotonic):
             # on unless G1_WALK_FLOOR=0: below 0.3 m/s the robot stands, so a turn must not slow under it (page: Walking card)
             set_walk_floor(os.environ.get("G1_WALK_FLOOR", "") != "0")
             TUNE["start_speed"] = 0.0 if os.environ.get("G1_WALK_START") == "0" else 0.3      # a walk starts at 0.3, not from zero
+            TUNE["walk_wz_max"] = (rcfg.get("groot") or {}).get("walk_wz_max")      # the same limit the controller applies
             print(f"click-to-go speed: {set_goal_speed(rt.sup.lim.vx_max, rt.sup.lim.wz_max):.2f} m/s", flush=True)
             if rt.sup.lim.vx_max < 0.32:
                 print("click-to-go WILL NOT WALK: the limits file allows less than the robot's walking speed (use g1_limits_today.yaml)", flush=True)
