@@ -76,3 +76,18 @@ def test_footprint_sensors_file_differs_from_the_lidar_file_only_in_the_obstacle
     assert b["obstacle"]["source"] == "footprint" and "footprint" in b["obstacle"]
     a.pop("obstacle"); b.pop("obstacle")
     assert a == b
+
+
+def test_deploy_variant_default_is_release_and_adds_no_flags():
+    cfg = sc.load(REPO / "config" / "sonic.yaml")
+    out = sc.exports(cfg)
+    assert "SONIC_VARIANT=release" in out and "SONIC_DEPLOY_ARGS=''" in out
+
+
+def test_deploy_variant_v1_1_adds_the_harness_flags_and_unknown_is_refused(tmp_path):
+    cfg = shipped(); cfg["deploy"]["variant"] = "sonic_v1_1"
+    out = sc.exports(sc.load(write(tmp_path, cfg)))
+    assert "policy/sonic_v1_1/model" in out and "4,10=1.5" in out and "--motor-kp-scale" in out and "--motor-kd-scale" in out
+    cfg["deploy"]["variant"] = "nonsense"
+    with pytest.raises(sc.ConfigError):
+        sc.load(write(tmp_path, cfg))

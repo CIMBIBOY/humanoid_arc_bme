@@ -11,6 +11,8 @@ tmux_session: deploy
 deploy:
   dir: ~/GR00T-WholeBodyControl/gear_sonic_deploy
   input_type: zmq_manager        # the web client talks to the deploy over ZMQ (tcp://127.0.0.1:5556)
+  variant: release               # release (unchanged) | sonic_v1_1 = NVIDIA v1.1 checkpoint + ankle pitch kp/kd x1.5 (motors 4,10). Harness-validated only
+                                 # (0 falls, 3 reps; landing speed and foot descent about halved, +12 % time). Needs policy/sonic_v1_1/ on the Jetson. Back = release.
 
 ui:
   limits: g1_limits_today.yaml   # file in config/: caps on forward / sideways / turn speed (NOT validated on the robot)

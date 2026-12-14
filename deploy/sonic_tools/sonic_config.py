@@ -12,6 +12,10 @@ REPO = Path(__file__).resolve().parents[2]
 TOP = {"tmux_session", "deploy", "ui", "logging", "vendor", "send"}
 BINDS = {"tailscale", "lan", "localhost"}
 GUARDS = {"lidar", "footprint", "off"}
+# deploy.variant: which SONIC checkpoint `sonic --deploy` starts. "release" = the deploy's own default (unchanged). "sonic_v1_1" = NVIDIA's v1.1
+# checkpoint with ankle pitch kp/kd x1.5 (motors 4 and 10), exactly the flags the Isaac harness used (isaac/sonic.py). Harness-validated only.
+VARIANTS = {"release": [], "sonic_v1_1": ["--cp", "policy/sonic_v1_1/model", "--obs-config", "policy/sonic_v1_1/observation_config.yaml",
+                                          "--motor-kp-scale", "4,10=1.5", "--motor-kd-scale", "4,10=1.5"]}
 
 
 class ConfigError(ValueError):
@@ -49,6 +53,8 @@ def load(path: Path | str) -> dict:
         raise ConfigError("tmux_session must be a name")
     if not isinstance(dep.get("dir"), str) or not isinstance(dep.get("input_type"), str):
         raise ConfigError("deploy.dir and deploy.input_type are required")
+    if dep.get("variant", "release") not in VARIANTS:
+        raise ConfigError(f"deploy.variant must be one of {sorted(VARIANTS)}")
     if not isinstance(off.get("vendor_mode"), str) or not isinstance(off.get("confirm"), bool):
         raise ConfigError("vendor.vendor_mode (name) and vendor.confirm (true/false) are required")
     if not isinstance((cfg.get("send") or {}).get("target"), str) or ":" not in cfg["send"]["target"]:
@@ -69,6 +75,8 @@ def exports(cfg: dict) -> str:
         "SONIC_TMUX": cfg["tmux_session"],
         "SONIC_DEPLOY_DIR": os.path.expanduser(dep["dir"]),
         "SONIC_INPUT": dep["input_type"],
+        "SONIC_VARIANT": dep.get("variant", "release"),
+        "SONIC_DEPLOY_ARGS": " ".join(shlex.quote(a) for a in VARIANTS[dep.get("variant", "release")]),
         "SONIC_LIMITS": ui["limits"],
         "SONIC_BIND": ui["bind"],
         "SONIC_SLAM": "1" if ui["slam"] else "0",

@@ -67,7 +67,8 @@ case "$ACTION" in
     deploy_running && { echo "the SONIC deploy is already running (tmux window $SONIC_TMUX:sonic). Stop it with O there first."; exit 1; }
     has_window sonic && run tmux kill-window -t "$SONIC_TMUX:sonic"
     LOG="$RUNS/sonic_console_$TS.txt"
-    open_window sonic "bash -lc 'cd $(printf %q "$SONIC_DEPLOY_DIR") && bash deploy.sh --input-type $(printf %q "$SONIC_INPUT") real; echo; echo \"[deploy exited]\"; exec bash'"
+    [ "$SONIC_VARIANT" != release ] && echo "!!! SONIC variant $SONIC_VARIANT (deploy.variant in $CFG): $SONIC_DEPLOY_ARGS  (harness-validated only, NOT run on the robot; the first start may build TensorRT engines on the Jetson)"
+    open_window sonic "bash -lc 'cd $(printf %q "$SONIC_DEPLOY_DIR") && bash deploy.sh $SONIC_DEPLOY_ARGS --input-type $(printf %q "$SONIC_INPUT") real; echo; echo \"[deploy exited]\"; exec bash'"
     run tmux pipe-pane -t "$SONIC_TMUX:sonic" -o "cat >> $LOG"
     echo "SONIC deploy starting in tmux window $SONIC_TMUX:sonic (console saved to $LOG)."
     echo "  tmux attach -t $SONIC_TMUX     (Ctrl-b 0 = deploy, Ctrl-b 1 = runtime)"
