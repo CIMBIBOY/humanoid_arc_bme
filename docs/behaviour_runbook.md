@@ -60,3 +60,9 @@ runner's last words: lying = 1 s damping; upright = the last command frozen unti
 - Runtime deploy-identity check: every fall starts a NEW deploy process; the runtime's check needs its confirm_deploy_restarted.
 - Robot log 2026-12-15: HOLD_FOR_SONIC at +60 ms with `sent 0` at every swap; re-check with v4 before trusting the hand-over.
 - Dex3 hands: the supervisor does not command them (the guard's hand curl is off in the spec).
+
+## Isaac rerun after the audit fixes (2026-12-15, run sup_chain_r4, 1 cycle, `--overrun-factor 4`, host load ~60)
+
+2 back get-ups (deploy readiness lines seen, fall guard armed over the runner's HOLD_FOR_SONIC / GATE_OPEN without a false fire), 1 push,
+1 guard fire (capture-point, 0 SONIC rt/lowcmd after the stop gate, fire gap 0.0 s), landed supine, 0 hand-floor contacts, 2 writer
+switches, unsafe_writes 0, worst loop period 53 ms. Teardown: Damp -> SETTLE, then SIGTERM = stop and a clean exit (summary written).
