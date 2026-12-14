@@ -85,6 +85,14 @@
     <div id="pane-ros" class="pane" hidden>
       <p class="hint">Uses the latest /cmd_vel from the ROS 2 wrapper (zero if older than 0.5 s). The heartbeat from this page is still the deadman.</p>
     </div>
+    <div id="taskbox">
+      <input id="saytext" type="text" placeholder="bring me the cup" autocomplete="off">
+      <button id="saysend">Send task</button> <button data-say="what do you see">What do you see?</button>
+      <button data-say="bring me the cup">Bring me the cup</button> <button data-say="release">Release</button> <button data-say="stop">Stop task</button> <button data-say="arms down">Arms down</button>
+      <p id="saymsg" class="msg"></p>
+      <button id="sayok" hidden>Confirm: do it</button>
+      <p class="hint">Needs G1_FETCH=1. No hold-to-run: a confirmed task moves until it ends. STOP / Space / Esc stops it.</p>
+    </div>
     <button id="holdbtn" class="hold" hidden title="Hold to run: the robot follows the path / cmd_vel only while this is pressed">HOLD TO RUN</button>
   </section>
 

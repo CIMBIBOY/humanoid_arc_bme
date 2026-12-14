@@ -52,8 +52,8 @@ HAND_HULL_PATH = CONFIG_DIR / "dex3_right_hand_hull.json"   # measured Dex3 hand
 STANCE_M = {"top": (0.42, 0.18), "side": (0.275, 0.35)}
 # top: NOT the kinematic reach set's deepest point (0.43, 0.21): there the arm reaches 3 cm further out and SONIC answered with waist
 # roll / pitch at their limits and up to 17 deg tilt (Isaac k1, mug 1 of 4) against mug 4 of 4 here (j1/j2). Balance, not only reach.
-TIMEOUTS = {"plan": 8.0, "ready": 12.0, "pregrasp": 12.0, "approach": 10.0, "close": 4.0, "grip": 4.0, "lift": 8.0, "place": 15.0, "release": 4.0, "retreat": 8.0,
-            "home": 8.0}
+TIMEOUTS = {"plan": 40.0, "ready": 30.0, "pregrasp": 30.0, "approach": 30.0, "close": 4.0, "grip": 4.0, "lift": 8.0, "place": 15.0, "release": 4.0, "retreat": 8.0,
+            "home": 40.0}
 HELD = ("lift", "rise", "carry", "place")
 
 
@@ -91,6 +91,9 @@ class PickConfig:
     goal_tol_m: float = 0.01                    # reached = setpoint within this of the (filtered) goal, measured within reach_tol, for
     reach_settle_ticks: int = 3                 # this many ticks in a row (X1: the former 1 mm test never passed with 5 mm pose noise)
     goal_filter_s: float = 0.15                 # low-pass of the arm goal against pose noise (the base is still while the arms move)
+    table_z_m: float | None = None              # top grasp: the table's height above the floor: the hand lifts past it straight up
+    table_edge_m: float | None = None           # ... and behind its near edge (ahead of the body at the start)
+    table_clear_m: float = 0.15                 # hand pocket above the table while passing the edge
     close_align_tol_m: float = 0.01             # one hand: fingers close only once the measured hand is this close to the grasp pose (mean
     close_align_s: float = 1.5                  # over close_avg_s; the approach ends at reach_tol = 3 cm); not by then: retry / abort, never close
     close_avg_s: float = 0.3
@@ -674,7 +677,8 @@ class PickObjectSkill:
         pk = pocket_for(cfg.hand_hull_path, footprint_of(o, heading))
         if pk is None:
             return None, "no grasp pocket for this object in the Dex3 hand (clearance / support / contact / opposition all fail)"
-        self._align_tol = min(cfg.close_align_tol_m, pk.tolerance_m)
+        # a tolerance set looser than the default (no fingers fitted) is taken as it is; else the pocket narrows it
+        self._align_tol = cfg.close_align_tol_m if cfg.close_align_tol_m > 0.02 else min(cfg.close_align_tol_m, pk.tolerance_m)
         self._pocket_info = {"pocket": list(pk.centre), "pocket_tol_cm": round(100 * pk.tolerance_m, 1), "contact_closure": pk.contact_closure}
         return np.asarray(pk.centre, float), ""
 
@@ -761,6 +765,13 @@ class PickObjectSkill:
         ready_pick), then 'pregrasp' goes above the object."""
         if getattr(self, "_ready_sub", None) != (self._t_phase, "rise") and getattr(self, "_ready_sub", None) != (self._t_phase, "ready"):
             self._ready_sub = (self._t_phase, "rise")
+        if self._ready_sub[1] == "rise" and self.cfg.table_z_m is not None and not self.two_hand and not getattr(self, "_cleared", False):
+            if getattr(self, "_clear_goal", None) is None:
+                self._start_goal, self._clear_goal = self._beside_table(obs)
+            st = self._move(now, obs, self._clear_goal, 0.0, self.cfg.setpoint_speed_mps, 0.0, None)
+            if self.status == RUNNING and self._reached_last(obs, self._clear_goal):
+                self._cleared, self._goal_f, self._reach_n = True, None, 0
+            return st
         if self._ready_sub[1] == "rise":
             st = self._move(now, obs, self._top_rise, 0.0, self.cfg.setpoint_speed_mps, 0.0, None)
             if self.status == RUNNING and self._reached_last(obs, self._top_rise):
@@ -784,7 +795,7 @@ class PickObjectSkill:
         """`paused` (HOLD released): checks only (STOP, pose, tilt, joint limits, the grip while holding); nothing moves."""
         if self.status != RUNNING:
             return self._out(self._final)
-        self._dt = min(0.2, max(1e-3, now - self._last))
+        self._dt = min(0.5, max(1e-3, now - self._last))        # robot: ~0.4 s between steps; 0.2 halved the arm speed
         self._last_obs = obs
         self._last = now
         holding = self.phase in HELD
@@ -812,6 +823,9 @@ class PickObjectSkill:
                 self._slip_touchdown, self._touched, why = True, True, ""
         if not why and now - self._t_phase > self.cfg.timeouts.get(self.phase, 1e9):
             why = f"timeout in {self.phase}"
+            off = getattr(self, "_to_goal", None)
+            if off:                                                     # how far the hand stayed from the pose it waited for
+                why += f" (hand {100 * max(off.values()):.0f} cm from the target)"
         if not why and paused and self.phase in HELD:
             why = self._held_ok(obs)
         if why:
@@ -940,6 +954,8 @@ class PickObjectSkill:
         cl_r = closure if not self.two_hand else 0.0
         arm = self._targets(qr, ql, cl_r, 0.0)
         self._last_targets = arm
+        if self.phase == "ready" and self.cfg.table_z_m is not None and not self.two_hand and not err:
+            self.__dict__.setdefault("_trail", []).append((now,) + self._chain_from_targets(arm))
         if err:
             return self._abort(now, err)
         if reached and extra_ok and nxt:
@@ -950,6 +966,20 @@ class PickObjectSkill:
     def _c0(self):
         """The grasp point: the object centre, shifted along its vertical axis by the planned grasp height."""
         return np.asarray(self.obj.center, float) + np.array([0.0, 0.0, getattr(self, "_grasp_dz", 0.0)])
+
+    def _beside_table(self, obs) -> tuple:
+        """(where the grasp point is now, the same spot lifted above the table and pulled back behind its edge), both in the world."""
+        q = self._q(obs.joints, WAIST_JOINTS + RIGHT_ARM_JOINTS)
+        here = np.asarray(self._fk_contact(self.kin_r, q, self.pocket, obs, self.bias), float)
+        up = here.copy()
+        up[2] = max(here[2], self.cfg.table_z_m + self.cfg.table_clear_m)
+        if self.cfg.table_edge_m is not None:
+            x, y, yaw = (float(v) for v in obs.pose)
+            ahead = math.cos(yaw) * (up[0] - x) + math.sin(yaw) * (up[1] - y)
+            back = max(0.0, ahead - max(0.02, self.cfg.table_edge_m - 0.10))
+            up[0] -= back * math.cos(yaw)
+            up[1] -= back * math.sin(yaw)
+        return here, up
 
     def _p_pregrasp(self, now, obs):
         back = self.cfg.top_above_m if self._top else self.cfg.pre_distance_m   # top: above the object; side: backed off along the approach
@@ -971,7 +1001,8 @@ class PickObjectSkill:
             return st
         if not closing:
             self._close_hist.append((now, max(self._to_goal.values())))
-            self._close_hist = [(t, e) for t, e in self._close_hist if t >= now - cfg.close_avg_s - 1e-9]
+            recent = [(t, e) for t, e in self._close_hist if t >= now - cfg.close_avg_s - 1e-9]
+            self._close_hist = recent if len(recent) >= 2 else self._close_hist[-2:]      # a slow loop (robot: 2.5 Hz) still has two
             mean = float(np.mean([e for _, e in self._close_hist]))
             aligned = mean < self._align_tol and len(self._close_hist) >= 2
             if aligned:
@@ -1144,6 +1175,24 @@ class PickObjectSkill:
         return st
 
     def _p_home(self, now, obs):
+        trail = getattr(self, "_trail", None)
+        if trail:                                 # a table: to where the way up ended, then the same joint positions backwards
+            if getattr(self, "_back", None) is None:
+                self._back = (now, self._home_from)
+            t0, (qa, la) = self._back
+            s = (now - t0) / self.cfg.home_s
+            end = trail[-1][0]
+            if s < 1.0:
+                qr, ql = (1 - s) * qa + s * trail[-1][1], (1 - s) * la + s * trail[-1][2]
+            else:
+                at = end - (now - t0 - self.cfg.home_s)
+                k = max(0, int(np.searchsorted([e[0] for e in trail], at, side="right")) - 1)
+                qr, ql = trail[k][1], trail[k][2]
+                if at <= trail[0][0]:
+                    self._home_from, self._t_phase, self._trail = (qr, ql), now, []
+            arm = self._targets(qr, ql, 0.0, 0.0)
+            self._last_targets = arm
+            return self._out(arm)
         s = min(1.0, (now - self._t_phase) / self.cfg.home_s)
         qr0, ql0 = self._home_from
         qr = (1 - s) * qr0 + s * np.array((0.0, 0.0, 0.0) + tuple(GS.SONIC_ARM_DEFAULT))
