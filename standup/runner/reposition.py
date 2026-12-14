@@ -6,14 +6,14 @@ was validated from row-0-plus-noise (+-0.15 rad); a limb that a person left 1 ra
 motion is rate-limited (peak joint speed `max_rate`), at low gains (`gain_scale` x the row-0 gains), bounded in time, and aborted
 if the body starts to move on the floor.
 
-Invariants (tests/test_reposition.py, handover/reposition_eval.py):
+Invariants (tests/test_reposition.py; MuJoCo evidence of 2026-12-11, N = 200):
   R1  the get-up only ever starts from a robot lying on its BACK: gravity in the pelvis frame within SUPINE_CONE_DEG of -x
       (front and side are refused with a message saying which, `orientation_refusal`);
   R2  the commanded target is continuous (starts at the last command) and its speed never exceeds `max_rate` (cubic smoothstep, peak =
       1.5 x mean; the duration is set from the largest distance), whatever the distance;
   R3  bounded time: profile <= max_profile_s, settling <= settle_max_s, gain ramp gain_ramp_s;
   R4  the phase ends only (a) with every joint within tol_rad of row 0 and slow, or (b) after the time bound with every joint within
-      tol_hard_rad; both are inside the start errors v9 was validated from (evaluate.py starts: 0.50 rad median, 0.69 max, measured
+      tol_hard_rad; both are inside the start errors v9 was validated from (MuJoCo starts: 0.50 rad median, 0.69 max, measured
       over 200 conditions: the lying arms sag and press on the floor, so row 0 is never met exactly); else it aborts and the robot is
       damped (it is lying: safe);
   R5  the body must not roll: the gravity direction in the body frame moving more than roll_abort_deg from where it was at the start,
@@ -84,7 +84,7 @@ class RepositionCfg:
     min_time_s: float = 2.0
     max_profile_s: float = 12.0    # a distance that would need longer is refused at the start
     settle_max_s: float = 3.0      # after the profile: time to get within tol_rad
-    tol_rad: float = 0.25          # measured (MuJoCo, 200 evaluate.py starts): the plan's validated start is 0.50 rad median / 0.69 max from row 0
+    tol_rad: float = 0.25          # measured (MuJoCo, 200 randomised starts): the plan's validated start is 0.50 rad median / 0.69 max from row 0
     tol_hard_rad: float = 0.35     # (arms rest on the floor and sag/press there, 0.15-0.2 rad at the shoulders at any gain). Both inside that envelope.
     dq_arrive: float = 0.25        # rad/s: all joints slower than this on arrival
     gain_ramp_s: float = 0.5       # gains from the reposition gains to the plan's row-0 gains with the target held at row 0

@@ -1,7 +1,8 @@
-"""Keyframe get-up player: the robot-independent logic (numpy only). Used unchanged by the MuJoCo evaluation
-(evaluate.py) and by the robot runner copy (getup_runner_scripted.py).
+"""Keyframe get-up player: the robot-independent logic (numpy only). Used by the scripted get-up runner
+(runner/getup_scripted.py), which the behaviour supervisor (humanoid_arc_bme/behaviour) drives.
 
-Trajectory file (npz, 50 Hz, written by make_traj.py):
+Trajectory file (npz, 50 Hz; the shipped plans are traj/getup_back_i2w.npz and traj/getup_front_f3w.npz, each pinned by
+sha256 in its runner layout):
   q_ref  [T,29]  joint targets (hardware order), feed-forward offsets already included
   kp, kd [T,29]  gains to send
   bal    [T]     1 = standing-balance feedback active (ankle offsets from balance.Balancer)
@@ -11,7 +12,7 @@ Trajectory file (npz, 50 Hz, written by make_traj.py):
   tilt_lim [T]   abort if the IMU tilt exceeds this (deg); taken from the nominal run + margin
   dt, kx, kv, ky, kvy, max_shift   scalars; optional hip_k (hip pitch offset = hip_k * ankle pitch offset)
 After the last row the player holds the last row (pose, gains) with the Balancer on: that is the standing hold, which
-must hand over to SONIC (see README: hand-over).
+must hand over to SONIC (the hand-over is the runner's, runner/getup_runner.py).
 
 Per tick: index = round(t/dt); target = q_ref[i] (+ start blend + balance offsets), clipped to the joint range minus
 0.02 rad and to MAX_RATE rad per tick. Abort reasons are returned, never acted on here (the runner decides).
@@ -39,6 +40,7 @@ LEGS = np.r_[0:12]
 WAIST_ROLL = 13
 RETRY_FWD_Z = 0.3    # pelvis x axis z above this in the retry window = seated/lying on the back -> retry
 RETRY_WIN = 50       # rows (1 s) after retry_row in which that is checked
+REMOVED_KEYS = ("hover_row0", "hover_row1", "hover_eps_land", "hover_hip_min", "hover_blend")
 REQUIRED = ("q_ref", "kp", "kd", "bal", "com_b", "e_ref", "phase", "phase_names", "tilt_lim", "dt", "kx", "kv", "ky", "kvy",
             "max_shift")
 
@@ -48,6 +50,8 @@ def validate(tr, kp_max=None, kd_max=None, need_envelope=False):
     p = [f"missing {k}" for k in REQUIRED if k not in tr]
     if p:
         return p
+    p += [f"{k}: the sit-up 'hover' was removed (it cancelled the hip drive from a flat start on the robot, 2026-12-14)"
+          for k in REMOVED_KEYS if k in tr]
     T = len(tr["q_ref"])
     if T < 1 or abs(float(tr["dt"]) - 0.02) > 1e-9:
         p.append("T < 1 or dt != 0.02")
@@ -102,25 +106,8 @@ def validate(tr, kp_max=None, kd_max=None, need_envelope=False):
     if int(tr.get("retry_max", 0)) > 0:   # rows up to the end of the retry window are allowed to have no tilt limit
         st[:int(tr["retry_row"]) + RETRY_WIN + 1] = False
     if need_envelope and (not st.any() or float(np.max(np.asarray(tr["tilt_lim"])[st])) >= 179):
-        p.append("no tilt envelope on the stance rows (bal > 0): build it with envelope.py")
+        p.append("no tilt envelope on the stance rows (bal > 0): every stance row needs a finite tilt_lim")
     return p
-
-
-def leg_elevation(q_hip, quat):
-    """Elevation angle (rad, +up) of a straight leg's axis in the world for hip pitch q_hip and the pelvis orientation quat.
-    The leg axis in the pelvis frame is (-sin q, 0, -cos q): q = 0 hangs down, q = -pi/2 points horizontally forward."""
-    R = quat_to_rot(quat)
-    z = -np.sin(q_hip) * R[2, 0] - np.cos(q_hip) * R[2, 2]
-    return float(np.arcsin(np.clip(z, -1.0, 1.0)))
-
-
-def hip_for_elevation(eps, quat):
-    """Inverse of leg_elevation (the flexed branch, q < 0): hip pitch that puts a straight leg at elevation eps."""
-    R = quat_to_rot(quat)
-    rho = float(np.hypot(R[2, 0], R[2, 2]))
-    al = float(np.arctan2(R[2, 0], R[2, 2]))
-    c = float(np.clip(-np.sin(eps) / max(rho, 1e-6), -1.0, 1.0))
-    return al - float(np.arccos(c))
 
 
 def load_traj(path):
@@ -161,17 +148,6 @@ class Player:
         self.fb_cap = float(traj["fb_cap"]) if "fb_cap" in traj else 0.2
         self.fb_vec = np.asarray(traj["fb_vec"], float) if "fb_vec" in traj else None      # optional per-joint weights (default: waist roll only)
         self.fb_prev, self.fb_rate = None, 0.0
-        # optional soft landing of the legs in the sit-up ("hover", plan keys hover_row0/hover_row1/hover_eps_land): between the two
-        # rows the hip pitch is not the plan's but the one that holds the legs' world elevation at what it was at row 0 and then
-        # lowers it (smoothstep) to hover_eps_land by row 1, using the pelvis pitch from the IMU. The legs then touch the floor
-        # at ~0 speed however fast the torso came up. Files without hover_row0: unchanged.
-        self.hover_row0 = int(traj["hover_row0"]) if "hover_row0" in traj else -1
-        self.hover_row1 = int(traj["hover_row1"]) if "hover_row1" in traj else -1
-        self.hover_land = float(traj["hover_eps_land"]) if "hover_eps_land" in traj else -0.12
-        self.hover_eps0 = None
-        self.hover_hip_min = float(traj["hover_hip_min"]) if "hover_hip_min" in traj else -9.0      # most flexed hip pitch the hover may command
-        self.hover_blend = int(traj["hover_blend"]) if "hover_blend" in traj else 0     # rows after hover_row1 over which the hip returns to the plan
-        self.hover_last = None
         # optional roll-term fade by knee angle (plan keys roll_fade_k0 <= roll_fade_k1, rad): the leg-length roll term is scaled by
         # clip((knee_mean - k0)/(k1 - k0), 0, 1): off with straight legs (it limit-cycles there), full in the deep squat
         self.roll_fade = (float(traj["roll_fade_k0"]), float(traj["roll_fade_k1"])) if "roll_fade_k0" in traj else None
@@ -307,7 +283,6 @@ class Player:
                 self.prev_cmd = last          # keep rate limiting against the last command actually sent
                 self.bad_ticks = 0
                 self.bal.prev, self.bal.ev = None, np.zeros(2)
-                self.hover_eps0 = self.hover_last = None
                 tt, i, done = 0.0, self.restart_row, False
         if self.freeze_i is not None:
             i, done = self.freeze_i, self.freeze_i >= tr["T"] - 1 and done
@@ -315,17 +290,6 @@ class Player:
         if tt < START_BLEND_S:
             s = tt / START_BLEND_S
             tgt += (1.0 - (3 * s * s - 2 * s * s * s)) * self.q0_err
-        if self.hover_row0 >= 0 and self.hover_row0 <= i <= self.hover_row1:
-            if self.hover_eps0 is None:
-                self.hover_eps0 = float(np.mean([leg_elevation(q[0], quat), leg_elevation(q[6], quat)]))
-            f = min(max((i - self.hover_row0) / max(self.hover_row1 - self.hover_row0, 1), 0.0), 1.0)
-            f = 3 * f * f - 2 * f * f * f
-            eps = self.hover_eps0 + (self.hover_land - self.hover_eps0) * f
-            tgt[0] = tgt[6] = self.hover_last = max(hip_for_elevation(eps, quat), self.hover_hip_min)
-        elif self.hover_row0 >= 0 and self.hover_blend > 0 and self.hover_last is not None and self.hover_row1 < i <= self.hover_row1 + self.hover_blend:
-            f = (i - self.hover_row1) / self.hover_blend
-            f = 3 * f * f - 2 * f * f * f
-            tgt[0] = tgt[6] = self.hover_last * (1 - f) + tgt[0] * f
         off = np.zeros(29)
         if self.roll_fade is not None:
             k0, k1 = self.roll_fade

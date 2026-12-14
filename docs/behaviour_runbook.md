@@ -2,7 +2,7 @@
 
 Contract: docs/behaviour_chain.md. Code: humanoid_arc_bme/behaviour/. Config: config/behaviour.yaml.
 Status: CPU-tested and run in Isaac (full chain over DDS with the patched sim deploy). NOT run on the robot yet.
-Isaac (2026-12-14, `SCRIPT=sup_chain.py run_instance.sh`, run sup_chain_r3): 3 back get-ups, 2 pushes (1.4 m/s), 2 guard fires, 0 writer
+Isaac (2026-12-14, `standup/sim/run_instance.sh` with sup_chain.py, run sup_chain_r3): 3 back get-ups, 2 pushes (1.4 m/s), 2 guard fires, 0 writer
 overlaps, 0 SONIC commands after a stop gate. The run passed the sim-only `--overrun-factor 4` (busy shared PC; two earlier runs faulted
 `overrun_period` at the pinned 2.0), but its worst loop period was 43 ms, which the pinned layout also accepts. That run predates the
 audit fixes (2026-12-15); see the end of this file for the rerun.
@@ -13,9 +13,9 @@ Never patch or build in the original `~/GR00T-WholeBodyControl/gear_sonic_deploy
 
     cd ~/GR00T-WholeBodyControl && cp -a gear_sonic_deploy gear_sonic_deploy_chain && cd gear_sonic_deploy_chain
     F=src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp        # every patch touches only this file
-    patch $F < <repo>/standup/handover/sonic_standing_start_v3.patch          # 1. start gate + standing start v3 ('[start-gate]')
-    patch $F < <repo>/standup/scripted/night/fable/sonic_handover_v4.patch    # 2. hand-over v4, SONIC_HANDOVER_HOLD=1 ('[handover]')
-    patch $F < <repo>/standup/scripted/night/pipeline/sonic_stop_gate.patch   # 3. stop gate, SONIC_STOP_GATE_FILE ('[stop-gate]')
+    patch $F < <repo>/deploy/sonic_patches/sonic_standing_start_v3.patch   # 1. start gate + standing start v3 ('[start-gate]')
+    patch $F < <repo>/deploy/sonic_patches/sonic_handover_v4.patch         # 2. hand-over v4, SONIC_HANDOVER_HOLD=1 ('[handover]')
+    patch $F < <repo>/deploy/sonic_patches/sonic_stop_gate.patch           # 3. stop gate, SONIC_STOP_GATE_FILE ('[stop-gate]')
     source scripts/setup_env.sh && just build
 
 If the copy already has patch 1 (the robot tree has v3 today), `patch` reports it as applied: answer no, go on with 2 and 3.
@@ -61,6 +61,18 @@ runner's last words: lying = 1 s damping; upright = the last command frozen unti
 - Runtime deploy-identity check: every fall starts a NEW deploy process; the runtime's check needs its confirm_deploy_restarted.
 - Robot log 2026-12-15: HOLD_FOR_SONIC at +60 ms with `sent 0` at every swap; re-check with v4 before trusting the hand-over.
 - Dex3 hands: the supervisor does not command them (the guard's hand curl is off in the spec).
+
+## Isaac full chain (PC, sim deploy)
+
+    export ISAACLAB_DIR=/path/to/IsaacLab            # Isaac Sim 5.1; py.sh runs `isaaclab.sh -p`
+    export ARC_DATA_DIR=/path/to/data                # outputs go to $ARC_DATA_DIR/pipe_runs/NAME (or set PIPE_OUT)
+    export SCENE=/path/to/worldgen/scene             # default $ARC_DATA_DIR/datasets/worldgen/scenes/wg0.2.0-house-001124
+    export DEPLOY=/path/to/patched/sim/deploy LDP=<its LD_LIBRARY_PATH>   # the three patches, built for x86
+    standup/sim/run_instance.sh NAME IDX SEED CYCLES [--overrun-factor 4]  # IDX 0..9: private DDS domain and ports
+    standup/sim/stop_instance.sh NAME                                      # stop it (explicit pids)
+
+The harness (`sup_chain.py`) is physics + world only; it starts the supervisor (`--sim-loopback`) as a separate process, plays the
+operator, the runtime and the pushes, and writes `result.json` (per cycle: stood, guard latency, writer switches, hand contacts).
 
 ## Isaac rerun after the audit fixes (2026-12-15, run sup_chain_r4, 1 cycle, `--overrun-factor 4`, host load ~60)
 

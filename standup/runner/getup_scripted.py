@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Get-up runner, SCRIPTED TRAJECTORY mode: the scripted agent's keyframe player (scripted/player_core.py + balance.py,
-imported from there, not copied) on top of THIS folder's current getup_runner.py. Replaces scripted/getup_runner_scripted.py,
-whose base (scripted/getup_runner_base.py) is a stale 03:53 copy of the runner (Opus review 2026-12-11, section 2).
+"""Get-up runner, SCRIPTED TRAJECTORY mode: the keyframe player (scripted/player_core.py + balance.py, imported from there, not
+copied) on top of getup_runner.py. The behaviour supervisor (humanoid_arc_bme/behaviour) uses ScriptedRunner and load_checked;
+the CLI below is for bench work on one plan:
 
-    getup_scripted.py --traj ../scripted/traj/getup_v9.npz check   --layout layout_scripted_g1.yaml
-    getup_scripted.py --traj ../scripted/traj/getup_v9.npz replay  --layout layout_scripted_g1.yaml --replay ls.npz
-    getup_scripted.py --traj ../scripted/traj/getup_v9.npz dry-run --layout layout_scripted_g1.yaml --iface eth0
-    getup_scripted.py --traj ../scripted/traj/getup_v9.npz run     --layout layout_scripted_g1.yaml --iface eth0 --allow-lowcmd [...]
+    getup_scripted.py --traj ../scripted/traj/getup_back_i2w.npz check   --layout layout_scripted_g1_back_i2w.yaml
+    getup_scripted.py --traj ../scripted/traj/getup_back_i2w.npz replay  --layout layout_scripted_g1_back_i2w.yaml --replay ls.npz
+    getup_scripted.py --traj ../scripted/traj/getup_back_i2w.npz dry-run --layout layout_scripted_g1_back_i2w.yaml --iface eth0
+    getup_scripted.py --traj ../scripted/traj/getup_back_i2w.npz run     --layout layout_scripted_g1_back_i2w.yaml --iface eth0 --allow-lowcmd [...]
 
 Everything except the controller is getup_runner.py, unchanged: DDS link, prechecks, watchdog, clamps, the e-stop table
 (never damps an upright robot by itself), the PROTOCOL finished check, the SONIC gate, the ZMQ start sender, logging.
@@ -24,7 +24,7 @@ What this mode changes:
     freeze; otherwise damping);
   * an operator stop while upright (POLICY_HOLD) freezes the plan at the current row, the balancer keeps going;
   * done = the plan has ended AND the PROTOCOL finished check holds (0.5 s).
-NOTHING HERE HAS RUN ON A ROBOT.
+Robot runs: standup/robot_logs/ (getup_back_i2w, getup_front_f3w).
 """
 from __future__ import annotations
 

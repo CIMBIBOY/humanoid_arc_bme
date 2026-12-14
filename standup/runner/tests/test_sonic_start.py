@@ -148,7 +148,7 @@ def test_deploy_env_check(tmp_path):
 def test_no_gate_start_on_sonic_first_command(lay):
     """Fallback B (stock deploy, held robot): with a starter but no gate, the start goes out at SONIC's first rt/lowcmd."""
     import getup_runner as g
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     from test_done_replay import full_trace
 
     class St:
@@ -203,7 +203,7 @@ def test_env_relative_gate_path_refused(tmp_path):
 
 def test_any_stop_cancels_start(lay):
     import getup_runner as g
-    from conftest import ZeroPolicy, concat, lying, standing
+    from getup_helpers import ZeroPolicy, concat, lying, standing
 
     class St:
         def __init__(self):

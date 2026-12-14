@@ -55,7 +55,7 @@ def sole_points(q29, side):
     return p + _SOLE @ R.T
 
 
-# COM of the whole robot in the pelvis frame at SONIC's default pose (MuJoCo model, measured by balance_calib in sim_rise.py)
+# COM of the whole robot in the pelvis frame at SONIC's default pose (MuJoCo model, measured 2026-12-10)
 COM_PELVIS = np.array([0.0, 0.0, 0.0])
 E_REF = np.array([0.0, 0.0])
 

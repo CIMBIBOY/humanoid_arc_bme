@@ -4,7 +4,7 @@ import numpy as np
 
 import getup_runner as g
 import getup_scripted as gs
-from conftest import PRONE, SUPINE, RUNNER_DIR, lying, segment, concat
+from getup_helpers import concat, lying, PRONE, RUNNER_DIR, SCR_LAYOUT_FILE, segment, SUPINE
 from test_scripted import make_traj
 
 
@@ -26,7 +26,7 @@ def _traj():
 
 
 def _lay(gate, start_pose=None):
-    lay = g.load_layout(RUNNER_DIR / "layout_scripted_g1.yaml")
+    lay = g.load_layout(SCR_LAYOUT_FILE)
     sc = dict(lay.scripted or {})
     if start_pose:
         sc["start_pose"] = start_pose

@@ -260,13 +260,11 @@ def test_upright_again_after_fire_hands_back():
     assert g.state == "armed" and g.recovered and o is None
 
 
-@pytest.mark.parametrize("name", ["final_spec_v1.json", "final_spec_v2.json", "final_spec_v3.json", "final_spec_v3b_curl.json"])
-def test_tuning_specs_load_and_fire(name):
-    """the stored tuning specs (night/fall) give a working guard: fires on a synthetic fall in the forward and left directions."""
+def test_shipped_spec_loads_and_fires():
+    """the spec the behaviour supervisor loads (config/behaviour.yaml fall_guard.spec) gives a working guard: fires on a synthetic
+    fall in the forward and left directions."""
     import json
-    f = SCRIPTED / "night" / "fall" / name
-    if not f.exists():
-        pytest.skip(name + " not present")
+    f = SCRIPTED / "fall_guard_spec_v3.json"
     spec = json.loads(f.read_text())
     for d in (0.0, 90.0):
         g = fg.FallGuard(cfg=spec.get("cfg"), poses=spec.get("poses"))

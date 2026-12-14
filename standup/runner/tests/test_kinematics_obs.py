@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import getup_runner as g
-from conftest import PRONE, SUPINE, UPRIGHT, quat_pitch
+from getup_helpers import PRONE, SUPINE, UPRIGHT, quat_pitch
 
 MJCF = Path("/var/lib/sim-cache/work/GR00T-WholeBodyControl/gear_sonic_deploy/g1/g1_29dof.xml")
 

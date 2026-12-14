@@ -17,5 +17,5 @@ supervisor:
   handover_hold: true                # false = EXPLICIT override for a deploy without the v4 hand-over patch
   vendor_mode_check: true
 fall_guard:
-  spec: standup/scripted/fall_guard_spec_v3.json   # = standup/scripted/night/fall/final_spec_v3.json (Isaac-tuned reflex poses / gains)
-  cfg: {tilt_step: 15}                              # 'ts15', the recommended detector setting of the Isaac pipeline (PIPELINE.md)
+  spec: standup/scripted/fall_guard_spec_v3.json   # Isaac-tuned reflex poses / gains
+  cfg: {tilt_step: 15}                              # 'ts15', the detector setting of the Isaac chain runs (docs/behaviour_runbook.md)

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 
 import getup_runner as g
-from conftest import ConstPolicy, ZeroPolicy, concat, lying, run, standing
+from getup_helpers import ConstPolicy, ZeroPolicy, concat, lying, run, standing
 
 
 def test_single_hiccup_is_tolerated(lay):

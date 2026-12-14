@@ -5,7 +5,7 @@ import pytest
 import yaml
 
 import getup_runner as g
-from conftest import LAYOUT_FILE
+from getup_helpers import LAYOUT_FILE
 
 
 def base():
@@ -20,26 +20,15 @@ def test_standup_layout_parses(lay):
     np.testing.assert_allclose(lay.kp, g.SONIC_KP, atol=0.01)
     np.testing.assert_allclose(lay.kd, g.SONIC_KD, atol=0.001)
     assert lay.action_ema == 0.4 and lay.action_clip == 5.0 and np.all(lay.action_scale == 0.5)
-    assert lay.policy_path.name == "standup.onnx" and lay.policy_path.is_absolute()
 
 
-def test_sonic_constants_match_agent1_params():
-    """robot_params.py of the policy agent must agree with the runner's SONIC tables (same deploy source)."""
-    import importlib.util
-    p = g.Path(__file__).resolve().parents[2] / "policy" / "standup" / "robot_params.py"
-    if not p.exists():
-        pytest.skip("policy robot_params.py not present")
-    spec = importlib.util.spec_from_file_location("rp", p)
-    rp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(rp)
-    assert tuple(rp.JOINTS) == g.MOTOR_JOINTS
-    np.testing.assert_allclose(rp.DEFAULT_ANGLES, g.SONIC_DEFAULT)
-    np.testing.assert_allclose(rp.KP, g.SONIC_KP, rtol=1e-9)
-    np.testing.assert_allclose(rp.KD, g.SONIC_KD, rtol=1e-9)
-    np.testing.assert_allclose(rp.EFFORT, g.EFFORT)
-    np.testing.assert_allclose(rp.VELOCITY, g.VELOCITY)
-    lay = g.load_layout(g.Path(__file__).resolve().parents[1] / "layout_standup_g1.yaml")
-    assert lay.action_ema == rp.ACTION_EMA and lay.action_clip == rp.ACTION_CLIP and lay.history == rp.HISTORY
+def test_removed_policy_keys_are_refused():
+    """The ONNX policy path is gone: a layout that still names a policy file is refused, not silently ignored."""
+    for key, val in (("policy", "standup.onnx"), ("onnx_input", "obs"), ("policy_sha256", "0" * 64)):
+        d = base()
+        d[key] = val
+        with pytest.raises(g.LayoutError, match="unknown layout keys"):
+            g.layout_from_dict(d)
 
 
 @pytest.mark.parametrize("mutate, msg", [

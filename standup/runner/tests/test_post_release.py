@@ -1,10 +1,10 @@
-"""SWITCH_REVIEW S2 / S3: after RELEASED the runner keeps watching, read only. A FAKE deploy (log lines and a rt/lowcmd stream scheduled
+"""Switch review S2 / S3: after RELEASED the runner keeps watching, read only. A FAKE deploy (log lines and a rt/lowcmd stream scheduled
 on the replay clock) for each branch. The invariant under test everywhere: after the first foreign rt/lowcmd the runner never publishes."""
 import numpy as np
 import pytest
 
 import getup_runner as g
-from conftest import ZeroPolicy, concat, lying, quat_pitch, segment, standing
+from getup_helpers import ZeroPolicy, concat, lying, quat_pitch, segment, standing
 from test_done_replay import CFG, LOADED, MODE, full_trace
 
 GATE_T = 5.52          # the gate is touched at about this replay time with full_trace (see test_done_replay)
