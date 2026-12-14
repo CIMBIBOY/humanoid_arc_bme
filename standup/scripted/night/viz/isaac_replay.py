@@ -100,7 +100,9 @@ class Clip:
         self.dt = float(d["dt"])
         self.label = str(d["label"])
         T = len(self.q)
-        self.hand = (d["hand_floor"] | d["hand_self"]) if "hand_floor" in d else np.zeros(T, bool)
+        self.hand = np.zeros(T, bool)
+        for _k in ("hand_floor", "hand_self"):
+            if _k in d: self.hand = self.hand | np.asarray(d[_k], bool)
         # align: end-standing clips (get-ups) so the robot stands facing +x at the end, others so the first pose faces +x;
         # the lane centre = mean xy of the path
         upright_end = quat_rot(self.q[-1, 3:7], np.array([0, 0, 1.0]))[2] > 0.7

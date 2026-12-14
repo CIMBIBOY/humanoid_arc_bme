@@ -34,6 +34,7 @@ print(f"fg fired / swap SONIC->guard happened: {cnt('swapped_to_fg')}/{len(full)
 lat = [c["fg_latency_from_onset_s"] for c in full if c.get("fg_latency_from_onset_s") is not None]
 if lat:
     print(f"fg detect latency from fall onset (last tilt<12 deg before pelvis<0.5 m), s: n={len(lat)} median {S.median(lat):.2f} min {min(lat):.2f} max {max(lat):.2f}")
+print(f"hand-hand contact cycles: {sum(1 for c in full if c.get('hand_hand_contact_n',0)>0)}/{len(full)}   hand-body (hip/torso/legs) contact cycles: {sum(1 for c in full if c.get('hand_body_contact_n',0)>0)}/{len(full)}")
 print(f"hand_floor_contact: {cnt('hand_floor_contact')}/{len(full)}   hand_self_contact: {cnt('hand_self_contact')}/{len(full)}   object_floor_contact: {cnt('object_floor_contact')}/{len(full)}")
 def kinds(c):
     ks = {k.split("|")[0] for k in (c.get("hand_floor_pairs") or {})}

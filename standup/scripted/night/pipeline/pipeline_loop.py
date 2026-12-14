@@ -20,6 +20,7 @@ import argparse
 import json
 import math
 import os
+import signal
 import re
 import sys
 import threading
@@ -75,6 +76,13 @@ ap.add_argument("--push-ladder", type=float, nargs="+", default=[0.5, 0.8, 1.1, 
 ap.add_argument("--push-dir-set", type=float, nargs="*", default=None, help="--stand-push: push directions in the robot's heading frame (deg, 0 = from behind pushing it forward) to pick from; default uniform")
 ap.add_argument("--push-dir-spread", type=float, default=20.0)
 ap.add_argument("--back-fallback", default="v9", help="back plan used for the retries after the first back get-up attempt failed (the primary is --back-plan)")
+ap.add_argument("--cup-mass", type=float, default=0.0, help="0 = the cup is a kinematic attachment (no mass for the robot); > 0 = a DYNAMIC cup of this mass (kg) held to the right palm by a fixed joint, so carrying loads the arm and changes the dynamics")
+ap.add_argument("--floor-thick", type=float, default=1.0, help="thickness (m) of the house floor slabs, top stays at z=0 (the scene's own slabs are 0.1 m: fast arm/hand links were buried up to the slab bottom, and a link below it falls through). 0.1 = scene as generated")
+ap.add_argument("--arm-colliders", type=int, default=1, help="1 = add the capsule colliders (upper arm, forearm, thigh) the G1 USD lacks, same helper as the get-up harness (extra_colliders.py, a copy of ig_sim.py's); 0 = USD as shipped (all numbers from before 2026-12-14 14:00 are 'no arm colliders')")
+ap.add_argument("--no-cup", action="store_true", help="--stand-push: do not attach the cup (carry stays off); for the with/without-object comparison of the push survival")
+ap.add_argument("--preempt", default="mux", choices=["mux", "dds-stop", "stop-gate"], help="how the guard takes the motors: mux = the harness's motor driver switches to the guard's command (SONIC keeps writing, ignored; ZMQ stop sent); "
+                "stop-gate = the robot design: a patched deploy (SONIC_STOP_GATE_FILE, proposal sonic_stop_gate.patch) stops ALL its output within one writer tick when the file is touched, a second writer (the guard) takes the topics; the gap with no command is measured. "
+                "dds-stop = SIGSTOP stopgap: SIGSTOP the deploy process and publish the guard's commands on the same rt/lowcmd DDS topic (+ rt/dex3/*/cmd) from a second writer, no mux anywhere")
 ap.add_argument("--selfcol", type=int, default=1, help="robot self-collision (1 = on: needed to see hand/body contacts)")
 ap.add_argument("--no-realtime", action="store_true")
 ap.add_argument("--exit-after-wall", type=float, default=0.0)
@@ -151,6 +159,23 @@ def main() -> dict:
                 PhysxSchema.PhysxContactReportAPI.Apply(p).CreateThresholdAttr().Set(0.0)
                 n_cr += 1
         print("[pipe] contact reports on", n_cr, "robot bodies", flush=True)
+        if args.arm_colliders:
+            sys.path.insert(0, str(SCR / "night" / "isaac_common"))
+            from colliders import add_extra_colliders          # the shared helper of the get-up agent (convex hulls on 22 arm/hip/ankle/waist links)
+            _info = add_extra_colliders(_ou.get_context().get_stage(), b.robot.prim_path)
+            print("[pipe] extra colliders:", {k: len(v) for k, v in _info.items()}, flush=True)
+        if args.floor_thick > 0.101:
+            from pxr import UsdGeom, Gf
+            nfl = 0
+            for p in _ou.get_context().get_stage().Traverse():
+                if "/Structure/Floors/" in str(p.GetPath()) and p.GetTypeName() == "Cube":
+                    ops = UsdGeom.Xformable(p).GetOrderedXformOps()
+                    m = Gf.Matrix4d(ops[0].Get())
+                    m[2][2] = float(args.floor_thick)
+                    m[3][2] = -0.5 * float(args.floor_thick)
+                    ops[0].Set(m)
+                    nfl += 1
+            print("[pipe] floor slabs thickened to", args.floor_thick, "m:", nfl, flush=True)
 
     bench = Bench(args.scene, str(run_dir / (tag + ".bench")), realtime=not args.no_realtime, controller="sonic", role="physics",
                   deploy_dir=args.deploy_dir, deploy_ld=args.deploy_ld, defer_boot=True, setup_hook=setup_hook, seed=args.seed)
@@ -215,6 +240,7 @@ def main() -> dict:
 
     # ---------------------------------------------------------------- contact reports (hands)
     HAND_L = [n for n in bn if "hand" in n or "wrist" in n]
+    ARM_I = [i for i, n in enumerate(bn) if any(k in n for k in ("shoulder", "elbow", "wrist", "hand"))]     # the whole arm chain, origin z
     contacts = {"hand_floor": 0, "hand_self": 0, "obj_floor": 0, "hand_floor_pairs": {}, "hand_self_pairs": {}, "on": False, "n_events": 0}
     robot_root = robot.prim_path
     from omni.physx import get_physx_simulation_interface
@@ -254,6 +280,8 @@ def main() -> dict:
                         contacts.setdefault("hand_other_pairs", {})[k] = contacts.setdefault("hand_other_pairs", {}).get(k, 0) + 1
                 elif nb != na and not (nb in HAND_L and side_chain(nb) == side_chain(na)) and not (side_chain(nb) == side_chain(na) and ("elbow" in nb or "wrist" in nb)):
                     contacts["hand_self"] += 1
+                    hh = "hand" in nb and side_chain(nb) != side_chain(na)
+                    contacts["hand_hand" if hh else "hand_body"] = contacts.get("hand_hand" if hh else "hand_body", 0) + 1
                     k = na + "|" + nb
                     contacts["hand_self_pairs"][k] = contacts["hand_self_pairs"].get(k, 0) + 1
     contact_sub = get_physx_simulation_interface().subscribe_contact_report_events(on_contact)
@@ -464,6 +492,21 @@ def main() -> dict:
                 st["swap"] = {"t": sim.t, "reason": guard.reason, "dir": guard.direction}
                 st["mux_guard"] = True
                 tx = st["tx"]
+                if args.preempt == "stop-gate":
+                    st["dds_guard"] = True
+                    st["gap_log"].clear()
+                    t_touch = time.monotonic_ns()
+                    Path(st["stop_gate"]).touch()
+                    st["swap"]["touch_ns"] = t_touch
+                    tx = None
+                elif args.preempt == "dds-stop":
+                    st["dds_guard"] = True
+                    try:
+                        os.kill(deploy.child.pid, signal.SIGSTOP)
+                        st["swap"]["sigstop_t"] = time.time()
+                    except Exception as e:  # noqa: BLE001
+                        print("[pipe] SIGSTOP failed", e, flush=True)
+                    tx = None
                 if tx is not None:
                     for _ in range(3):
                         try:
@@ -477,9 +520,54 @@ def main() -> dict:
                 hq = out.get("hand_q")
                 hands = None if hq is None else (np.asarray(hq[:7], float), np.asarray(hq[7:], float))
                 st["guard_cmd"] = LowCmd(np.asarray(out["q"], float), z, z, np.asarray(out["kp"], float), np.asarray(out["kd"], float), hands, sim.t)
+                if st.get("dds_guard"):
+                    ctrl_link.write_cmd(st["guard_cmd"])          # the real thing: a second writer on rt/lowcmd while the deploy is frozen
 
     sim.every(0.02, control_cb)
     orig_read = bench.link.read_cmd
+    ctrl_link = None
+    if args.preempt in ("dds-stop", "stop-gate"):
+        # a second DDS participant on the sim's domain = "another process writing rt/lowcmd" (what the guard process on the robot would be)
+        _m = bench.link._m
+        _dp2 = _m["DomainParticipant"](bench.link.domain)
+        _w = {"rt/lowcmd": _m["DataWriter"](_dp2, _m["Topic"](_dp2, "rt/lowcmd", _m["LowCmd_"])),
+              "left": _m["DataWriter"](_dp2, _m["Topic"](_dp2, "rt/dex3/left/cmd", _m["HandCmd_"])),
+              "right": _m["DataWriter"](_dp2, _m["Topic"](_dp2, "rt/dex3/right/cmd", _m["HandCmd_"]))}
+        _crc = _m["CRC"]()
+        gap_log = []                                   # (monotonic ns, marker): every rt/lowcmd sample as the SIM side receives it
+        _tap_reader = _m["DataReader"](_dp2, _m["Topic"](_dp2, "rt/lowcmd", _m["LowCmd_"]))      # polled by a thread (a listener callback deadlocked once)
+        _tap_stop = threading.Event()
+
+        def _tap_loop():
+            while not _tap_stop.is_set():
+                try:
+                    for x in _tap_reader.take(N=64):
+                        if type(x).__name__ != "InvalidSample":
+                            gap_log.append((time.monotonic_ns(), int(x.reserve[0])))
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(0.0002)
+        threading.Thread(target=_tap_loop, daemon=True).start()
+        st["gap_log"] = gap_log
+
+        class _GuardWriter:
+            @staticmethod
+            def write_cmd(cmd):
+                msg = _m["D"].unitree_hg_msg_dds__LowCmd_()
+                msg.mode_pr, msg.mode_machine = 0, 0
+                msg.reserve[0] = 1                      # marker for the gap measurement only
+                for i in range(29):
+                    c = msg.motor_cmd[i]
+                    c.mode, c.q, c.dq, c.tau, c.kp, c.kd = 1, float(cmd.q[i]), float(cmd.dq[i]), float(cmd.tau[i]), float(cmd.kp[i]), float(cmd.kd[i])
+                msg.crc = _crc.Crc(msg)
+                _w["rt/lowcmd"].write(msg)
+                for side, q in zip(("left", "right"), cmd.hands if cmd.hands is not None else (None, None)):
+                    if q is not None:
+                        h = _m["D"].unitree_hg_msg_dds__HandCmd_()
+                        for i in range(7):
+                            h.motor_cmd[i].mode, h.motor_cmd[i].q = 1, float(q[i])
+                        _w[side].write(h)
+        ctrl_link = _GuardWriter()
 
     def read_cmd():
         c = orig_read()
@@ -488,7 +576,7 @@ def main() -> dict:
         if st["phase"] == "deploy" and c is not None and c is not st.get("last_foreign"):
             st["last_foreign"] = c
             st["runner"].link.foreign += 1
-            if not st["mux_guard"]:
+            if not st["mux_guard"] and not st.get("dds_guard"):
                 st["last_sonic_q"] = np.asarray(c.q, float).copy()
                 st["last_sonic_cmd"] = c
         if st["phase"] == "replay":
@@ -501,7 +589,7 @@ def main() -> dict:
                 return c
             return st["cmd"]
         if st["phase"] == "deploy":
-            if st["mux_guard"]:
+            if st["mux_guard"] and not st.get("dds_guard"):
                 return st.get("guard_cmd")
             return c
         return None
@@ -524,6 +612,19 @@ def main() -> dict:
     def link_pose():
         tf = np.asarray(pv.get_link_transforms())[0]            # (links, 7) pos + quat (xyzw)
         return tf
+
+    # geometric clearance between link ORIGINS (PhysX reports no robot-robot contacts in this setup, so contact counts hand_hand/hand_body are UNVERIFIED):
+    #   dhh = min distance between any left Dex3 link origin and any right one (touching fingers ~ < 0.04 m),
+    #   dhb = min distance of any Dex3 link origin to pelvis / torso / hip links (the body surface is 0.06-0.10 m from those origins; < 0.10 m = at the body)
+    HLI = [i for i, n in enumerate(bn) if n.startswith("left_hand_")]
+    HRI = [i for i, n in enumerate(bn) if n.startswith("right_hand_")]
+    BDI = [i for i, n in enumerate(bn) if n in ("pelvis", "torso_link") or "_hip_" in n]
+
+    def clearance(tf):
+        P = tf[:, :3]
+        dhh = float(np.min(np.linalg.norm(P[HLI][:, None, :] - P[HRI][None, :, :], axis=2)))
+        dhb = float(np.min(np.linalg.norm(P[HLI + HRI][:, None, :] - P[BDI][None, :, :], axis=2)))
+        return dhh, dhb
 
     PUSH_LADDER = list(args.push_ladder)
 
@@ -585,13 +686,16 @@ def main() -> dict:
         except Exception:  # noqa: BLE001
             pass
         hz = None if tf is None else float(min(tf[[bn.index(n) for n in HAND_L], 2]))
+        az = None if tf is None else float(min(tf[ARM_I, 2]))
+        dhh, dhb = (None, None) if tf is None else clearance(tf)
+        azn = None if tf is None else bn[ARM_I[int(np.argmin(tf[ARM_I, 2]))]]
         cup = None
         try:
             cup = [round(float(v), 3) for v in np.asarray(RP["Cup"].get_world_poses()[0][0])]
         except Exception:  # noqa: BLE001
             pass
         log.append({"t": round(sim.t, 3), "p": [round(v, 3) for v in t["pos"]], "yaw": round(t["yaw"], 3), "z": round(t["pos"][2], 3), "tilt": round(t["tilt_deg"], 1),
-                    "ph": st["phase"], "fg": st["fg_state"], "hz": None if hz is None else round(hz, 3), "cup": cup})
+                    "ph": st["phase"], "fg": st["fg_state"], "hz": None if hz is None else round(hz, 3), "az": None if az is None else round(az, 3), "azn": azn, "dhh": None if dhh is None else round(dhh, 3), "dhb": None if dhb is None else round(dhb, 3), "cup": cup})
     sim.every(0.05, sample_cb)
 
     REC = {"rows": []}
@@ -665,13 +769,40 @@ def main() -> dict:
     setp("TableB", [*lay["PB"], 0.34])
     CUP_HOME = np.array([lay["PA"][0], lay["PA"][1], 0.68 + 0.05 + 0.002])
 
+    cj_ref = {}
+
     def cup_home():
         # the cup waits on table A as a kinematic body (a dynamic one slid off / fell through the scratch table in the first runs);
         # from the pick on it is carried kinematically too, so "object touches the floor" = the carrying hand got to the floor
         UsdPhysics.CollisionAPI(stage.GetPrimAtPath("/World/Cup")).GetCollisionEnabledAttr().Set(False)
+        if cj_ref.get("detach"):
+            cj_ref["detach"]()
         UsdPhysics.RigidBodyAPI(stage.GetPrimAtPath("/World/Cup")).GetKinematicEnabledAttr().Set(True)
         setp("Cup", CUP_HOME, vel=False)
 
+    cj = {"on": False}
+
+    def cup_attach():
+        """Start carrying. The cup itself stays a kinematic body welded to the palm pose (collisions off; a runtime USD joint/attribute edit crashed Kit once:
+        carb Mutex recursion). cup_mass > 0 adds that mass to the right palm link through the physics view, so the arm carries the load (no USD edit)."""
+        cup = stage.GetPrimAtPath("/World/Cup")
+        UsdPhysics.CollisionAPI(cup).GetCollisionEnabledAttr().Set(False)
+        UsdPhysics.RigidBodyAPI(cup).GetKinematicEnabledAttr().Set(True)
+        if args.cup_mass > 0 and not cj["on"]:
+            mm_ = np.asarray(art.get_body_masses()).reshape(-1).copy()
+            mm_[palm_i] += float(args.cup_mass)
+            art.set_body_masses(mm_[None])
+            cj["on"] = True
+
+    def cup_detach():
+        if cj["on"]:
+            mm_ = np.asarray(art.get_body_masses()).reshape(-1).copy()
+            mm_[palm_i] -= float(args.cup_mass)
+            art.set_body_masses(mm_[None])
+            cj["on"] = False
+        UsdPhysics.RigidBodyAPI(stage.GetPrimAtPath("/World/Cup")).GetKinematicEnabledAttr().Set(True)
+
+    cj_ref["detach"] = cup_detach
     cup_home()
     setp("TripBar", [60, 60, 0.03])
 
@@ -769,8 +900,7 @@ def main() -> dict:
                 dcup = math.dist(tt["pos"][:2], [lay["PA"][0], lay["PA"][1]])
                 ex["events"]["pick_dist"] = round(dcup, 3)
                 if dcup < 0.85:
-                    UsdPhysics.CollisionAPI(stage.GetPrimAtPath("/World/Cup")).GetCollisionEnabledAttr().Set(False)
-                    UsdPhysics.RigidBodyAPI(stage.GetPrimAtPath("/World/Cup")).GetKinematicEnabledAttr().Set(True)
+                    cup_attach()
                     st["carry"] = True
                     ex["events"]["attach_t"] = round(t, 2)
             if t - ex["t0"] > 2.5:
@@ -809,10 +939,9 @@ def main() -> dict:
         elif s_ == "spush":
             # --stand-push: the robot stands under SONIC (idle planner) carrying the cup; pushes of growing size (velocity step of the whole robot)
             idle_msg()
-            if not st["carry"]:
+            if not st["carry"] and not args.no_cup:
                 st["carry"] = True
-                UsdPhysics.CollisionAPI(stage.GetPrimAtPath("/World/Cup")).GetCollisionEnabledAttr().Set(False)
-                UsdPhysics.RigidBodyAPI(stage.GetPrimAtPath("/World/Cup")).GetKinematicEnabledAttr().Set(True)
+                cup_attach()
                 ex["events"]["attach_t"] = round(t, 2)
             npu = ex.get("n_push", 0)
             if npu >= len(PUSH_LADDER):
@@ -834,6 +963,7 @@ def main() -> dict:
             if st["carry"] and t - ex["t0"] > 1.0:
                 # place: let go of the cup over table B (sim-only: attach released, cup put down on the table top)
                 st["carry"] = False
+                cup_detach()
                 setp("Cup", [lay["PB"][0], lay["PB"][1], 0.68 + 0.05 + 0.002], vel=False)
                 ex["events"]["place_t"] = round(t, 2)
     sim.every(0.05, exec_tick)
@@ -927,7 +1057,15 @@ def main() -> dict:
         base = PRONE_Q if pose == "front" else LYING_Q
         qa[robot.i_motor] = np.clip(base + rng.uniform(-0.15, 0.15, 29), lim[:, 0], lim[:, 1])
         q = lying_quat(pose, yaw, float(rng.uniform(-0.1, 0.1)), float(rng.uniform(-0.15, 0.15)))
-        art.set_world_poses(np.array([[xy[0], xy[1], 0.16]]), q[None])
+        # same idea as the get-up harness' lift_clear (ig_sim.py): put the robot high, read the lowest link origin, lower it until that is 4 cm above the floor
+        # (a fixed height of 0.16 m left the arms 0.47 m below the floor right after the spawn)
+        art.set_world_poses(np.array([[xy[0], xy[1], 1.0]]), q[None])
+        art.set_velocities(np.zeros((1, 6)))
+        art.set_joint_positions(qa[None])
+        art.set_joint_velocities(np.zeros((1, len(robot.dof_names))))
+        sim.advance(0.01)
+        zmin = float(np.min(np.asarray(art._physics_view.get_link_transforms())[0][:, 2]))
+        art.set_world_poses(np.array([[xy[0], xy[1], 1.0 - zmin + 0.04]]), q[None])
         art.set_velocities(np.zeros((1, 6)))
         art.set_joint_positions(qa[None])
         art.set_joint_velocities(np.zeros((1, len(robot.dof_names))))
@@ -942,8 +1080,15 @@ def main() -> dict:
         os.environ.pop("SONIC_STANDING_START_RAMP_S", None)
         os.environ["SONIC_STANDING_START_RAMP_S"] = str(args.ramp)
         os.environ["SONIC_START_GATE_FILE"] = gate
+        os.environ.pop("SONIC_STOP_GATE_FILE", None)
+        if args.preempt == "stop-gate":
+            sg = f"/tmp/pipe{os.getpid()}_stopgate_k{k}"
+            Path(sg).unlink(missing_ok=True)
+            os.environ["SONIC_STOP_GATE_FILE"] = sg
+            st["stop_gate"] = sg
         deploy.log = dlog
         deploy._spawn()
+        os.environ.pop("SONIC_STOP_GATE_FILE", None)
         return gate, dlog
 
     def wait_loaded(dlog, timeout=240):
@@ -956,7 +1101,10 @@ def main() -> dict:
 
     def kill_deploy():
         if deploy.child is not None and deploy.child.poll() is None:
-            deploy.child.terminate()
+            if st.get("dds_guard"):
+                deploy.child.kill()                 # a SIGSTOPped process ignores SIGTERM
+            else:
+                deploy.child.terminate()
             try:
                 deploy.child.wait(5)
             except Exception:  # noqa: BLE001
@@ -1013,17 +1161,17 @@ def main() -> dict:
         if not np.isnan(ev["e0"]).any():
             g.e0 = np.asarray(ev["e0"], float).copy()
         st.update(carry=bool(ev["carry"] > 0.5), mux_guard=False, guard_cmd=None, last_sonic_q=None, rcmd=None, rfired=False)
-        if st["carry"]:
-            UsdPhysics.CollisionAPI(stage.GetPrimAtPath("/World/Cup")).GetCollisionEnabledAttr().Set(False)
-            UsdPhysics.RigidBodyAPI(stage.GetPrimAtPath("/World/Cup")).GetKinematicEnabledAttr().Set(True)
-        else:
-            cup_home()
         if ev.get("friction") is not None:
             mapi.GetStaticFrictionAttr().Set(ev["friction"])
             mapi.GetDynamicFrictionAttr().Set(ev["friction"])
         mm_ = m0.copy()
         mm_[ti] = m0[ti] + ev.get("dmass", 0.0)
         art.set_body_masses(mm_[None])
+        cj["on"] = False
+        if st["carry"]:
+            cup_attach()
+        else:
+            cup_home()
         bar_ = ev.get("bar")
         if bar_ is not None and not np.isnan(bar_).any():
             setp("TripBar", [bar_[0], bar_[1], 0.06], (math.cos(bar_[2]), 0, 0, math.sin(bar_[2])))
@@ -1041,8 +1189,9 @@ def main() -> dict:
         art.set_velocities(r0[10:16][None].copy())
         art.set_joint_positions(qa[None])
         art.set_joint_velocities(dqa[None])
-        contacts.update(hand_floor=0, hand_self=0, obj_floor=0, hand_floor_pairs={}, hand_self_pairs={}, n_events=0, on=True, hand_other=0, hand_other_pairs={})
+        contacts.update(hand_floor=0, hand_self=0, hand_hand=0, hand_body=0, obj_floor=0, hand_floor_pairs={}, hand_self_pairs={}, n_events=0, on=True, hand_other=0, hand_other_pairs={})
         hz_min, cup_min, fired_t, tilt_max = 9.0, 9.0, None, 0.0
+        dhh_min, dhb_min = 9.0, 9.0
         n_post = 0
         i = i0
         t_start = sim.t
@@ -1071,6 +1220,8 @@ def main() -> dict:
             try:
                 tfp = link_pose()
                 hz_min = min(hz_min, float(tfp[hidx, 2].min()))
+                _a, _b = clearance(tfp)
+                dhh_min, dhb_min = min(dhh_min, _a), min(dhb_min, _b)
                 cup_min = min(cup_min, float(np.asarray(RP["Cup"].get_world_poses()[0][0])[2]))
             except Exception:  # noqa: BLE001
                 pass
@@ -1085,7 +1236,7 @@ def main() -> dict:
                 "hand_floor_n": contacts["hand_floor"], "hand_floor_pairs": dict(list(contacts["hand_floor_pairs"].items())[:6]),
                 "dex_floor_n": sum(v for k_, v in contacts["hand_floor_pairs"].items() if "hand_" in k_.split("|")[0]),
                 "wrist_floor_n": sum(v for k_, v in contacts["hand_floor_pairs"].items() if "hand_" not in k_.split("|")[0]),
-                "hand_self_n": contacts["hand_self"], "hand_min_z": round(hz_min, 3), "cup_min_z": round(cup_min, 3), "carry": bool(ev["carry"] > 0.5),
+                "hand_self_n": contacts["hand_self"], "hand_hand_n": contacts.get("hand_hand", 0), "hand_body_n": contacts.get("hand_body", 0), "hand_min_z": round(hz_min, 3), "dhh_min": round(dhh_min, 3), "dhb_min": round(dhb_min, 3), "cup_min_z": round(cup_min, 3), "carry": bool(ev["carry"] > 0.5),
                 "obj_floor": bool(ev["carry"] > 0.5 and cup_min < 0.075), "tilt_max": round(tilt_max, 1), "final_z": round(tq["pos"][2], 3),
                 "final_tilt": round(tq["tilt_deg"], 1), "pose": getattr(g, "pose", None), "reason": getattr(g, "reason", None)}
 
@@ -1095,13 +1246,15 @@ def main() -> dict:
                 "dex_free": sum(1 for e in pe if e["fired"] and e["dex_floor_n"] == 0),
                 "dex_obj_free": sum(1 for e in pe if e["fired"] and e["dex_floor_n"] == 0 and not e["obj_floor"]),
                 "obj_free": sum(1 for e in pe if e["fired"] and not e["obj_floor"]),
-                "both_free": sum(1 for e in pe if e["fired"] and e["hand_floor_n"] == 0 and not e["obj_floor"])}
+                "both_free": sum(1 for e in pe if e["fired"] and e["hand_floor_n"] == 0 and not e["obj_floor"]),
+                "geo_hands_apart(>0.04)": sum(1 for e in pe if e["fired"] and e.get("dhh_min", 9) > 0.04), "geo_hands_off_body(>0.10)": sum(1 for e in pe if e["fired"] and e.get("dhb_min", 9) > 0.10),
+                "hand_hand_free": sum(1 for e in pe if e["fired"] and e.get("hand_hand_n", 0) == 0), "hand_body_free": sum(1 for e in pe if e["fired"] and e.get("hand_body_n", 0) == 0)}
 
     def event_cost(e):
         if not e["fired"]:
             return 3.0
         return ((1.0 if e["dex_floor_n"] > 0 else 0.0) + 0.5 * (1.0 if e["wrist_floor_n"] > 0 else 0.0) + (1.0 if e["obj_floor"] else 0.0)
-                + 8.0 * max(0.0, 0.06 - e["hand_min_z"]) + 0.3 * min(1.0, e["hand_self_n"] / 20.0))
+                + 8.0 * max(0.0, 0.06 - e["hand_min_z"]) + 0.3 * min(1.0, e["hand_self_n"] / 20.0) + 0.5 * (1.0 if e.get("hand_body_n", 0) > 0 else 0.0) + 0.5 * (1.0 if e.get("hand_hand_n", 0) > 0 else 0.0))
 
     def run_replay():
         events = replay_events()
@@ -1199,9 +1352,10 @@ def main() -> dict:
         mm = m0.copy()
         mm[ti] = m0[ti] + cond["dmass"]
         art.set_body_masses(mm[None])
+        cj["on"] = False
         sc["cond"] = {kk: round(v, 3) for kk, v in cond.items()}
         # ---- 1. lying
-        st.update(phase="idle", cmd=None, ref=None, t_first=None, gate_touched=False, fg_state="off", swap=None, last_sonic_q=None, mux_guard=False,
+        st.update(phase="idle", cmd=None, ref=None, t_first=None, gate_touched=False, fg_state="off", swap=None, last_sonic_q=None, mux_guard=False, dds_guard=False,
                   tx=None, carry=False, push=None, guard_cmd=None, stop_sent=0)
         cup_home()
         setp("TripBar", [60, 60, 0.03])
@@ -1212,7 +1366,7 @@ def main() -> dict:
         hv["ser"] = []
         REC["rows"] = []
         acc.update(head=0.0)
-        contacts.update(hand_floor=0, hand_self=0, obj_floor=0, hand_floor_pairs={}, hand_self_pairs={}, n_events=0, on=False, hand_other=0, hand_other_pairs={})
+        contacts.update(hand_floor=0, hand_self=0, hand_hand=0, hand_body=0, obj_floor=0, hand_floor_pairs={}, hand_self_pairs={}, n_events=0, on=False, hand_other=0, hand_other_pairs={})
         guard.reset()
         guard.disarm()
         if args.stand_start:
@@ -1425,6 +1579,19 @@ def main() -> dict:
         t_on2 = None if t_low is None else max((r["t"] for r in log if r["t"] < t_low and r["tilt"] < 12), default=None)
         sc["t_fall_onset_final"] = None if t_on2 is None else round(t_on2 - t_cmd0, 2)
         sc["fg_latency_from_onset_s"] = None if (st["swap"] is None or t_on2 is None) else round(st["swap"]["t"] - t_on2, 3)
+        if st.get("swap") and st["swap"].get("touch_ns") and st.get("gap_log"):
+            gl = list(st["gap_log"]); tt = st["swap"]["touch_ns"]
+            g0 = [t for t, m in gl if m == 1]
+            if g0:
+                tg = g0[0]
+                so_before = [t for t, m in gl if m == 0 and t <= tg]
+                so_after = [t for t, m in gl if m == 0 and t > tg]
+                so_all = [t for t, m in gl if m == 0]
+                sc["stop_gate"] = {"touch_to_last_sonic_ms": round((max(so_all) - tt) / 1e6, 2) if so_all else None,
+                                   "gap_last_sonic_to_first_guard_ms": round((tg - max(so_before)) / 1e6, 2) if so_before else None,
+                                   "touch_to_first_guard_ms": round((tg - tt) / 1e6, 2), "sonic_msgs_after_first_guard": len(so_after),
+                                   "sonic_msgs_total_after_touch": len([1 for t, m in gl if m == 0 and t >= tt]),
+                                   "guard_msgs": len(g0), "sonic_interval_before_touch_ms": round(float(np.median(np.diff([t for t, m in gl if m == 0 and t < tt][-20:]))) / 1e6, 2) if len([1 for t, m in gl if m == 0 and t < tt]) > 3 else None}
         sc["fg_fire_before_pelvis_low_s"] = None if (st["swap"] is None or t_low is None) else round(t_low - st["swap"]["t"], 3)
         sc["fg_fire_from_event_s"] = None if (st["swap"] is None or (trip_t is None and push_t is None)) else round(st["swap"]["t"] - max(x for x in (trip_t, push_t) if x is not None), 3)
         sc["zmq_stops_sent"] = st["stop_sent"]
@@ -1436,6 +1603,18 @@ def main() -> dict:
         cupz = [r["cup"][2] for r in cups]
         sc["cup_max_z"] = None if not cupz else round(max(cupz), 3)
         # floor contacts, truth based
+        fp = {}
+        for ph_name, sel in (("getup", lambda r: r["ph"] in ("getup", "handover")), ("fall_and_rest", lambda r: r["t"] > t_cmd0), ("last_2s", lambda r: r["t"] > log[-1]["t"] - 2.0)):
+            rr = [r for r in log if sel(r)]
+            hzs = [r["hz"] for r in rr if r.get("hz") is not None]
+            azs = [r["az"] for r in rr if r.get("az") is not None]
+            azr = [r for r in rr if r.get("az") is not None]
+            cps = [r["cup"][2] for r in rr if r.get("cup") is not None]
+            dh_ = [r["dhh"] for r in rr if r.get("dhh") is not None]
+            db_ = [r["dhb"] for r in rr if r.get("dhb") is not None]
+            fp[ph_name] = {"hand_hand_min_dist": min(dh_) if dh_ else None, "hand_body_min_dist": min(db_) if db_ else None,
+                           "rows_hand_hand_below_0.04": sum(1 for v in dh_ if v < 0.04), "rows_hand_body_below_0.10": sum(1 for v in db_ if v < 0.10),"hand_wrist_min_z": min(hzs) if hzs else None, "arm_chain_min_z": min(azs) if azs else None, "arm_chain_min_link": (min(azr, key=lambda r: r["az"])["azn"] if azr else None), "n_rows_arm_below_-0.02": sum(1 for a in azs if a < -0.02), "n_rows_arm_below_-0.10": sum(1 for a in azs if a < -0.10), "n_rows": len(azs), "cup_min_z": round(min(cps), 3) if cps else None}
+        sc["link_min_z_origin"] = fp
         hz_att = [r["hz"] for r in log if r["hz"] is not None and r["t"] > (t_cmd0 + 3)]
         sc["hand_min_z"] = None if not hz_att else round(min(hz_att), 3)
         sc["hand_floor_contact"] = bool(contacts["hand_floor"] > 0)
@@ -1446,6 +1625,8 @@ def main() -> dict:
         sc["track"] = [[r["t"], *r["p"], r["yaw"], r["tilt"], r["ph"]] for r in log if abs(r["t"] * 1 - round(r["t"])) < 0.026][::1][:400]
         sc["hand_self_contact"] = bool(contacts["hand_self"] > 0)
         sc["hand_self_contact_n"] = contacts["hand_self"]
+        sc["hand_hand_contact_n"] = contacts.get("hand_hand", 0)
+        sc["hand_body_contact_n"] = contacts.get("hand_body", 0)
         sc["hand_self_pairs"] = dict(list(contacts["hand_self_pairs"].items())[:8])
         sc["contact_events"] = contacts["n_events"]
         cupz_all = [r["cup"][2] for r in cups]

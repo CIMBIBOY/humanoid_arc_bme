@@ -1,0 +1,754 @@
+[0;36m
+╔══════════════════════════════════════════════════════════════════════╗
+║                         G1 DEPLOY LAUNCHER                           ║
+╚══════════════════════════════════════════════════════════════════════╝
+[0m
+[0;34m[Interface Resolution][0m
+Requested mode: real
+Resolved interface: [0;32menP8p1s0[0m
+Environment type:   [0;32mreal[0m
+
+[0;34m[Step 1/4][0m Checking prerequisites...
+
+Checking required model files...
+[0;32m✅ Found: policy/release/model_decoder.onnx[0m
+[0;32m✅ Found: policy/release/model_encoder.onnx[0m
+[0;32m✅ Found: policy/release/observation_config.yaml[0m
+[0;32m✅ Found: planner/target_vel/V2/planner_sonic.onnx[0m
+[0;32m✅ Found: reference/example/[0m
+
+[0;34m[Step 2/4][0m Checking/Installing dependencies...
+[0;32m✅ just is already installed[0m
+[0;32m✅ All essential tools are installed[0m
+
+[0;34m[Step 3/4][0m Setting up environment and building...
+Sourcing environment setup...
+🔧 Setting up G1 Deploy environment...
+🚀 Setting Jetson to max performance...
+✅ ONNX Runtime found at: /opt/onnxruntime
+🔍 Detected: ubuntu on aarch64, using library path: /usr/lib/aarch64-linux-gnu
+⚠️  ROS2 not found in common locations:
+   /opt/ros/<distro>
+   /usr/local/ros/<distro>
+   /home/unitree/ros2_ws/install/<distro>
+   Install ROS2 system-wide for ROS2InputHandler support
+   Building will continue without ROS2InputHandler
+✅ FastRTPS production profile configured
+✅ TensorRT environment configured
+🤖 Jetson system detected - setting up DLA library paths for runtime
+   📁 Added DLA library path to current session (runtime + build-time)
+   ℹ️  Your executable should now be able to find DLA libraries at runtime
+🔧 Setting up CUDA environment...
+✅ CUDA toolkit found at: /usr/local/cuda
+   Added to PATH: /usr/local/cuda/bin
+   Added CUDA libraries to LD_LIBRARY_PATH
+   ✅ Added CUDA aarch64-linux libraries (includes libcudla for TensorRT DLA support)
+✅ Using CUDA libraries from toolkit (prioritized over system runtime libs)
+✅ Git LFS configured
+
+🔍 Verifying essential tools:
+✅ cmake: /usr/bin/cmake
+✅ clang: /usr/bin/clang
+✅ just: /usr/local/bin/just
+✅ git: /usr/bin/git
+
+🎉 Environment setup complete!
+
+📝 You can now run:
+   just build    # Build the project
+   just --list   # See all available commands
+
+Building the project...
+Configuring the build system...
+-- C++ Compiler: /usr/bin/c++
+-- C++ Compiler ID: GNU
+-- C++ Compiler Version: 11.4.0
+-- 🎯 Using CUDAToolkit_ROOT from environment: /usr/local/cuda
+-- 🔍 Using CUDA_HOME from environment: /usr/local/cuda
+-- ✅ CUDA Toolkit found: version 12.6.68
+--    CUDA Root: /usr/local/cuda
+--    CUDA Libraries: /usr/local/cuda/lib64
+--    🚀 CUDA 12.6+ detected - enabling optimized features
+-- Current system architecture: aarch64
+-- Importing: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddsc.so
+-- Importing: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddscxx.so
+-- Unitree SDK library found at: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/thirdparty/unitree_sdk2/lib/aarch64/libunitree_sdk2.a
+-- Importing: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/thirdparty/unitree_sdk2/lib/aarch64/libunitree_sdk2.a
+-- blah = /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/../../cmake
+-- ROS2 disabled (HAS_ROS2 unset or 0)
+-- ✅ msgpack found at: /usr/include
+-- ✅ ARM64 detected - enabling DLA (cudla) support
+--    Using CUDA library path: /usr/local/cuda/targets/aarch64-linux/lib
+--    Using CUDLA library: -lcudla
+-- ✅ ZMQ support enabled for main executable
+-- ✅ Added zmq_pose_subscriber_test (ZMQ found)
+-- ✅ Added zmq_python_sender_test (ZMQ found)
+-- ROS2 not found - building without ROS2InputHandler support
+-- Configuring done
+-- Generating done
+-- Build files have been written to: /home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/build
+Building the project...
+Consolidate compiler generated dependencies of target TRTInference
+Consolidate compiler generated dependencies of target freq_test
+Consolidate compiler generated dependencies of target zmq_pose_subscriber_test
+Consolidate compiler generated dependencies of target zmq_python_sender_test
+Consolidate compiler generated dependencies of target gtest
+Consolidate compiler generated dependencies of target g1_deploy_shared
+Consolidate compiler generated dependencies of target audio_thread
+[ 13%] Built target freq_test
+[ 13%] Built target zmq_pose_subscriber_test
+[ 20%] Built target TRTInference
+[ 26%] Built target zmq_python_sender_test
+[ 40%] Built target gtest
+[ 53%] Built target g1_deploy_shared
+[ 60%] Built target audio_thread
+Consolidate compiler generated dependencies of target gtest_main
+Consolidate compiler generated dependencies of target gmock
+Consolidate compiler generated dependencies of target g1_deploy_onnx_ref
+[ 73%] Built target gtest_main
+[ 73%] Built target gmock
+Consolidate compiler generated dependencies of target gmock_main
+Consolidate compiler generated dependencies of target run_tests
+[ 80%] Built target g1_deploy_onnx_ref
+[ 86%] Built target gmock_main
+[100%] Built target run_tests
+
+[0;34m[Step 4/4][0m Ready to deploy!
+
+[0;36m═══════════════════════════════════════════════════════════════════════[0m
+[0;36m                         DEPLOYMENT CONFIGURATION                       [0m
+[0;36m═══════════════════════════════════════════════════════════════════════[0m
+
+  Environment:        [0;32mreal[0m
+  Network Interface:  [0;32menP8p1s0[0m
+  Decoder Model:      [0;32mpolicy/release/model_decoder.onnx[0m
+  Encoder Model:      [0;32mpolicy/release/model_encoder.onnx[0m
+  Motion Data:        [0;32mreference/example/[0m
+  Obs Config:         [0;32mpolicy/release/observation_config.yaml[0m
+  Planner:            [0;32mplanner/target_vel/V2/planner_sonic.onnx[0m
+  Input Type:         [0;32mzmq_manager[0m
+  Output Type:        [0;32mall[0m
+  ZMQ Host:           [0;32m127.0.0.1[0m
+
+[0;36m═══════════════════════════════════════════════════════════════════════[0m
+
+[1;33mThe following command will be executed:[0m
+
+[0;34mjust run g1_deploy_onnx_ref enP8p1s0 policy/release/model_decoder.onnx reference/example/ \033[0m
+[0;34m    --obs-config policy/release/observation_config.yaml \033[0m
+[0;34m    --encoder-file policy/release/model_encoder.onnx \033[0m
+[0;34m    --planner-file planner/target_vel/V2/planner_sonic.onnx \033[0m
+[0;34m    --input-type zmq_manager \033[0m
+[0;34m    --output-type all \033[0m
+[0;34m    --zmq-host 127.0.0.1[0m
+
+[0;36m═══════════════════════════════════════════════════════════════════════[0m
+
+[1;33m⚠️  WARNING: This will start the REAL robot control system![0m
+
+[0;32mProceed with deployment? [Y/n]: [0m
+[0;32m🚀 Starting deployment...[0m
+
+[DEBUG] Program starting...
+[DEBUG] Arguments validated...
+[INFO] Using observation config: policy/release/observation_config.yaml
+[INFO] Using encoder file: policy/release/model_encoder.onnx
+[INFO] Using planner file: planner/target_vel/V2/planner_sonic.onnx
+[INFO] Using input type: zmq_manager
+[INFO] Using output type: all
+[DEBUG] Creating G1Deploy object...
+[standing-start] config: SONIC_START_GATE_FILE=/tmp/sonic_gate SONIC_STANDING_START_RAMP_S=0.5 SONIC_START_GATE_TIMEOUT_S=(unset)
+[handover] v4 on: hold the runner's last rt/lowcmd, shadow 0.3 s, torque fade 1 s (the INIT ramp value above is not used for motion)
+[standing-start] mode: standing start, INIT ramp 0.500000 s, gated
+G1 type: 5
+Reading motion data from CSV files in: reference/example/
+Found 13 motion folders
+✓ Loaded neutral_kick_R_001__A543 (165 timesteps)
+✓ Loaded tired_one_leg_jumping_R_001__A359_M (500 timesteps)
+✓ Loaded walking_quip_360_R_002__A428_M (455 timesteps)
+✓ Loaded tired_forward_lunge_R_001__A359_M (810 timesteps)
+✓ Loaded forward_lunge_R_001__A359_M (399 timesteps)
+✓ Loaded squat_001__A359 (424 timesteps)
+✓ Loaded dance_in_da_party_001__A464 (497 timesteps)
+✓ Loaded tired_one_leg_jumping_R_001__A359 (500 timesteps)
+✓ Loaded macarena_001__A545 (1375 timesteps)
+✓ Loaded walking_quip_360_R_002__A428 (455 timesteps)
+✓ Loaded dance_in_da_party_001__A464_M (497 timesteps)
+✓ Loaded neutral_kick_R_001__A543_M (165 timesteps)
+✓ Loaded macarena_001__A545_M (1375 timesteps)
+✓ Motion data loaded successfully!
+Started with motion: neutral_kick_R_001__A543 (paused at frame 0)
+Loading policy model...
+hash value in file 408536f955573826fe44f92ef5cb6dc6d235a591f3ab58fb351cde7ea556b359
+hash of onnx/gpu type 408536f955573826fe44f92ef5cb6dc6d235a591f3ab58fb351cde7ea556b359
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: Loaded engine size: 38 MiB
+WARNING [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(38)]: Using an engine plan file across different models of devices is not recommended and is likely to affect performance or even cause errors.
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MemUsageChange] TensorRT-managed allocation in IExecutionContext creation: CPU +0, GPU +0, now: CPU 0, GPU 38 (MiB)
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: obs_dict [1, 994]. 994 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: OUTPUT Tensor: action [1, 29]. 29 elements of type FLOAT
+✓ Successfully converted ONNX to TRT: policy/release/policy_model_decoder.trt
+✓ Policy engine initialized successfully!
+  Model: policy/release/model_decoder.onnx
+  Input dimension: 994
+  Action dimension: 29
+  Input tensor: obs_dict
+  Output tensor: action
+  Precision: FP32
+Capturing control policy CUDA graph...
+✓ Control policy CUDA graph captured successfully!
+✓ Policy model loaded successfully!
+Loading observation configuration...
+Using observation config file: policy/release/observation_config.yaml
+Parsing observation config file: policy/release/observation_config.yaml
+Found observations section at line 5
+  Parsed observation: token_state -> enabled
+  Parsed observation: his_base_angular_velocity_10frame_step1 -> enabled
+  Parsed observation: his_body_joint_positions_10frame_step1 -> enabled
+  Parsed observation: his_body_joint_velocities_10frame_step1 -> enabled
+  Parsed observation: his_last_actions_10frame_step1 -> enabled
+  Parsed observation: his_gravity_dir_10frame_step1 -> enabled
+Found encoder section at line 25
+  Encoder dimension: 64
+  Encoder use_fp16: false
+  Found encoder_observations subsection
+    Encoder obs: encoder_mode_4 -> enabled
+    Encoder obs: motion_joint_positions_10frame_step5 -> enabled
+    Encoder obs: motion_joint_velocities_10frame_step5 -> enabled
+    Encoder obs: motion_root_z_position_10frame_step5 -> enabled
+    Encoder obs: motion_root_z_position -> enabled
+    Encoder obs: motion_anchor_orientation -> enabled
+    Encoder obs: motion_anchor_orientation_10frame_step5 -> enabled
+    Encoder obs: motion_joint_positions_lowerbody_10frame_step5 -> enabled
+    Encoder obs: motion_joint_velocities_lowerbody_10frame_step5 -> enabled
+    Encoder obs: vr_3point_local_target -> enabled
+    Encoder obs: vr_3point_local_orn_target -> enabled
+    Encoder obs: smpl_joints_10frame_step1 -> enabled
+    Encoder obs: smpl_anchor_orientation_10frame_step1 -> enabled
+    Encoder obs: motion_joint_positions_wrists_10frame_step1 -> enabled
+  Found encoder_modes subsection (after encoder_observations)
+    Found mode: g1
+      Mode ID: 0
+      Found required_observations for mode g1
+        - encoder_mode_4
+        - motion_joint_positions_10frame_step5
+        - motion_joint_velocities_10frame_step5
+        - motion_anchor_orientation_10frame_step5
+    Saved mode 'g1' with 4 observations
+    Found mode: teleop
+      Mode ID: 1
+      Found required_observations for mode teleop
+        - encoder_mode_4
+        - motion_joint_positions_lowerbody_10frame_step5
+        - motion_joint_velocities_lowerbody_10frame_step5
+        - vr_3point_local_target
+        - vr_3point_local_orn_target
+        - motion_anchor_orientation
+    Saved mode 'teleop' with 6 observations
+    Found mode: smpl
+      Mode ID: 2
+      Found required_observations for mode smpl
+        - encoder_mode_4
+        - smpl_joints_10frame_step1
+        - smpl_anchor_orientation_10frame_step1
+        - motion_joint_positions_wrists_10frame_step1
+    Saved mode 'smpl' with 4 observations
+✓ Token state observation validated with encoder configuration
+Successfully parsed 6 observations
+Encoder config found with 14 input observations
+✓ Token state buffer initialized (size: 64)
+Initializing encoder...
+Loading encoder model...
+hash value in file 12a9bdc152b6cb90eea7f26a6e71e68b718da4a58bba5e5b02a6b47b86b951f6
+hash of onnx/gpu type 12a9bdc152b6cb90eea7f26a6e71e68b718da4a58bba5e5b02a6b47b86b951f6
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: Loaded engine size: 47 MiB
+WARNING [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(38)]: Using an engine plan file across different models of devices is not recommended and is likely to affect performance or even cause errors.
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Running engine with multi stream info
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Number of aux streams is 2
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Number of total worker streams is 3
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MS] The main stream provided by execute/enqueue calls is the first worker stream
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MemUsageChange] TensorRT-managed allocation in IExecutionContext creation: CPU +0, GPU +0, now: CPU 0, GPU 85 (MiB)
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: obs_dict [1, 1762]. 1762 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: OUTPUT Tensor: encoded_tokens [1, 64]. 64 elements of type FLOAT
+✓ Encoder initialized successfully!
+  Model: policy/release/model_encoder.onnx
+  Input dimension: 1762
+  Token dimension: 64
+  Input tensor: obs_dict
+  Output tensor: encoded_tokens
+Capturing encoder CUDA graph...
+✓ Encoder CUDA graph captured successfully!
+✓ Encoder model loaded successfully!
+Setting encode_mode for 13 loaded reference motions...
+  Motion 'neutral_kick_R_001__A543' encode_mode set to: 0
+  Motion 'tired_one_leg_jumping_R_001__A359_M' encode_mode set to: 0
+  Motion 'walking_quip_360_R_002__A428_M' encode_mode set to: 0
+  Motion 'tired_forward_lunge_R_001__A359_M' encode_mode set to: 0
+  Motion 'forward_lunge_R_001__A359_M' encode_mode set to: 0
+  Motion 'squat_001__A359' encode_mode set to: 0
+  Motion 'dance_in_da_party_001__A464' encode_mode set to: 0
+  Motion 'tired_one_leg_jumping_R_001__A359' encode_mode set to: 0
+  Motion 'macarena_001__A545' encode_mode set to: 0
+  Motion 'walking_quip_360_R_002__A428' encode_mode set to: 0
+  Motion 'dance_in_da_party_001__A464_M' encode_mode set to: 0
+  Motion 'neutral_kick_R_001__A543_M' encode_mode set to: 0
+  Motion 'macarena_001__A545_M' encode_mode set to: 0
+Planner motion encode_mode set to: 0
+LocalMotionPlannerBase constructor
+config_.version: 2
+config_.motion_look_ahead_steps: 2
+config_.default_height: 0.78874
+config_.initial_random_seed: 1234
+Available modes number: 27
+Initialize Engine...
+hash value in file 602dd9a0a972d77bada0c574f5988bb0322de7aeb35ba47649f5e538452a6563
+hash of onnx/gpu type 602dd9a0a972d77bada0c574f5988bb0322de7aeb35ba47649f5e538452a6563
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: Loaded engine size: 710 MiB
+WARNING [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(38)]: Using an engine plan file across different models of devices is not recommended and is likely to affect performance or even cause errors.
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Running engine with multi stream info
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Number of aux streams is 1
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MS] Number of total worker streams is 2
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MS] The main stream provided by execute/enqueue calls is the first worker stream
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(35)]: [MemUsageChange] TensorRT-managed allocation in IExecutionContext creation: CPU +0, GPU +1, now: CPU 0, GPU 793 (MiB)
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: context_mujoco_qpos [1, 4, 36]. 144 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: target_vel [1]. 1 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: mode [1]. 1 elements of type INT64
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: movement_direction [1, 3]. 3 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: facing_direction [1, 3]. 3 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: random_seed [1]. 1 elements of type INT64
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: has_specific_target [1, 1]. 1 elements of type INT64
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: specific_target_positions [1, 4, 3]. 12 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: specific_target_headings [1, 4]. 4 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: allowed_pred_num_tokens [1, 11]. 11 elements of type INT64
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: INPUT Tensor: height [1]. 1 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: OUTPUT Tensor: mujoco_qpos [1, 64, 36]. 2304 elements of type FLOAT
+INFO [/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy_v4/src/TRTInference/InferenceEngine.cpp(476)]: OUTPUT Tensor: num_pred_frames [1]. 1 elements of type INT32
+✓ Successfully converted ONNX to TRT: planner/target_vel/V2/planner_planner_sonic.trt
+Input tensors:
+  allowed_pred_num_tokens 1 11 int64
+  context_mujoco_qpos 1 4 36 float
+  facing_direction 1 3 float
+  has_specific_target 1 1 int64
+  height 1 float
+  mode 1 int64
+  movement_direction 1 3 float
+  random_seed 1 int64
+  specific_target_headings 1 4 float
+  specific_target_positions 1 4 3 float
+  target_vel 1 float
+Output tensors:
+  mujoco_qpos 1 64 36 float
+  num_pred_frames 1 int32
+✓ TensorRT planner model loaded successfully!
+Initializing encoder observations...
+✓ Initialized 14 encoder observations (total dim: 1762)
+
+=== Observation Configuration ===
+Active policy observations (runtime order):
+  1. token_state (64D) [offset: 0]
+  2. his_base_angular_velocity_10frame_step1 (30D) [offset: 64]
+  3. his_body_joint_positions_10frame_step1 (290D) [offset: 94]
+  4. his_body_joint_velocities_10frame_step1 (290D) [offset: 384]
+  5. his_last_actions_10frame_step1 (290D) [offset: 674]
+  6. his_gravity_dir_10frame_step1 (30D) [offset: 964]
+
+Policy Summary:
+  Total dimension: 994
+  Model dimension: 994
+  ✓ Dimension match: Configuration is valid!
+
+--- Encoder Observations ---
+  1. encoder_mode_4 (4D) [offset: 0]
+  2. motion_joint_positions_10frame_step5 (290D) [offset: 4]
+  3. motion_joint_velocities_10frame_step5 (290D) [offset: 294]
+  4. motion_root_z_position_10frame_step5 (10D) [offset: 584]
+  5. motion_root_z_position (1D) [offset: 594]
+  6. motion_anchor_orientation (6D) [offset: 595]
+  7. motion_anchor_orientation_10frame_step5 (60D) [offset: 601]
+  8. motion_joint_positions_lowerbody_10frame_step5 (120D) [offset: 661]
+  9. motion_joint_velocities_lowerbody_10frame_step5 (120D) [offset: 781]
+  10. vr_3point_local_target (9D) [offset: 901]
+  11. vr_3point_local_orn_target (12D) [offset: 910]
+  12. smpl_joints_10frame_step1 (720D) [offset: 922]
+  13. smpl_anchor_orientation_10frame_step1 (60D) [offset: 1642]
+  14. motion_joint_positions_wrists_10frame_step1 (60D) [offset: 1702]
+
+Encoder Summary:
+  Total dimension: 1762
+  Model dimension: 1762
+  ✓ Dimension match: Encoder configuration is valid!
+================================
+
+[ZMQEndpointInterface] Connected to 127.0.0.1:5556 topic='pose'
+[ZMQEndpointInterface] Press ENTER to toggle between loaded motions and ZMQ stream
+[ZMQManager] Initialized (default: PLANNER mode)
+  - Host: 127.0.0.1:5556
+  - Command topic: 'command' (start/stop/mode)
+    Format: { start: bool, stop: bool, planner: bool }
+  - Planner topic: 'planner' (movement)
+  - Pose topic: 'pose' (streamed motion)
+Initialized ZMQ manager
+  Host: 127.0.0.1:5556
+  Pose topic: pose
+  Command topic: command
+  Planner topic: planner
+  Conflate: disabled
+  Initial encoder mode: 0
+[INFO] Initial VR 3-point compliance: [0.5, 0.5, 0]
+[INFO] Initial hand max close ratio: 1 (1.0 = full closure allowed, 0.2 = limited)
+[INFO] Keyboard controls: g/h = left hand +/- 0.1, b/v = right hand +/- 0.1 (range: 0.01-0.5)
+[INFO] Keyboard controls: x/c = hand max close ratio +/- 0.1 (range: 0.2-1.0)
+
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Compliance control: DISABLED                                               │
+│  Policy does not observe 'vr_3point_compliance'.                            │
+│  Keyboard controls (g/h/b/v) will be ignored for this policy.               │
+│  To enable, use a compliance-aware policy that observes it natively.        │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Initializing realtime debug socket
+Binding to port: 5557 and topic: g1_debug
+[INFO] Realtime debug socket bound to port: 5557
+[ZMQ Output DEBUG] ZMQOutputHandler initialized with topics: 'g1_debug' (combined state+viz), 'robot_config' (config)
+Initialized ZMQ output interface
+[ZMQ Output] Robot config cached (10 fields, 346 bytes)
+Total output interfaces initialized: 1
+[start-gate] loaded; NO rt/lowcmd until /tmp/sonic_gate is touched AFTER this line
+[start-gate] pose-bad: joint 24 is 1.232757 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232745 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232757 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232745 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232757 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232769 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232757 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232745 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232757 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232745 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232757 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232769 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232781 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.232769 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.233704 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 24 is 1.237311 rad from default (limit 1.0)
+[start-gate] pose-ok
+[start-gate] pose-bad: joint 23 is 1.001418 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 23 is 1.576145 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 23 is 1.605890 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 23 is 1.597309 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.170602 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.837800 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.866718 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.948750 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.050208 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.042610 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.930737 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.902251 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.913900 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.151271 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.146058 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.179218 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.174904 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.174317 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.183545 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.244580 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.974624 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.883016 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.040501 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.049741 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 3.050053 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 2.743748 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 22 is 1.381908 rad from default (limit 1.0)
+[start-gate] pose-ok
+[start-gate] still waiting for /tmp/sonic_gate
+[start-gate] pose-bad: joint 15 is 1.003674 rad from default (limit 1.0)
+[start-gate] pose-ok
+[start-gate] pose-bad: joint 0 is 1.001352 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 1.710843 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.161587 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.183872 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.194848 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 2.191363 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 6 is 2.077644 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 9 is 2.191601 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 3 is 1.995303 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 3 is 1.995346 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 0 is 1.730052 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 6 is 1.566487 rad from default (limit 1.0)
+[start-gate] pose-bad: joint 6 is 1.320999 rad from default (limit 1.0)
+[start-gate] pose-ok
+[handover] holding the runner's last command (knee kp 198.197, ankle kp 57.0025, waist kp 114.005)
+[standing-start] pose captured, largest distance from default 0.0522954 rad (joint 8): INIT ramp 0.5 s from these angles
+Init Done
+[start-gate] open: control threads started
+[DEBUG] G1Deploy object created successfully!
+[ZMQManager] Planner enabled
+[Control] DEBUG: operator_state.start=true, transitioning to CONTROL state
+Reset heading state to 0.417955, 0.0145441, 0.00581063, -0.908333
+Reset delta heading to 0
+Reset init reference data root rotation to current frame: 0.703444, -0.01908, 0.013102, 0.710374
+**********************************************************
+Reference motion name: neutral_kick_R_001__A543
+**********************************************************
+[Mode Filter] Switched to mode 'g1' (ID=0) with 4 required observations
+Initializing planner...
+Setting planner_motion encode mode to 0
+Replanning with mode: IDLE, target_height: -1, target_vel: -1, movement: [0, 0, 0], facing: [1, 0, 0]
+[ZMQManager] Waiting for planner to be initialized
+Planner Init timing - Model: 13867us, Extract: 13us
+Planner initialized
+Planner initialized successfully!
+Reset heading state to 0.417959, 0.0145842, 0.00582322, -0.90833
+Reset delta heading to 0
+Reset init reference data root rotation to current frame: 0.999987, 0.000981685, -0.00504242, 4.95083e-06
+**********************************************************
+Reference motion name: planner_motion
+**********************************************************
+Replanning with mode: IDLE, target_height: 0, target_vel: 0, movement: [0, 0, 0], facing: [1, 0, 0]
+[ZMQManager] Waiting for planner to be initialized
+[ZMQManager] motion name is planner_motion
+Replanning with mode: IDLE, target_height: -1, target_vel: -1, movement: [0, 0, 0], facing: [1, 0, 0]
+[handover] policy output live after 15 shadow ticks; torque fade 1 s, largest residual 14.5872 Nm (motor 0)
+Loop timing - LowState age: 1.862ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.937ms, Obs: 1107us, Policy: 566us, Obs 2 Motor Command: 1674us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+[handover] done: SONIC's own command only
+Loop timing - LowState age: 2.444ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.525ms, Obs: 1093us, Policy: 547us, Obs 2 Motor Command: 1640us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.082ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.185ms, Obs: 1131us, Policy: 548us, Obs 2 Motor Command: 1679us, Post processing: 25us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.706ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.776ms, Obs: 1109us, Policy: 542us, Obs 2 Motor Command: 1651us, Post processing: 25us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.468ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.537ms, Obs: 1131us, Policy: 544us, Obs 2 Motor Command: 1676us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.879ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.949ms, Obs: 1086us, Policy: 547us, Obs 2 Motor Command: 1634us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.744ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.722ms, Obs: 1090us, Policy: 543us, Obs 2 Motor Command: 1633us, Post processing: 24us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.419ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.49ms, Obs: 1080us, Policy: 542us, Obs 2 Motor Command: 1622us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.312ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.381ms, Obs: 1101us, Policy: 574us, Obs 2 Motor Command: 1675us, Post processing: 26us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.8ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.868ms, Obs: 1113us, Policy: 545us, Obs 2 Motor Command: 1659us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.499ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.575ms, Obs: 1110us, Policy: 549us, Obs 2 Motor Command: 1660us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.185ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.257ms, Obs: 1092us, Policy: 544us, Obs 2 Motor Command: 1636us, Post processing: 25us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.008ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.086ms, Obs: 1085us, Policy: 558us, Obs 2 Motor Command: 1643us, Post processing: 26us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.461ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.534ms, Obs: 1088us, Policy: 545us, Obs 2 Motor Command: 1633us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.021ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.063ms, Obs: 1103us, Policy: 537us, Obs 2 Motor Command: 1640us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.854ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.926ms, Obs: 1082us, Policy: 553us, Obs 2 Motor Command: 1635us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+[ZMQManager] Planner timeout (1002ms) - reset to IDLE and cleared buffer
+Loop timing - LowState age: 2.46ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.561ms, Obs: 1124us, Policy: 554us, Obs 2 Motor Command: 1678us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.139ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.239ms, Obs: 1096us, Policy: 549us, Obs 2 Motor Command: 1645us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.982ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.823ms, Obs: 1158us, Policy: 552us, Obs 2 Motor Command: 1711us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.493ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.569ms, Obs: 1085us, Policy: 530us, Obs 2 Motor Command: 1616us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.236ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.332ms, Obs: 1081us, Policy: 533us, Obs 2 Motor Command: 1614us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.9ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.974ms, Obs: 1081us, Policy: 538us, Obs 2 Motor Command: 1620us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.651ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.726ms, Obs: 1079us, Policy: 543us, Obs 2 Motor Command: 1623us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.345ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.424ms, Obs: 1082us, Policy: 526us, Obs 2 Motor Command: 1609us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.854ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.93ms, Obs: 1077us, Policy: 548us, Obs 2 Motor Command: 1626us, Post processing: 24us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.725ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.815ms, Obs: 1081us, Policy: 530us, Obs 2 Motor Command: 1611us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.524ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.599ms, Obs: 1226us, Policy: 563us, Obs 2 Motor Command: 1789us, Post processing: 33us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.787ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.86ms, Obs: 1069us, Policy: 534us, Obs 2 Motor Command: 1603us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.585ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.66ms, Obs: 1077us, Policy: 539us, Obs 2 Motor Command: 1616us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.197ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.272ms, Obs: 1099us, Policy: 536us, Obs 2 Motor Command: 1636us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.095ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.168ms, Obs: 1102us, Policy: 547us, Obs 2 Motor Command: 1649us, Post processing: 27us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.466ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.539ms, Obs: 1072us, Policy: 539us, Obs 2 Motor Command: 1612us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.258ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.331ms, Obs: 1075us, Policy: 538us, Obs 2 Motor Command: 1613us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.723ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.798ms, Obs: 1069us, Policy: 531us, Obs 2 Motor Command: 1600us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.67ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.741ms, Obs: 1076us, Policy: 533us, Obs 2 Motor Command: 1610us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.234ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.307ms, Obs: 1062us, Policy: 536us, Obs 2 Motor Command: 1599us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.012ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.087ms, Obs: 1072us, Policy: 538us, Obs 2 Motor Command: 1611us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.505ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.579ms, Obs: 1061us, Policy: 536us, Obs 2 Motor Command: 1598us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.232ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.308ms, Obs: 1075us, Policy: 543us, Obs 2 Motor Command: 1619us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.003ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.079ms, Obs: 1064us, Policy: 537us, Obs 2 Motor Command: 1601us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.677ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.751ms, Obs: 1076us, Policy: 534us, Obs 2 Motor Command: 1611us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.309ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.385ms, Obs: 1075us, Policy: 538us, Obs 2 Motor Command: 1613us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.028ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.106ms, Obs: 1107us, Policy: 552us, Obs 2 Motor Command: 1660us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.693ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.771ms, Obs: 1072us, Policy: 535us, Obs 2 Motor Command: 1607us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.403ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.477ms, Obs: 1070us, Policy: 531us, Obs 2 Motor Command: 1602us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.295ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.369ms, Obs: 1133us, Policy: 550us, Obs 2 Motor Command: 1684us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.651ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.724ms, Obs: 1054us, Policy: 535us, Obs 2 Motor Command: 1590us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.516ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.591ms, Obs: 1068us, Policy: 536us, Obs 2 Motor Command: 1605us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.006ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.08ms, Obs: 1064us, Policy: 535us, Obs 2 Motor Command: 1600us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.918ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.989ms, Obs: 1082us, Policy: 535us, Obs 2 Motor Command: 1617us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.406ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.477ms, Obs: 1089us, Policy: 536us, Obs 2 Motor Command: 1626us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.085ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.155ms, Obs: 1063us, Policy: 529us, Obs 2 Motor Command: 1593us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.672ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.741ms, Obs: 1067us, Policy: 539us, Obs 2 Motor Command: 1607us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.394ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.468ms, Obs: 1098us, Policy: 545us, Obs 2 Motor Command: 1644us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.29ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.362ms, Obs: 1082us, Policy: 537us, Obs 2 Motor Command: 1620us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.73ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.803ms, Obs: 1087us, Policy: 537us, Obs 2 Motor Command: 1624us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.366ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.439ms, Obs: 1072us, Policy: 540us, Obs 2 Motor Command: 1612us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.067ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.137ms, Obs: 1078us, Policy: 540us, Obs 2 Motor Command: 1619us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.918ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.991ms, Obs: 1069us, Policy: 532us, Obs 2 Motor Command: 1602us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.465ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.694ms, Obs: 1091us, Policy: 538us, Obs 2 Motor Command: 1630us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.198ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.271ms, Obs: 1082us, Policy: 542us, Obs 2 Motor Command: 1624us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.8ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.877ms, Obs: 1062us, Policy: 537us, Obs 2 Motor Command: 1599us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.311ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.386ms, Obs: 1078us, Policy: 536us, Obs 2 Motor Command: 1615us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.246ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.315ms, Obs: 1070us, Policy: 535us, Obs 2 Motor Command: 1606us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.722ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.793ms, Obs: 1085us, Policy: 539us, Obs 2 Motor Command: 1624us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.71ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.777ms, Obs: 1084us, Policy: 542us, Obs 2 Motor Command: 1627us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.071ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.123ms, Obs: 1085us, Policy: 541us, Obs 2 Motor Command: 1627us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.837ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.909ms, Obs: 1070us, Policy: 540us, Obs 2 Motor Command: 1611us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.344ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.421ms, Obs: 1074us, Policy: 540us, Obs 2 Motor Command: 1615us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.356ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.441ms, Obs: 1084us, Policy: 539us, Obs 2 Motor Command: 1624us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.782ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.854ms, Obs: 1073us, Policy: 543us, Obs 2 Motor Command: 1617us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.571ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.648ms, Obs: 1087us, Policy: 543us, Obs 2 Motor Command: 1631us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.225ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.299ms, Obs: 1068us, Policy: 534us, Obs 2 Motor Command: 1602us, Post processing: 15us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.115ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.191ms, Obs: 1072us, Policy: 532us, Obs 2 Motor Command: 1604us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.849ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.925ms, Obs: 1142us, Policy: 553us, Obs 2 Motor Command: 1695us, Post processing: 50us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.323ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.399ms, Obs: 1149us, Policy: 549us, Obs 2 Motor Command: 1698us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.874ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.951ms, Obs: 1070us, Policy: 533us, Obs 2 Motor Command: 1603us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.709ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.788ms, Obs: 1097us, Policy: 538us, Obs 2 Motor Command: 1635us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.31ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.39ms, Obs: 1088us, Policy: 537us, Obs 2 Motor Command: 1626us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.956ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.031ms, Obs: 1066us, Policy: 536us, Obs 2 Motor Command: 1603us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.637ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.715ms, Obs: 1076us, Policy: 535us, Obs 2 Motor Command: 1611us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.215ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.286ms, Obs: 1082us, Policy: 543us, Obs 2 Motor Command: 1625us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.113ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.187ms, Obs: 1060us, Policy: 535us, Obs 2 Motor Command: 1596us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.717ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.791ms, Obs: 1102us, Policy: 540us, Obs 2 Motor Command: 1643us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.302ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.377ms, Obs: 1075us, Policy: 537us, Obs 2 Motor Command: 1612us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.975ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.051ms, Obs: 1081us, Policy: 535us, Obs 2 Motor Command: 1617us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.898ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.978ms, Obs: 1078us, Policy: 537us, Obs 2 Motor Command: 1616us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.215ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.294ms, Obs: 1083us, Policy: 538us, Obs 2 Motor Command: 1621us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.043ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.118ms, Obs: 1067us, Policy: 539us, Obs 2 Motor Command: 1607us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.909ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.985ms, Obs: 1059us, Policy: 535us, Obs 2 Motor Command: 1594us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.458ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.534ms, Obs: 1086us, Policy: 534us, Obs 2 Motor Command: 1621us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.037ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.112ms, Obs: 1072us, Policy: 539us, Obs 2 Motor Command: 1612us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.78ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.859ms, Obs: 1063us, Policy: 535us, Obs 2 Motor Command: 1598us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.436ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.511ms, Obs: 1073us, Policy: 539us, Obs 2 Motor Command: 1612us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.97ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.044ms, Obs: 1059us, Policy: 539us, Obs 2 Motor Command: 1598us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.88ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.951ms, Obs: 1078us, Policy: 542us, Obs 2 Motor Command: 1620us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.399ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.472ms, Obs: 1071us, Policy: 533us, Obs 2 Motor Command: 1604us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.061ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.134ms, Obs: 1070us, Policy: 540us, Obs 2 Motor Command: 1610us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.701ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.779ms, Obs: 1088us, Policy: 542us, Obs 2 Motor Command: 1630us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.375ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.455ms, Obs: 1061us, Policy: 539us, Obs 2 Motor Command: 1600us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.03ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.098ms, Obs: 1071us, Policy: 531us, Obs 2 Motor Command: 1603us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.798ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.87ms, Obs: 1076us, Policy: 536us, Obs 2 Motor Command: 1612us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.423ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.496ms, Obs: 1102us, Policy: 546us, Obs 2 Motor Command: 1648us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.936ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.01ms, Obs: 1085us, Policy: 537us, Obs 2 Motor Command: 1623us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.886ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.959ms, Obs: 1084us, Policy: 544us, Obs 2 Motor Command: 1629us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.376ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.45ms, Obs: 1084us, Policy: 538us, Obs 2 Motor Command: 1623us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.354ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.427ms, Obs: 1079us, Policy: 532us, Obs 2 Motor Command: 1611us, Post processing: 15us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.789ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.861ms, Obs: 1073us, Policy: 541us, Obs 2 Motor Command: 1614us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.405ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.457ms, Obs: 1082us, Policy: 544us, Obs 2 Motor Command: 1627us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.006ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.075ms, Obs: 1090us, Policy: 534us, Obs 2 Motor Command: 1625us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.979ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.052ms, Obs: 1081us, Policy: 542us, Obs 2 Motor Command: 1623us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.875ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.953ms, Obs: 1066us, Policy: 534us, Obs 2 Motor Command: 1601us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.323ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.398ms, Obs: 1071us, Policy: 539us, Obs 2 Motor Command: 1610us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.034ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.109ms, Obs: 1077us, Policy: 539us, Obs 2 Motor Command: 1617us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.661ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.736ms, Obs: 1094us, Policy: 540us, Obs 2 Motor Command: 1634us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.287ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.361ms, Obs: 1067us, Policy: 532us, Obs 2 Motor Command: 1599us, Post processing: 15us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.024ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.097ms, Obs: 1097us, Policy: 537us, Obs 2 Motor Command: 1634us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.413ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.493ms, Obs: 1068us, Policy: 537us, Obs 2 Motor Command: 1605us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.289ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.363ms, Obs: 1081us, Policy: 535us, Obs 2 Motor Command: 1617us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.05ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.127ms, Obs: 1092us, Policy: 535us, Obs 2 Motor Command: 1628us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.744ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.819ms, Obs: 1076us, Policy: 532us, Obs 2 Motor Command: 1609us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.326ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.398ms, Obs: 1082us, Policy: 538us, Obs 2 Motor Command: 1621us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.986ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.061ms, Obs: 1060us, Policy: 532us, Obs 2 Motor Command: 1593us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.731ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.804ms, Obs: 1096us, Policy: 537us, Obs 2 Motor Command: 1634us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.238ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.31ms, Obs: 1060us, Policy: 542us, Obs 2 Motor Command: 1602us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.051ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.126ms, Obs: 1078us, Policy: 531us, Obs 2 Motor Command: 1610us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.7ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.772ms, Obs: 1095us, Policy: 542us, Obs 2 Motor Command: 1638us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.228ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.304ms, Obs: 1064us, Policy: 534us, Obs 2 Motor Command: 1598us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.07ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.149ms, Obs: 1092us, Policy: 542us, Obs 2 Motor Command: 1635us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.884ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.959ms, Obs: 1078us, Policy: 535us, Obs 2 Motor Command: 1614us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.389ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.468ms, Obs: 1067us, Policy: 531us, Obs 2 Motor Command: 1598us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.051ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.123ms, Obs: 1096us, Policy: 545us, Obs 2 Motor Command: 1641us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.923ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.999ms, Obs: 1080us, Policy: 539us, Obs 2 Motor Command: 1619us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.177ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.256ms, Obs: 1067us, Policy: 535us, Obs 2 Motor Command: 1602us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.951ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.027ms, Obs: 1064us, Policy: 536us, Obs 2 Motor Command: 1601us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.942ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.015ms, Obs: 1100us, Policy: 542us, Obs 2 Motor Command: 1642us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.456ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.683ms, Obs: 1064us, Policy: 533us, Obs 2 Motor Command: 1598us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.017ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.092ms, Obs: 1092us, Policy: 545us, Obs 2 Motor Command: 1638us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.983ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.062ms, Obs: 1083us, Policy: 535us, Obs 2 Motor Command: 1619us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.685ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.76ms, Obs: 1071us, Policy: 536us, Obs 2 Motor Command: 1608us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.243ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.316ms, Obs: 1101us, Policy: 539us, Obs 2 Motor Command: 1641us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.948ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.02ms, Obs: 1095us, Policy: 536us, Obs 2 Motor Command: 1631us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.652ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.724ms, Obs: 1056us, Policy: 537us, Obs 2 Motor Command: 1593us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.132ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.203ms, Obs: 1065us, Policy: 542us, Obs 2 Motor Command: 1608us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.242ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.322ms, Obs: 1160us, Policy: 548us, Obs 2 Motor Command: 1708us, Post processing: 33us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.575ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.777ms, Obs: 1116us, Policy: 555us, Obs 2 Motor Command: 1672us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.124ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.201ms, Obs: 1075us, Policy: 540us, Obs 2 Motor Command: 1615us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.956ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.031ms, Obs: 1080us, Policy: 540us, Obs 2 Motor Command: 1621us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.652ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.729ms, Obs: 1084us, Policy: 538us, Obs 2 Motor Command: 1622us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.194ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.269ms, Obs: 1064us, Policy: 535us, Obs 2 Motor Command: 1599us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.882ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.958ms, Obs: 1077us, Policy: 535us, Obs 2 Motor Command: 1613us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.75ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.824ms, Obs: 1104us, Policy: 538us, Obs 2 Motor Command: 1643us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.188ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.262ms, Obs: 1061us, Policy: 535us, Obs 2 Motor Command: 1597us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.779ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.853ms, Obs: 1073us, Policy: 538us, Obs 2 Motor Command: 1611us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.352ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.422ms, Obs: 1068us, Policy: 530us, Obs 2 Motor Command: 1599us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.047ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.126ms, Obs: 1069us, Policy: 533us, Obs 2 Motor Command: 1603us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.806ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.882ms, Obs: 1095us, Policy: 543us, Obs 2 Motor Command: 1638us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.379ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.455ms, Obs: 1056us, Policy: 534us, Obs 2 Motor Command: 1591us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.121ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.192ms, Obs: 1063us, Policy: 532us, Obs 2 Motor Command: 1596us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.776ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.851ms, Obs: 1078us, Policy: 534us, Obs 2 Motor Command: 1612us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.724ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.796ms, Obs: 1060us, Policy: 531us, Obs 2 Motor Command: 1592us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.102ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.177ms, Obs: 1070us, Policy: 542us, Obs 2 Motor Command: 1613us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.039ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.117ms, Obs: 1092us, Policy: 539us, Obs 2 Motor Command: 1631us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.491ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.689ms, Obs: 1077us, Policy: 532us, Obs 2 Motor Command: 1609us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.06ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.133ms, Obs: 1061us, Policy: 537us, Obs 2 Motor Command: 1599us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.005ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.078ms, Obs: 1073us, Policy: 538us, Obs 2 Motor Command: 1611us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.666ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.744ms, Obs: 1077us, Policy: 533us, Obs 2 Motor Command: 1611us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.171ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.248ms, Obs: 1054us, Policy: 533us, Obs 2 Motor Command: 1587us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.789ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.869ms, Obs: 1095us, Policy: 535us, Obs 2 Motor Command: 1631us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.683ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.782ms, Obs: 1080us, Policy: 535us, Obs 2 Motor Command: 1615us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.164ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.238ms, Obs: 1072us, Policy: 535us, Obs 2 Motor Command: 1608us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.076ms, Obs: 1098us, Policy: 543us, Obs 2 Motor Command: 1642us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.458ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.674ms, Obs: 1069us, Policy: 540us, Obs 2 Motor Command: 1610us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.432ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.508ms, Obs: 1073us, Policy: 545us, Obs 2 Motor Command: 1618us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.05ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.123ms, Obs: 1086us, Policy: 536us, Obs 2 Motor Command: 1623us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.916ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.992ms, Obs: 1062us, Policy: 529us, Obs 2 Motor Command: 1592us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.268ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.341ms, Obs: 1106us, Policy: 536us, Obs 2 Motor Command: 1642us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.031ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.106ms, Obs: 1099us, Policy: 539us, Obs 2 Motor Command: 1638us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.698ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.775ms, Obs: 1070us, Policy: 531us, Obs 2 Motor Command: 1601us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.243ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.318ms, Obs: 1084us, Policy: 543us, Obs 2 Motor Command: 1628us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.984ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.06ms, Obs: 1058us, Policy: 538us, Obs 2 Motor Command: 1597us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.74ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.815ms, Obs: 1076us, Policy: 540us, Obs 2 Motor Command: 1616us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.641ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.705ms, Obs: 1078us, Policy: 534us, Obs 2 Motor Command: 1612us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.915ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.988ms, Obs: 1064us, Policy: 531us, Obs 2 Motor Command: 1595us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.708ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.78ms, Obs: 1076us, Policy: 537us, Obs 2 Motor Command: 1614us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.238ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.314ms, Obs: 1062us, Policy: 534us, Obs 2 Motor Command: 1596us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.079ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.156ms, Obs: 1065us, Policy: 531us, Obs 2 Motor Command: 1596us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.72ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.821ms, Obs: 1086us, Policy: 602us, Obs 2 Motor Command: 1689us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.253ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.328ms, Obs: 1074us, Policy: 532us, Obs 2 Motor Command: 1606us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.011ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.088ms, Obs: 1083us, Policy: 540us, Obs 2 Motor Command: 1623us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.89ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.973ms, Obs: 1088us, Policy: 544us, Obs 2 Motor Command: 1632us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.432ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.509ms, Obs: 1082us, Policy: 536us, Obs 2 Motor Command: 1619us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.92ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.012ms, Obs: 1091us, Policy: 538us, Obs 2 Motor Command: 1629us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.871ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.947ms, Obs: 1049us, Policy: 532us, Obs 2 Motor Command: 1582us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.658ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.73ms, Obs: 1065us, Policy: 535us, Obs 2 Motor Command: 1600us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.251ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.315ms, Obs: 1145us, Policy: 549us, Obs 2 Motor Command: 1694us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.831ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.905ms, Obs: 1074us, Policy: 541us, Obs 2 Motor Command: 1615us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.684ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.762ms, Obs: 1086us, Policy: 546us, Obs 2 Motor Command: 1632us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.947ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.064ms, Obs: 1106us, Policy: 546us, Obs 2 Motor Command: 1653us, Post processing: 27us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.799ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.873ms, Obs: 1070us, Policy: 535us, Obs 2 Motor Command: 1606us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.565ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.641ms, Obs: 1062us, Policy: 533us, Obs 2 Motor Command: 1596us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.493ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.552ms, Obs: 1198us, Policy: 562us, Obs 2 Motor Command: 1761us, Post processing: 41us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.053ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.132ms, Obs: 1092us, Policy: 543us, Obs 2 Motor Command: 1635us, Post processing: 26us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.69ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.768ms, Obs: 1101us, Policy: 537us, Obs 2 Motor Command: 1639us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.177ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.252ms, Obs: 1086us, Policy: 540us, Obs 2 Motor Command: 1627us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.918ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.992ms, Obs: 1067us, Policy: 534us, Obs 2 Motor Command: 1601us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.784ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.863ms, Obs: 1063us, Policy: 535us, Obs 2 Motor Command: 1598us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.103ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.185ms, Obs: 1051us, Policy: 544us, Obs 2 Motor Command: 1595us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.853ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.929ms, Obs: 1058us, Policy: 542us, Obs 2 Motor Command: 1601us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.771ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.847ms, Obs: 1081us, Policy: 547us, Obs 2 Motor Command: 1629us, Post processing: 24us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.214ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.291ms, Obs: 1069us, Policy: 534us, Obs 2 Motor Command: 1604us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.848ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.925ms, Obs: 1059us, Policy: 539us, Obs 2 Motor Command: 1599us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.758ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.831ms, Obs: 1061us, Policy: 547us, Obs 2 Motor Command: 1608us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.544ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.624ms, Obs: 1071us, Policy: 540us, Obs 2 Motor Command: 1611us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.877ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.962ms, Obs: 1069us, Policy: 556us, Obs 2 Motor Command: 1626us, Post processing: 23us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.73ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.805ms, Obs: 1069us, Policy: 541us, Obs 2 Motor Command: 1610us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.495ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.572ms, Obs: 1069us, Policy: 537us, Obs 2 Motor Command: 1606us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.149ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.228ms, Obs: 1113us, Policy: 552us, Obs 2 Motor Command: 1665us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.741ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.816ms, Obs: 1106us, Policy: 549us, Obs 2 Motor Command: 1656us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.278ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.354ms, Obs: 1064us, Policy: 540us, Obs 2 Motor Command: 1605us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.858ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.935ms, Obs: 1069us, Policy: 538us, Obs 2 Motor Command: 1607us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.683ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.76ms, Obs: 1065us, Policy: 535us, Obs 2 Motor Command: 1600us, Post processing: 18us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.31ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.383ms, Obs: 1061us, Policy: 541us, Obs 2 Motor Command: 1602us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.053ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.127ms, Obs: 1084us, Policy: 548us, Obs 2 Motor Command: 1633us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.645ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.722ms, Obs: 1060us, Policy: 534us, Obs 2 Motor Command: 1595us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.726ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.799ms, Obs: 1086us, Policy: 591us, Obs 2 Motor Command: 1678us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.182ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.255ms, Obs: 1070us, Policy: 536us, Obs 2 Motor Command: 1607us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.01ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.083ms, Obs: 1167us, Policy: 558us, Obs 2 Motor Command: 1726us, Post processing: 33us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.773ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.824ms, Obs: 1177us, Policy: 556us, Obs 2 Motor Command: 1733us, Post processing: 34us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.989ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.065ms, Obs: 1071us, Policy: 535us, Obs 2 Motor Command: 1607us, Post processing: 19us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.832ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.905ms, Obs: 1122us, Policy: 545us, Obs 2 Motor Command: 1668us, Post processing: 27us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.583ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.693ms, Obs: 1062us, Policy: 542us, Obs 2 Motor Command: 1604us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.199ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.262ms, Obs: 1054us, Policy: 533us, Obs 2 Motor Command: 1588us, Post processing: 17us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.754ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.808ms, Obs: 1102us, Policy: 613us, Obs 2 Motor Command: 1716us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.643ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.682ms, Obs: 1083us, Policy: 551us, Obs 2 Motor Command: 1635us, Post processing: 26us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.191ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.258ms, Obs: 1080us, Policy: 536us, Obs 2 Motor Command: 1616us, Post processing: 22us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.774ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.843ms, Obs: 1053us, Policy: 536us, Obs 2 Motor Command: 1590us, Post processing: 21us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.57ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.691ms, Obs: 1090us, Policy: 543us, Obs 2 Motor Command: 1633us, Post processing: 29us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.192ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.262ms, Obs: 1077us, Policy: 533us, Obs 2 Motor Command: 1610us, Post processing: 20us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.757ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 1.848ms, Obs: 1065us, Policy: 533us, Obs 2 Motor Command: 1599us, Post processing: 16us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.601ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.669ms, Obs: 1141us, Policy: 560us, Obs 2 Motor Command: 1702us, Post processing: 28us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 2.428ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.499ms, Obs: 1104us, Policy: 544us, Obs 2 Motor Command: 1649us, Post processing: 24us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1
+Loop timing - LowState age: 1.978ms, Streaming data mean delay: 0ms, Streaming data std delay: 0ms, IMU age: 2.044ms, Obs: 1109us, Policy: 544us, Obs 2 Motor Command: 1654us, Post processing: 27us, Planner - Gather Input: 38us, Model: 12923us, Convert50Hz: 12us, Total: 12973us | HandCloseRatio: 1

@@ -95,6 +95,9 @@ def validate(tr, kp_max=None, kd_max=None, need_envelope=False):
         for k, hi in (("fb_k", 6.0), ("fb_kd", 1.5), ("fb_cap", 0.24)):
             if k in tr and not (abs(float(tr[k])) <= hi):
                 p.append(f"{k} outside +-{hi:g}")
+    for k in ("pace_noback_pitch_deg", "pace_abort_pitch_deg"):     # opt-in forward-pitch guard of the lift window
+        if k in tr and not (0.0 <= float(tr[k]) <= 80.0):
+            p.append(f"{k} outside 0..80")
     st = np.asarray(tr["bal"]) > 0
     if int(tr.get("retry_max", 0)) > 0:   # rows up to the end of the retry window are allowed to have no tilt limit
         st[:int(tr["retry_row"]) + RETRY_WIN + 1] = False
@@ -200,6 +203,14 @@ class Player:
         self.pace_hold_s = float(traj["pace_hold_s"]) if "pace_hold_s" in traj else 1.0
         self.pace_retry_max = int(traj["pace_retry_max"]) if "pace_retry_max" in traj else 2
         self.pace_tau_max = float(traj["pace_tau_max"]) if "pace_tau_max" in traj else 1e9
+        # optional forward-pitch guard in the pace window (opt-in, plan keys pace_noback_pitch_deg, pace_abort_pitch_deg; both 0 = off):
+        # while the trunk is pitched forward (positive, from the IMU) by more than pace_noback_pitch_deg the plan is never rewound and
+        # no stall/torque retry jumps back to pace_back_row (dropping the hips towards the seat with the COM over the toes made the
+        # real robot fall forward, 2026-12-14): the clock is held at the current row (rho >= 0) and the balancer pulls the COM back.
+        # Above pace_abort_pitch_deg the plan aborts at once (damping at low height) instead of after pace_max_delay.
+        self.pace_noback_pitch = float(traj["pace_noback_pitch_deg"]) if "pace_noback_pitch_deg" in traj else 0.0
+        self.pace_abort_pitch = float(traj["pace_abort_pitch_deg"]) if "pace_abort_pitch_deg" in traj else 0.0
+        self._pace_abort = None
         self.pace_retries = 0
         self.pace_hold_until = -1.0
         self._stall = 0.0
@@ -240,6 +251,7 @@ class Player:
         self.t_off = 0.0
         self.t_base = 0.0
         self._t_prev = None
+        self._pace_abort = None
         self.prev_cmd = np.asarray(q_meas, float).copy()
 
     def step(self, t, q, dq, quat, gyro):
@@ -252,8 +264,17 @@ class Player:
             if self.pace_row0 <= ip <= self.pace_row1:
                 ex = float(self.bal.error(q, quat)[0] - tr["e_ref"][ip][0])
                 self.rho = float(np.clip(1.0 - self.pace_k * (ex - self.pace_dead), self.pace_rho_min, 1.0))
+                pitch = float(np.degrees(-np.arcsin(np.clip(quat_to_rot(quat)[2, 0], -1.0, 1.0)))) if self.pace_noback_pitch > 0 else 0.0
+                fwd = self.pace_noback_pitch > 0 and pitch > self.pace_noback_pitch
+                if self.pace_abort_pitch > 0 and pitch > self.pace_abort_pitch:
+                    self._pace_abort = f"forward pitch {pitch:.0f} > {self.pace_abort_pitch:.0f} deg in the lift window (row {ip})"
+                if fwd:
+                    self.rho = max(self.rho, 0.0)          # never play the plan backwards (hips down) while leaning forward
+                    self._stall, self._tau_ticks = 0.0, 0
                 if t < self.pace_hold_until:
                     self.rho = 0.0
+                elif fwd:
+                    pass
                 elif self.pace_stall_s > 0.0 and self.prev_cmd is not None:
                     tau = tr["kp"][ip][[0, 6]] * (self.prev_cmd[[0, 6]] - np.asarray(q)[[0, 6]]) - tr["kd"][ip][[0, 6]] * np.asarray(dq)[[0, 6]]
                     self._tau_ticks = self._tau_ticks + 1 if float(np.max(np.abs(tau))) > self.pace_tau_max else 0
@@ -328,6 +349,8 @@ class Player:
             abort = f"tilt {tilt:.0f} > {tr['tilt_lim'][i]:.0f} deg in phase {tr['phase_names'][int(tr['phase'][i])]}"
         elif self.bad_ticks >= TRACK_TICKS:
             abort = f"leg tracking error {track:.2f} rad > {TRACK_ERR} for {TRACK_TICKS} ticks"
+        elif self._pace_abort:
+            abort = self._pace_abort
         elif self.t_off > self.pace_max_delay:
             abort = f"plan delayed {self.t_off:.1f} s by the pitch feedback (limit {self.pace_max_delay:.1f} s)"
         self._gyro_hist = (self._gyro_hist + [float(np.dot(gyro, gyro))])[-self.ready_n:]

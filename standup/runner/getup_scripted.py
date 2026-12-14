@@ -57,6 +57,17 @@ def sha256_file(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def supine_gate_abort(row, gate_row, body_x_up, min_up=0.9, window=25):
+    """Opt-in posture gate for face-down plans (layout scripted.supine_gate: true). The roll rows end in a still supine hold; in the window
+    [gate_row, gate_row + window] (rows) the pelvis x axis must point UP (world z of body x >= min_up: 1 on the back, -1 face down). Returns
+    an abort string, or None (gate off: gate_row < 0; outside the window; supine)."""
+    if gate_row < 0 or row < gate_row or row > gate_row + window:
+        return None
+    if body_x_up >= min_up:
+        return None
+    return f"not supine at the end of the roll (row {row}): body x axis up {body_x_up:+.2f}, need >= {min_up:.2f}"
+
+
 class ScriptedRunner(G.Runner):
     traj: dict | None = None        # set by main() (or tests) before construction
     reposition_default = "off"      # MuJoCo N=200: reposition 176 stood vs 183 without; --reposition on/only enables it (reposition.py)
@@ -94,6 +105,15 @@ class ScriptedRunner(G.Runner):
         # check alone) applies, so a robot that never gets still is not held forever. Default off: nothing changes.
         self.require_ready = bool(sc.get("require_ready", False))
         self.ready_timeout_s = float(sc.get("ready_timeout_s", 8.0))
+        # opt-in supine gate (layout scripted.supine_gate: true): at the end of the plan's 'roll' phase the robot must lie on its back, else abort
+        # (damp). Default off: nothing changes. gate_row = last row of the phase named 'roll' (-1 if the plan has none).
+        self.supine_gate = bool(sc.get("supine_gate", False))
+        self.supine_gate_min = float(sc.get("supine_gate_min_up", 0.9))
+        self.supine_gate_row = -1
+        if self.supine_gate:
+            names = [str(n) for n in self.traj["phase_names"]]
+            if "roll" in names:
+                self.supine_gate_row = int(np.where(np.asarray(self.traj["phase"]) == names.index("roll"))[0].max())
         self.plan_done_first_t = None
         self.retries_seen = 0
         self.retry_latch = False      # a retry just fired: keep the retry limit until the robot first comes below 110 deg
@@ -140,6 +160,8 @@ class ScriptedRunner(G.Runner):
         floor_lim = self.floor_tilt_max_retry if ((retry_left or self.retry_latch) and on_back) else self.floor_tilt_max
         if cmd["abort"] is None and lim >= 179.0 and cmd["tilt"] > floor_lim:
             cmd["abort"] = f"tilt {cmd['tilt']:.0f} > {floor_lim:.0f} deg on the floor (row {cmd['row']})"
+        if cmd["abort"] is None and self.supine_gate:
+            cmd["abort"] = supine_gate_abort(cmd["row"], self.supine_gate_row, float(G.quat_to_rot(s.quat)[2, 0]), self.supine_gate_min)
         self.last_play = cmd
         return cmd
 

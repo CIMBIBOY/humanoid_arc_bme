@@ -22,10 +22,29 @@ def build(x):
     keys = R.keys_from(x)
     return FP.plan_roll([(t, q, g, "roll", False) for (t, q, g) in keys], base=BASE, extras=True)
 
+W_C = float(os.environ.get("W_C", "3.0"))
+
+def coll_pen(t):
+    """safe-limit penalty in the roll phase (Isaac, verified contacts): log-scaled hand force (body contact weighted 3x), hand speed above 2 m/s, onset speed above 1 m/s,
+    torque ratio above 0.8, joint speed above 0.7, under-body clearance (soft) and hand-hand / hand-body distance (soft)"""
+    c = (t.get("coll") or {}).get("roll") or {}
+    l = (t.get("lim") or {}).get("roll")
+    if l is None:
+        return 8.0
+    import math
+    fb = max(max(l["F_hand_trunk"]), max(l["F_self"])); fd = max(l.get("F_floor_dex", [0, 0])); fw = max(l.get("F_floor_wrist", [0, 0]))
+    pen = 1.5 * math.log1p(fb / 20.0) + 1.0 * math.log1p(fd / 20.0) + 0.2 * math.log1p(fw / 100.0)
+    pen += 0.5 * max(0.0, max(l["hand_speed_rel_torso"]) - 2.0)
+    ons = [o[3] for o in (t.get("onsets") or []) if o[0] == "roll"]
+    pen += 1.0 * max(0.0, (max(ons) if ons else 0.0) - 1.0)
+    pen += 2.0 * max(0.0, l["tau_ratio_peak"][0] - 0.8) + 3.0 * max(0.0, l["dq_ratio_peak"][0] - 0.7)
+    pen += 0.5 * c.get("clr_viol_s", 0.0) + 20.0 * max(0.0, 0.03 - c.get("hh_min", 1.0)) + 20.0 * max(0.0, 0.05 - c.get("hd3_min", 1.0))
+    return min(pen, 12.0)
+
 def trial_score(t):
     h = min(HCAP, float(t.get("hand_floor", {}).get("t", 0.0)) + float(t.get("hand_self", {}).get("t", 0.0)))
     gm = t.get("gx_min", 1.0) if t.get("gx_min") is not None else 1.0
-    base = 6 * (t.get("gx_end", 1.0) + 1) + 4 * (gm + 1) + W_H * h          # gx_min: how far it turned at any time (gradient while gx_end is still +1)
+    base = 6 * (t.get("gx_end", 1.0) + 1) + 4 * (gm + 1) + W_H * h + W_C * coll_pen(t)          # gx_min: how far it turned at any time (gradient while gx_end is still +1)
     return base if (t.get("verdict") == "stopped" and "gx_end" in t) else 10.0 + base
 
 FREE = [int(k) for k in os.environ.get("FREE", "0,1,2").split(",")]     # which of the 3 pose keys are free (timings always free)
