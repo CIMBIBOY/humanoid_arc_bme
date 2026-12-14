@@ -8,7 +8,7 @@ was checked:
 - **A**: abstract only.
 - **R**: from memory or secondhand. Treat it as a hypothesis.
 
-Numbers measured on our own machine were in results.md (removed with the IsaacLab RL demos in the 2026-12
+Numbers measured on our own machine were in a results file removed with the IsaacLab RL demos in the 2026-12
 cleanup; git history). When a number here disagrees with a measured one, the measured one wins.
 
 ## 1. The dominant architecture: two layers
