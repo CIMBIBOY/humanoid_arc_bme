@@ -1,0 +1,30 @@
+training falls 128
+init all: cost 6.627 hands-free 106 / 128 hinge 0.00339
+[pass 0] class fl: 25 items, init cost 18.060 hands-free 13/25 hinge 0.01374
+  fl gen 0 best 13.445 ok 16/25 mean 21.195 overall 13.445 ok_best 16 (39s)
+  fl gen 1 best 13.979 ok 15/25 mean 18.006 overall 13.445 ok_best 16 (36s)
+  fl gen 2 best 12.902 ok 16/25 mean 16.973 overall 12.902 ok_best 16 (34s)
+  fl gen 3 best 11.905 ok 17/25 mean 17.832 overall 11.905 ok_best 17 (34s)
+  fl gen 4 best 12.320 ok 17/25 mean 17.100 overall 11.905 ok_best 17 (37s)
+  fl gen 5 best 10.750 ok 18/25 mean 17.335 overall 10.750 ok_best 18 (39s)
+  fl gen 6 best 10.862 ok 18/25 mean 18.053 overall 10.750 ok_best 18 (36s)
+  fl gen 7 best 10.450 ok 18/25 mean 13.990 overall 10.450 ok_best 18 (39s)
+  fl gen 8 best 10.454 ok 18/25 mean 14.440 overall 10.450 ok_best 18 (36s)
+  fl gen 9 best 10.213 ok 18/25 mean 13.865 overall 10.213 ok_best 18 (41s)
+  fl gen 10 best 10.896 ok 18/25 mean 14.652 overall 10.213 ok_best 18 (39s)
+  fl gen 11 best 9.749 ok 19/25 mean 13.711 overall 9.749 ok_best 19 (39s)
+  fl gen 12 best 8.483 ok 20/25 mean 13.731 overall 8.483 ok_best 20 (38s)
+  fl gen 13 best 9.076 ok 19/25 mean 13.235 overall 8.483 ok_best 20 (33s)
+  fl gen 14 best 7.730 ok 20/25 mean 11.345 overall 7.730 ok_best 20 (31s)
+  fl gen 15 best 8.474 ok 20/25 mean 12.429 overall 7.730 ok_best 20 (29s)
+  fl gen 16 best 8.270 ok 20/25 mean 10.937 overall 7.730 ok_best 20 (30s)
+  fl gen 17 best 7.722 ok 20/25 mean 11.333 overall 7.722 ok_best 20 (29s)
+[pass 0] class fl done: sector cost 18.060 -> 7.722; ALL training falls cost 6.627 -> 4.115, hands-free 106 -> 115, hinge 0.00339 -> 0.00156
+  accepted
+[pass 0] class s: 36 items, init cost 5.671 hands-free 31/36 hinge 0.00267
+  s gen 0 best 6.165 ok 31/36 mean 19.165 overall 5.671 ok_best 31 (66s)
+  s gen 1 best 9.481 ok 27/36 mean 21.559 overall 5.671 ok_best 31 (81s)
+  s gen 2 best 10.128 ok 26/36 mean 21.312 overall 5.671 ok_best 31 (69s)
+  s gen 3 best 7.353 ok 30/36 mean 25.750 overall 5.671 ok_best 31 (64s)
+  s gen 4 best 13.004 ok 23/36 mean 22.417 overall 5.671 ok_best 31 (63s)
+  s gen 5 best 10.729 ok 26/36 mean 20.694 overall 5.671 ok_best 31 (64s)

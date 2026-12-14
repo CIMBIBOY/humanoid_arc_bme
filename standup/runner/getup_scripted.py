@@ -71,8 +71,10 @@ class ScriptedRunner(G.Runner):
         self.player = pc.Player(self.traj)
         self.player_started = False
         sc = lay.scripted or {}
-        if self.ramp_only:
-            self.reposition_mode = "off"                          # S2 = the plain gains ramp, nothing moves
+        self.start_pose = str(sc.get("start_pose", "supine"))      # opt-in: "prone" = face-down plan (precheck below)
+        self.prone_max_deg = float(sc.get("prone_max_deg", self.PRONE_MAX_DEG))   # opt-in (default = PRONE_MAX_DEG): how far from face down the prone precheck still accepts
+        if self.ramp_only or self.start_pose == "prone":
+            self.reposition_mode = "off"                          # S2 = the plain gains ramp, nothing moves (REPOSITION assumes a back start)
         self.repo_cfg = RP.RepositionCfg(**{k: float(v) if k != "gyro_ticks" else int(v)
                                             for k, v in (sc.get("reposition") or {}).items()})
         self.repo: RP.Repositioner | None = None
@@ -87,9 +89,34 @@ class ScriptedRunner(G.Runner):
         self.floor_tilt_max_retry = float(sc.get("floor_tilt_max_retry_deg", self.floor_tilt_max))
         self.retry_end_row = (int(self.traj["retry_row"]) + pc.RETRY_WIN) if int(self.traj.get("retry_max", 0)) > 0 else -1
         self.retry_fwd_z = float(getattr(self.player, "retry_fwd_z", pc.RETRY_FWD_Z))
+        # opt-in stillness gate before DONE (layout scripted.require_ready: true): the plan must also have reported player "ready"
+        # (gyro rms and tilt low for 1 s after the plan end); after scripted.ready_timeout_s the old behaviour (DONE on the finished
+        # check alone) applies, so a robot that never gets still is not held forever. Default off: nothing changes.
+        self.require_ready = bool(sc.get("require_ready", False))
+        self.ready_timeout_s = float(sc.get("ready_timeout_s", 8.0))
+        self.plan_done_first_t = None
         self.retries_seen = 0
         self.retry_latch = False      # a retry just fired: keep the retry limit until the robot first comes below 110 deg
         self.last_play = None
+
+    PRONE_MAX_DEG = 25.0
+
+    def precheck(self, s, n_rate=None, foreign_since=0):
+        """The base precheck (supine runs: unchanged, "not face up" stays). With scripted.start_pose: prone in the layout (face-down plan)
+        the face-up test is replaced by: the pelvis x axis points down within PRONE_MAX_DEG (gravity in body x >= cos 25 deg).
+        Every other check (lying, rate, temperature, joints, foreign writer, ...) is the base's."""
+        bad = super().precheck(s, n_rate, foreign_since)
+        sp = str((self.lay.scripted or {}).get("start_pose", "supine"))
+        if sp == "supine" or s is None:
+            return bad
+        if sp != "prone":
+            return bad + [f"layout scripted.start_pose {sp!r}: supine | prone"]
+        bad = [b for b in bad if not b.startswith("not face up")]
+        g = G.projected_gravity(s.quat)
+        if G.tilt_deg(s.quat) >= self.lay.safety.lying_tilt_deg and g[0] < math.cos(math.radians(self.prone_max_deg)):
+            bad.append(f"not face down (prone plan): gravity in body x = {g[0]:+.2f}, need >= {math.cos(math.radians(self.prone_max_deg)):.2f} "
+                       f"(within {self.prone_max_deg:.0f} deg of face down)")
+        return bad
 
     def _play(self, t, s):
         if not self.player_started:
@@ -182,7 +209,11 @@ class ScriptedRunner(G.Runner):
             return cmd["q"], zero
         q = G.limit_command(lay, cmd["q"], cmd["kp"], cmd["kd"], s, prev, self.counts)
         self.send(G.Cmd(q, cmd["kp"].copy(), cmd["kd"].copy()))
-        if self.phase == "POLICY" and cmd["done"] and self.finished_ok:
+        if cmd["done"] and self.plan_done_first_t is None:
+            self.plan_done_first_t = t
+        ready_ok = (not self.require_ready or cmd.get("ready", False)
+                    or (self.plan_done_first_t is not None and t - self.plan_done_first_t > self.ready_timeout_s))
+        if self.phase == "POLICY" and cmd["done"] and self.finished_ok and ready_ok:
             self.done_t = t
             v = self.done_det.last
             self.say(t, f"DONE (plan ended, PROTOCOL check held {lay.done.hold_s} s): height {v['height']:.3f} m, tilt "

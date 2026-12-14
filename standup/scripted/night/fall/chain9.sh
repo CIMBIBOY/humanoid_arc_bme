@@ -1,0 +1,9 @@
+#!/bin/bash
+export FG_TRAIN=train_pelvis.json
+cd /home/satiadmin/isaacsim/wt_night_fall/standup/scripted/night/fall
+PY=/home/satiadmin/isaacsim/venvs/standup/bin/python
+$PY mk_init_diag.py > log_init_diag2.txt 2>&1
+$PY fg_opt.py fl --gens 12 --pop 10 --items 30 --procs 5 --sigma 0.15 --init init_fl.json > log_opt_fl2.txt 2>&1
+cp opt_fl.json opt_fl2.json
+$PY fg_opt.py bl --gens 12 --pop 10 --items 30 --procs 5 --sigma 0.15 --init init_bl.json > log_opt_bl2.txt 2>&1
+cp opt_bl.json opt_bl2.json

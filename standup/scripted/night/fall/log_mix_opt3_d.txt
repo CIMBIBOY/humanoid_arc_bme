@@ -1,0 +1,9 @@
+training falls 128
+init all: cost 4.115 hands-free 115 / 128 hinge 0.00156
+[pass 0] class f+fl: 90 items, init cost 3.202 hands-free 83/90 hinge 0.00172
+  f+fl gen 0 best 3.496 ok 83/90 mean 5.282 overall 3.202 ok_best 83 (139s)
+  f+fl gen 1 best 2.925 ok 84/90 mean 4.933 overall 2.925 ok_best 84 (140s)
+  f+fl gen 2 best 3.136 ok 84/90 mean 5.080 overall 2.925 ok_best 84 (140s)
+  f+fl gen 3 best 3.568 ok 83/90 mean 4.375 overall 2.925 ok_best 84 (145s)
+  f+fl gen 4 best 3.334 ok 83/90 mean 4.530 overall 2.925 ok_best 84 (143s)
+  f+fl gen 5 best 3.411 ok 83/90 mean 4.444 overall 2.925 ok_best 84 (142s)

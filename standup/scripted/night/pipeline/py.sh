@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run a python script under Isaac Sim 5.1 (IsaacLab-sim51) with this tree's humanoid_arc_bme package, the numpy<2 overlay of humanoid_arc,
+# and the SONIC deploy environment (sonic_env/env.sh, built for this machine). Usage: py.sh script.py [args]
+set -euo pipefail
+TREE=/home/satiadmin/isaacsim/wt_night_front
+ARC=/home/satiadmin/isaacsim/humanoid_arc
+SONIC_ENV=${SONIC_ENV:-/media/satiadmin/data0/humanoid_arc_data/sonic_env}
+[[ -f $SONIC_ENV/env.sh ]] && source $SONIC_ENV/env.sh
+export HUMANOID_ARC_ASSETS=${HUMANOID_ARC_ASSETS:-$ARC/assets}
+export PYTHONPATH="$ARC/.deps:$TREE${HUMANOID_ARC_DDS_PATHS:+:$HUMANOID_ARC_DDS_PATHS}${PYTHONPATH:+:$PYTHONPATH}"
+export OMP_NUM_THREADS=${OMP_NUM_THREADS:-3} MKL_NUM_THREADS=${MKL_NUM_THREADS:-3} OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-3}
+export PYTHONUNBUFFERED=1
+[[ -n ${ARC_DDS_LD:-} ]] && export LD_LIBRARY_PATH="$ARC_DDS_LD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export HUMANOID_ARC_KIT_THREADS=${HUMANOID_ARC_KIT_THREADS:-4}
+cd "$TREE"
+exec /home/satiadmin/isaacsim/IsaacLab-sim51/isaaclab.sh -p "$@"

@@ -38,6 +38,10 @@ WAIST_SAFE = 0.24
 
 
 _NEAR = None
+# face-down start pose: LYING_ANGLES with the arms abducted (shoulder roll +-0.45, elbow 0.3): arms down the sides, hands beside the hips
+PRONE_ANGLES = np.array(P.LYING_ANGLES, float)
+PRONE_ANGLES[[16, 23]] = [0.45, -0.45]
+PRONE_ANGLES[[18, 25]] = 0.3
 
 
 def _near_pairs(maxdist=3):
@@ -120,6 +124,7 @@ class Sim:
         hand = [i for i in range(m.njnt) if "hand" in m.joint(i).name]
         self.hand_q = np.array([m.jnt_qposadr[i] for i in hand])
         self.hand_d = np.array([m.jnt_dofadr[i] for i in hand])
+        self.hand_tgt = np.zeros(len(hand))   # opt-in finger posture target (rad), default open = 0: unchanged behaviour; order: model joint order (left thumb0..2, middle0..1, index0..1, right ...)
         self.kp_true = KP0 * np.asarray(rand.get("kp_scale", np.ones(29)))
         self.kd_true = KD0 * np.asarray(rand.get("kd_scale", np.ones(29)))
         m.dof_armature[self.dadr] = np.array(P.ARMATURE)
@@ -173,6 +178,37 @@ class Sim:
             mujoco.mj_step(m, d)
         self.tgt = hold
 
+    def reset_prone(self, rng, joint_noise=0.15, yaw=None, q_prone=None, arm_var=0.0, settle=1.0):
+        """Opt-in face-down start (reset_lying is unchanged): pelvis x axis pointing DOWN (pitch +90 deg, the mirror of the
+        supine start), arms in a natural fall pose (down the sides by default), joint noise on every joint, plus arm_var (rad,
+        uniform +-) extra variation on the arm joints (shoulder pitch/roll, elbow); then `settle` s holding the start pose."""
+        d, m = self.d, self.m
+        mujoco.mj_resetData(m, d)
+        pitch = math.pi / 2 + rng.uniform(-0.1, 0.1)
+        roll = rng.uniform(-0.15, 0.15)
+        yaw = rng.uniform(-math.pi, math.pi) if yaw is None else yaw
+        q = np.zeros(4)
+        qy, qp, qr, t = np.zeros(4), np.zeros(4), np.zeros(4), np.zeros(4)
+        mujoco.mju_axisAngle2Quat(qy, [0, 0, 1], yaw)
+        mujoco.mju_axisAngle2Quat(qp, [0, 1, 0], pitch)
+        mujoco.mju_axisAngle2Quat(qr, [0, 0, 1], roll)
+        mujoco.mju_mulQuat(t, qp, qr)
+        mujoco.mju_mulQuat(q, qy, t)
+        d.qpos[0:3] = [0, 0, 0.16]
+        d.qpos[3:7] = q
+        base = np.array(PRONE_ANGLES) if q_prone is None else np.asarray(q_prone)
+        qj = base + rng.uniform(-joint_noise, joint_noise, 29)
+        if arm_var:
+            arm = np.r_[15, 16, 18, 22, 23, 25]            # shoulder pitch, roll, elbow of both arms
+            qj[arm] += rng.uniform(-arm_var, arm_var, len(arm))
+        d.qpos[self.qadr] = np.clip(qj, self.lo, self.hi)
+        mujoco.mj_forward(m, d)
+        hold = d.qpos[self.qadr].copy()
+        for _ in range(int(settle / m.opt.timestep)):
+            self._pd(hold)
+            mujoco.mj_step(m, d)
+        self.tgt = hold
+
     # ------------------------------------------------------------------ control
     def _pd(self, tgt, ff=None):
         d = self.d
@@ -194,7 +230,7 @@ class Sim:
             d.qfrc_applied[self.dadr] = np.where(sat, tau, tau + kd * qd)
         else:
             d.qfrc_applied[self.dadr] = tau
-        d.qfrc_applied[self.hand_d] = np.clip(2.0 * (0 - d.qpos[self.hand_q]) - 0.1 * d.qvel[self.hand_d], -1, 1)
+        d.qfrc_applied[self.hand_d] = np.clip(2.0 * (self.hand_tgt - d.qpos[self.hand_q]) - 0.1 * d.qvel[self.hand_d], -1, 1)
         self.tau = tau
 
     def step(self, tgt, gain=None, dgain=None):

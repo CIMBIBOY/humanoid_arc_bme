@@ -77,6 +77,7 @@ class Balancer:
         self.k_roll, self.k_roll_d = k_roll, k_roll_d
         self.prev_roll = None
         self.roll_rate = 0.0
+        self.roll_scale = 1.0   # multiplies the roll term (the Player sets it when the plan has roll_fade keys; 1.0 = unchanged)
         self.com_b = COM_PELVIS if com_pelvis is None else np.asarray(com_pelvis)
         self.e_ref = E_REF if e_ref is None else np.asarray(e_ref)
         self.hip_k = hip_k
@@ -126,6 +127,8 @@ class Balancer:
             self.roll_rate = 0.6 * self.roll_rate + 0.4 * (roll - self.prev_roll) / self.dt
         self.prev_roll = roll
         s = float(np.clip(self.k_roll * roll + self.k_roll_d * self.roll_rate, -ROLL_CAP, ROLL_CAP))
+        if self.roll_scale != 1.0:
+            s *= self.roll_scale
         d = np.zeros(29)
         for side, sg in ((0, 1.0), (1, -1.0)):   # left: roll < 0 (left side low) -> knee extends; right: the opposite
             dk = sg * s
