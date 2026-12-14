@@ -377,6 +377,11 @@ class OperatorRuntime:
         if auto is None:
             return {"ok": False, "reason": "no task system (start with G1_FETCH=1)"}
         text = str(p.get("text") or "").strip()[:200]
+        if text.lower() == "arms down" and hasattr(self.controller, "lower_arms"):
+            auto.stack.stop("arms down")                        # a running or holding task lets go first
+            self.controller.lower_arms()
+            self._safe_log("arms_down", {})
+            return {"ok": True, "state": "", "phase": "", "message": "arms going down"}
         if not text:
             st = getattr(auto.stack.executor, "status", None)
             st = st() if callable(st) else st

@@ -944,7 +944,7 @@ class TaskExecutor:
 
     def _table_under(self, obs, spec):
         """(table height, near edge ahead) for the arm's path: seen in the depth picture, else the object's underside, edge unknown."""
-        if not self.cfg.pick_table_lift or obs.pose is None or spec.shape != "cylinder":
+        if not self.cfg.pick_table_lift or obs.pose is None or spec.kind != "cylinder":
             return None, None
         x, y, yaw = obs.pose
         dx, dy, z = spec.center[0] - x, spec.center[1] - y, spec.center[2]
