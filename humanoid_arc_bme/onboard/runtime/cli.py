@@ -339,7 +339,13 @@ def build_operator(args, clock=time.monotonic):
     elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
         # 60 s: with 15 s the floor seen earlier turned unknown again and routes ended elsewhere; with 10 min (tried 2026-12-11) stale points
         # turned the map red and planning slow. Longer needs erasing what the lidar sees through.
-        rt.mapview = MapView(keep_s=float(os.environ.get("G1_MAP_KEEP_S") or 60.0), level_floor=True)
+        kw = {"keep_s": float(os.environ.get("G1_MAP_KEEP_S") or 60.0), "level_floor": True, "see_through": True, "confirm_scans": 2}
+        if os.environ.get("G1_MAP_PROCESS", "1") != "0":    # map, costmap and planner away from the control loop's interpreter
+            from .map_process import RemoteMapView
+
+            rt.mapview = RemoteMapView(**kw)
+        else:
+            rt.mapview = MapView(**kw)
         if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
             from .planner2d import connect
             connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
@@ -437,6 +443,8 @@ def serve(args) -> int:
         tracer.close()
         if getattr(rt, "mapsvc", None) is not None:
             rt.mapsvc.close()
+        if hasattr(getattr(rt, "mapview", None), "close"):
+            rt.mapview.close()
         for close in reversed(getattr(rt, "footprint_closers", ()) or ()):
             try:
                 close()

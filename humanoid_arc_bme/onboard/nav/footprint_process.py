@@ -8,6 +8,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import multiprocessing as mp
+import os
 import signal
 import threading
 import time
@@ -54,6 +55,8 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
                 depth = DepthPoints(camera, stride=stride)
             guard = FootprintGuard(SimpleNamespace(latest=lambda: inbox.lidar), depth=depth, joints_fn=lambda: inbox.joints,
                                    attitude_fn=lambda: inbox.attitude, pose_fn=(lambda: inbox.pose) if fcfg.memory else None, cfg=fcfg)
+            if os.path.isdir(os.path.expanduser("~/g1_runs")):
+                guard.debug_path = os.path.expanduser("~/g1_runs/guard_hits.jsonl")
         except Exception as e:  # noqa: BLE001 - the parent reports it and refuses to start
             conn.send(("error", f"{type(e).__name__}: {e}"))
             return

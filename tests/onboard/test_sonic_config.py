@@ -78,9 +78,9 @@ def test_footprint_sensors_file_differs_from_the_lidar_file_only_in_the_obstacle
     assert a == b
 
 
-def test_deploy_variant_default_is_release_and_adds_no_flags():
-    cfg = sc.load(REPO / "config" / "sonic.yaml")
-    out = sc.exports(cfg)
+def test_deploy_variant_release_adds_no_flags(tmp_path):
+    cfg = shipped(); cfg["deploy"]["variant"] = "release"            # the shipped value is the operator's choice (v1.1 since 2026-12-14)
+    out = sc.exports(sc.load(write(tmp_path, cfg)))
     assert "SONIC_VARIANT=release" in out and "SONIC_DEPLOY_ARGS=''" in out
 
 

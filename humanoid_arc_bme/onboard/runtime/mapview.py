@@ -20,6 +20,8 @@ import time
 import numpy as np
 
 SELF_RADIUS_M = 0.35        # body-frame returns closer than this (xy) are the robot itself
+LIDAR_HEIGHT_M = 1.24        # where the rays start, above the floor (config/sensor_mounts.yaml)
+ERASE_BIN_DEG, ERASE_MARGIN_M, ERASE_RANGE_M = 1.5, 0.2, 8.0   # a cell is erased when all returns in its direction pass this far beyond it
 MAX_SCAN_AGE_POSE_S = 0.3   # a scan is only merged when the pose is this close in time (both stamped on arrival)
 
 
@@ -60,12 +62,19 @@ def level_to_floor(p: np.ndarray, cell: float = 0.5) -> np.ndarray:
 
 class MapView:
     def __init__(self, voxel: float = 0.10, max_voxels: int = 120000, max_range: float = 15.0, trail_step: float = 0.05,
-                 trail_max: int = 4000, keep_s: float | None = None, level_floor: bool = False):
+                 trail_max: int = 4000, keep_s: float | None = None, level_floor: bool = False, see_through: bool = False,
+                 confirm_scans: int = 1):
         if not (voxel > 0 and max_voxels >= 100 and max_range > 0 and trail_step > 0 and trail_max >= 10):
             raise ValueError("bad MapView parameters")
         self.voxel, self.max_voxels, self.max_range = float(voxel), int(max_voxels), float(max_range)
         self.trail_step, self.trail_max = float(trail_step), int(trail_max)
         self.keep_s, self.level_floor, self._expired_at = keep_s, bool(level_floor), -math.inf
+        # see_through: erase cells above the floor that this scan's rays went through. confirm_scans = 2: a cell above the floor counts
+        # only when a second scan hits it too (one stray return painted the costmap red, 2026-12-14). Floor cells count at once.
+        self.see_through, self.confirm = bool(see_through), int(confirm_scans)
+        self._pending: dict[tuple[int, int, int], float] = {}
+        self.erased = 0
+        self._doubt: set[tuple[int, int, int]] = set()      # passed through once; erased if the next scan does too (sparse lidar)
         self._lock = threading.Lock()
         self._vox: dict[tuple[int, int, int], float] = {}   # voxel index -> stamp last seen
         self._version = 0
@@ -94,19 +103,37 @@ class MapView:
         p = p[keep]
         if len(p) == 0:
             return 0
+        origin = np.array([0.0, 0.0, LIDAR_HEIGHT_M])
         if self.level_floor:
             # the scan's own floor becomes z = 0 and only the heading and position come from the localiser: its tilt and height errors
             # (and the lidar mount's) painted far floor as obstacle (robot, 2026-12-11)
-            p = level_to_floor(p)
+            both = level_to_floor(np.vstack([p, origin]))      # (the origin moves with the points; too high to count as floor)
+            p, origin = both[:-1], both[-1]
             c, s = math.cos(pose.yaw()), math.sin(pose.yaw())
             # NOT the localiser's height: it wanders (-0.2 .. +0.13 m on the robot), which stacked floors into obstacles
-            world = p @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]).T + np.array([pose.position[0], pose.position[1], 0.0])
+            turn, move = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]).T, np.array([pose.position[0], pose.position[1], 0.0])
+            world, origin = p @ turn + move, origin @ turn + move
         else:
-            world = p @ pose.rotation_matrix().T + np.asarray(pose.position)
+            turn, move = pose.rotation_matrix().T, np.asarray(pose.position)
+            world, origin = p @ turn + move, origin @ turn + move
         idx = unique_voxels(np.floor(world / self.voxel).astype(np.int64))
+        gone = self._passed_through(origin, world) if self.see_through else []
         with self._lock:
+            doubted, self._doubt = self._doubt, set()
+            for key in gone:
+                if key in doubted and self._vox.pop(key, None) is not None:
+                    self.erased += 1
+                else:
+                    self._doubt.add(key)
             for ix, iy, iz in idx.tolist():
-                self._vox[(ix, iy, iz)] = stamp
+                key = (ix, iy, iz)
+                self._doubt.discard(key)                    # hit: it is there
+                if self.confirm <= 1 or iz < 1 or key in self._vox or self._pending.pop(key, None) is not None:
+                    self._vox[key] = stamp
+                else:
+                    self._pending[key] = stamp
+            if len(self._pending) > 20000:                  # strays that were never seen again
+                self._pending = {k: t for k, t in self._pending.items() if stamp - t <= 5.0}
             if self.keep_s is not None and stamp - self._expired_at >= min(10.0, max(1.0, self.keep_s / 15.0)):    # a rolling picture: forget what was not seen lately
                 self._expired_at = stamp
                 self._vox = {k: t for k, t in self._vox.items() if stamp - t <= self.keep_s}
@@ -116,6 +143,21 @@ class MapView:
             self._version += 1
             self.scans += 1
         return len(idx)
+
+    def _passed_through(self, origin: np.ndarray, world: np.ndarray) -> list:
+        """Keys of the cells above the floor that this scan's rays went through (the depth guard's rule, nav/footprint_guard.py)."""
+        from humanoid_arc_bme.onboard.nav.footprint_guard import ray_index, seen_through
+
+        with self._lock:
+            keys = [k for k in self._vox if k[2] >= 1]
+        if not keys:
+            return []
+        cells = (np.array(keys, dtype=np.float64) + 0.5) * self.voxel
+        near = np.flatnonzero(np.hypot(cells[:, 0] - origin[0], cells[:, 1] - origin[1]) <= ERASE_RANGE_M)
+        if not len(near):
+            return []
+        through = seen_through(cells[near], origin, ray_index(origin, world, ERASE_BIN_DEG), ERASE_BIN_DEG, ERASE_MARGIN_M)
+        return [keys[i] for i in near[through].tolist()]
 
     def arrays(self) -> tuple:
         """(voxel indices (N, 3), stamps (N,), pose or None): a consistent copy for the costmap view (web thread)."""
@@ -127,6 +169,8 @@ class MapView:
     def clear(self) -> None:
         with self._lock:
             self._vox.clear()
+            self._pending.clear()
+            self._doubt.clear()
             self._trail.clear()
             self._version += 1
 
@@ -169,6 +213,9 @@ class MapView:
 TURNING_RAD_S, TURN_SETTLE_S = 0.2, 0.4
 
 
+POSE_JUMP_M = 0.2            # a larger step between two estimates less than 0.5 s apart: the localiser jumped
+
+
 class MapService:
     """Polls lidar + localizer, feeds the MapView, and gives the pose to the navigation module."""
 
@@ -180,6 +227,8 @@ class MapService:
         self._last_scan = None
         self._prev_yaw: tuple | None = None      # (stamp, yaw) of the previous estimate
         self._turned_at = -math.inf
+        self._prev_at: tuple | None = None       # (stamp, x, y)
+        self.jumps = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.last_error = ""
@@ -202,6 +251,14 @@ class MapService:
                 else:
                     self.nav.external_pose(est.stamp, p.position[0], p.position[1], p.yaw())
                 self.pose_fixes += 1
+            if est.healthy:
+                at = (est.stamp, est.pose.position[0], est.pose.position[1])
+                was, self._prev_at = self._prev_at, at
+                if was is not None and 0 < at[0] - was[0] < 0.5 and math.hypot(at[1] - was[1], at[2] - was[2]) > POSE_JUMP_M:
+                    # everything mapped so far sits offset from what comes next: ghost walls (robot, 2026-12-14). Start over.
+                    self.view.clear()
+                    self.jumps += 1
+                    self._turned_at = est.stamp          # and let the estimate settle before mapping again
             if self._prev_yaw is not None and est.stamp > self._prev_yaw[0]:
                 if abs(math.remainder(est.pose.yaw() - self._prev_yaw[1], 2 * math.pi)) / (est.stamp - self._prev_yaw[0]) > TURNING_RAD_S:
                     self._turned_at = est.stamp

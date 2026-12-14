@@ -57,6 +57,8 @@ groot:                        # serve --groot: the GR00T / SONIC planner control
                               # With --input-type zmq_manager the deploy ignores `]` on its terminal: ONLY this command starts the policy (2026-11-13).
 nav_module: humanoid_arc_bme.onboard.nav.runtime_hook   # waypoint panel (humanoid_arc_bme/onboard/runtime/path_follow.py); null disables it
 obstacle_stage:               # command shaping from the 2026-11-28 SONIC command audit (the guard MODE stays ramp unless you add mode: stopdist;
+  turn_clearance_m: 0.32     # 2026-12-14 operator: a turn in place is held only when something is closer than this (default 0.45: a low
+                             # object 0.449 m away froze the robot). The body and arms sweep about 0.3 m.
                               # config/obstacle_stopdist_example.yaml). SOFT cuts of a walk are held, HARD ones act at once: see docs/onboard.md
   # STEER PASS (2026-11-29, stopdist mode only; NOT yet run on the robot / Isaac; default OFF). With true, a stop distance that is crossed by a cell
   # the commanded walk direction no longer points at is not a stop: the swept body (steer_swept_half_m) along the commanded direction must have

@@ -25,6 +25,7 @@ UNMEASURED on the robot: every radius, z_min and the cell count. Check them with
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 import time
@@ -61,6 +62,12 @@ class FootprintConfig:
     depth_origin: tuple = (0.054, 0.018, 1.254)
     see_bin_deg: float = 1.5          # direction bin; a cell is seen through when EVERY return in its direction is farther than the cell ...
     see_margin_m: float = 0.15        # ... by this much
+    body_inside_m: float = 0.15     # a cell (live or remembered) this close to the body axis is inside the robot itself: never an obstacle
+    memory_keep_s: float = 10.0     # a remembered cell no sensor has hit for this long is forgotten (a phantom can never stay) ...
+    memory_low_top_m: float = 0.5   # ... unless it is lower than this: a low object at the feet drops out of view ...
+    memory_low_keep_s: float = 60.0 # ... and is kept this long
+    memory_confirm: int = 1          # updates that must see a new cell before it is remembered (1 = at once); robot yaml: 3, so a noisy
+                                     # depth frame cannot leave a phantom. What is seen NOW counts at once whatever this is.
     forget_m: float = 4.0             # cells this far from the robot are dropped
     pose_jump_m: float = 0.2          # a larger step between two updates: localisation jumped
     pose_jump_rad: float = 0.25       # the same for the heading
@@ -170,6 +177,12 @@ class FootprintGuard:
     pose_fn() -> (x, y, yaw) in odom, or None when localisation is not healthy.
     """
 
+    debug_path: str | None = None          # set by the guard process on the robot (see _explain)
+    _explained = -1e9
+    clock = staticmethod(time.monotonic)
+    _last_hit: dict = {}                   # (replaced, never changed in place)
+    _candidate: dict = {}                  # the same
+
     def __init__(self, lidar, depth=None, joints_fn=None, attitude_fn=None, pose_fn=None, cfg: FootprintConfig = FootprintConfig(),
                  clock=time.monotonic, body: OwnBody | None = None):
         if lidar is None or joints_fn is None or attitude_fn is None:
@@ -187,6 +200,7 @@ class FootprintGuard:
         self._points = np.zeros((0, 3))
         self._own = np.zeros((0, 3))
         self._cells = np.zeros((0, 3))                  # body frame: this update plus remembered
+        self._last_hit: dict = {}                      # memory cell key -> clock time a sensor last hit it
         self._mem = np.zeros((0, 4))                    # odom x, y, top height, times seen free
         self._pose = None
         self._jumped = False
@@ -198,6 +212,7 @@ class FootprintGuard:
         with self._lock:
             self.generation += 1
             self._mem, self._pose, self._jumped, self._key = np.zeros((0, 4)), None, False, None
+            self._last_hit = {}
             self._stamp, self._cells = None, np.zeros((0, 3))          # no reading until the next update
             self.info = {"reason": "memory cleared"}
 
@@ -275,14 +290,41 @@ class FootprintGuard:
             seen_floor.append(floor)
         p = np.vstack(clouds)
         cells = obstacle_cells(p, 0.0, c)
+        cells = cells[np.hypot(cells[:, 0], cells[:, 1]) >= c.body_inside_m]      # the robot itself (own-body mask leaks, its rope)
         if c.memory:
             cells = self._remember(cells, np.vstack(seen_floor), pose, views)
             self._pose = pose
         self._points, self._own, self._cells = p, np.vstack(owns), cells
         self._stamp, self._key = min(key), key
+        if self.debug_path:
+            self._explain(names=[n for n, _f in frames], clouds=clouds, cells=cells)
         self.info = {"reason": "ok", "floor_z": floors, "own_returns": int(len(self._own)), "cells": int(len(cells)),
                      "remembered": int(len(self._mem))}
         self.info.update(input_age_ms=ages, update_ms=round(1000 * (time.perf_counter() - t_work)))
+
+    def _explain(self, names: list, clouds: list, cells: np.ndarray) -> None:
+        """At most every 2 s, when something is closer than a turn needs (0.45 m) ahead or behind: write which cell and which sensor
+        sees it now (no points from either = it is remembered). Diagnostics only."""
+        c = self.cfg
+        near = [(d, hit, way) for way in (1, -1) for d, hit in [corridor_distance(cells, way, c)] if hit is not None and d < 0.45]
+        if not near or self.clock() - self._explained < 2.0:
+            return
+        self._explained = self.clock()
+        for dist, hit, way in near:
+            row = {"wall": round(time.time(), 2), "way": "ahead" if way > 0 else "behind", "distance": round(dist, 3),
+                   "hit_x_y_top": [round(float(v), 3) for v in hit]}
+            row["floor_slope_x_y_height"] = {n: [round(float(v), 3) for v in floor_plane(p, c)] for n, p in zip(names, clouds)}
+            for name, p in zip(names, clouds):                     # the sensor's points in and around the blocking cell
+                q = p[(np.abs(p[:, 0] - hit[0]) <= 0.08) & (np.abs(p[:, 1] - hit[1]) <= 0.08) & (p[:, 2] >= c.z_min) & (p[:, 2] <= c.z_max)]
+                floor = (np.abs(p[:, 0] - hit[0]) <= 0.08) & (np.abs(p[:, 1] - hit[1]) <= 0.08) & (np.abs(p[:, 2]) < c.z_min)
+                row[name] = {"points": int(len(q)), "floor_points": int(floor.sum())}
+                if len(q):
+                    row[name].update({k: [round(float(v), 2) for v in np.percentile(q[:, i], (5, 50, 95))] for i, k in enumerate("xyz")})
+            try:
+                with open(self.debug_path, "a") as fh:
+                    fh.write(json.dumps(row) + "\n")
+            except OSError:
+                pass
 
     def _remember(self, now_cells: np.ndarray, floor_pts: np.ndarray, pose, views=()) -> np.ndarray:
         """Merge this update into the odom memory, drop cells now seen free or far away; returns all cells in the body frame."""
@@ -308,18 +350,44 @@ class FootprintGuard:
                 through_mid = through_mid | seen_through(mid, origin, index, c.see_bin_deg, c.see_margin_m)
             seen_free = (seen_free | (through_top & through_mid)) & ~again
             mem[:, 3] = np.where(again, 0, mem[:, 3] + seen_free)             # an unobserved cell keeps its count: sparse scans
-            mem = mem[(mem[:, 3] < c.free_frames) & (np.hypot(mem[:, 0] - x, mem[:, 1] - y) <= c.forget_m)]
+            d = np.hypot(mem[:, 0] - x, mem[:, 1] - y)
+            mem = mem[(mem[:, 3] < c.free_frames) & (d <= c.forget_m) & (d >= c.body_inside_m)]
         keep = np.hypot(now_cells[:, 0], now_cells[:, 1]) > c.memory_keepout_m
         add = np.c_[odom_now[keep], now_cells[keep, 2], np.zeros(int(keep.sum()))]
+        if c.memory_confirm > 1 and len(add):
+            add = add[self._confirmed(_cell_keys(add[:, :2], res).tolist(), _cell_keys(mem[:, :2], res).tolist() if len(mem) else [])]
         if len(add):
             mem = mem[~np.isin(_cell_keys(mem[:, :2], res), _cell_keys(add[:, :2], res))] if len(mem) else mem
             mem = np.vstack([mem, add])
         self._mem = mem
+        mem = self._mem = self._unexpired(mem, _cell_keys(odom_now, res))
         old = mem[~np.isin(_cell_keys(mem[:, :2], res), _cell_keys(odom_now, res))] if len(mem) else mem
         if not len(old):
             return now_cells
         body = (old[:, :2] - (x, y)) @ R
         return np.vstack([now_cells, np.c_[body, old[:, 2]]])
+
+    def _confirmed(self, keys: list, remembered: list) -> np.ndarray:
+        """Which of the cells seen now have been seen often enough to be remembered. A candidate not seen for 1 s starts again."""
+        t, have, seen, ok = self.clock(), set(remembered), {}, []
+        for k in keys:
+            n, last = self._candidate.get(k, (0, t))
+            n = n + 1 if t - last <= 1.0 else 1
+            seen[k] = (n, t)
+            ok.append(k in have or n >= self.cfg.memory_confirm)
+        self._candidate = {**{k: v for k, v in self._candidate.items() if t - v[1] <= 1.0}, **seen}
+        return np.array(ok, bool)
+
+    def _unexpired(self, mem: np.ndarray, hit_now: np.ndarray) -> np.ndarray:
+        """`mem` without the cells that no sensor has hit for too long. A cell hit in this update starts again from zero."""
+        c, t = self.cfg, self.clock()
+        keys = _cell_keys(mem[:, :2], c.cell_m).tolist()
+        now = set(hit_now.tolist())
+        last = [t if k in now else self._last_hit.get(k, t) for k in keys]
+        keep = np.array([t - s <= (c.memory_low_keep_s if top < c.memory_low_top_m else c.memory_keep_s)
+                         for s, top in zip(last, mem[:, 2].tolist())], bool)
+        self._last_hit = {k: s for k, s, ok in zip(keys, last, keep) if ok}
+        return mem[keep]
 
     def snapshot(self) -> tuple:
         """(oldest input stamp or None, forward reading, rear reading)."""

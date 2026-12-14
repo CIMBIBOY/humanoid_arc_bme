@@ -191,6 +191,8 @@ class WebApp:
                 mv = getattr(rt, "mapview", None)
                 if mv is None:
                     return self._json({"error": "no map", "available": False}, 404)
+                if hasattr(mv, "costmap"):          # map_process: computed there
+                    return self._json(mv.costmap())
                 idx, stamps, pose = mv.arrays()
                 return self._json(costmap(idx, stamps, mv.voxel, None if pose is None else (pose["x"], pose["y"]), time.monotonic()))
             if path == "/api/walk":

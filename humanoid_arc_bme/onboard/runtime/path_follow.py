@@ -31,7 +31,8 @@ TUNE = {"align_enter": 0.8, "rotate_min_angle": 1.3, "corner_radius": 0.5,
         "min_lookahead": 0.3, "max_lookahead": 0.9, "slow_radius": 0.9,     # pure pursuit: aim point distance; turn radius below which it slows
         "walk_floor": False,                                                  # never ask for a forward speed the robot would not step at
         "start_speed": 0.0,                                                   # a walk starts at this speed, not from zero (0 = off; G1_WALK_START=1 -> 0.3)
-        "predict_s": 0.4}                                                     # steer from where the robot will be after its response delay
+        "predict_s": 0.7}                                                     # steer from where the robot will be after its response delay
+                                                                              # (robot 2026-12-14: ~1 s late, 0.4 over-rotated; 0.7 best in sim with 1 s)
 GOAL_SPEED_MAX = 0.5
 
 
@@ -66,13 +67,13 @@ def goal_walk_settings() -> dict:
 
 
 def set_steer_delay(env: str | None = None) -> float:
-    """How far ahead click-to-go steers (s): 0.4, or G1_STEER_DELAY (0 .. 0.6; 0 = off). Unreadable -> off."""
-    raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "0.4"
+    """How far ahead click-to-go steers (s): 0.7, or G1_STEER_DELAY (0 .. 1.2; 0 = off). Unreadable -> off."""
+    raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "0.7"
     try:
         s = float(raw)
     except ValueError:
         s = 0.0
-    TUNE["predict_s"] = min(0.6, s) if s > 0 else 0.0          # (nan and negative -> off)
+    TUNE["predict_s"] = min(1.2, s) if s > 0 else 0.0          # (nan and negative -> off)
     return TUNE["predict_s"]
 
 
@@ -307,6 +308,9 @@ class NavSessionAdapter:
                 if self.gen == gen0:
                     self.hold_route = True            # stand until a way is found or the operator acts
                     self.goal_reason = f"waiting: {e}"
+                    # the walls remembered from guard stops must not seal the route for a minute (robot, 2026-12-14): the next try
+                    # plans without them. The guard still stops the robot at anything that is really there.
+                    self.virtual = []
             return "no route"
         with self.lock or contextlib.nullcontext():
             if self.gen != gen0 or route.gen != gen0 or not self._active:

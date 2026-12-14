@@ -288,12 +288,16 @@ def plan(idx, voxel, start, goal, wide_m: float = None, **kw) -> list:
 def connect(nav, mapview, stage, min_walk_speed: float, clock) -> None:
     """Give the follower adapter its planner, route check and "what is stopping me" from the map and the obstacle stage."""
     def planner(a, b, extra=(), origin=None):
-        idx, stamps, _pose = mapview.arrays()
         # the 30 m limit is for the operator's goal; a replan may be a little farther than that from it
-        return plan(idx, mapview.voxel, a, b, stamps=stamps, now=clock(), extra_xy=extra, partial=True, origin=origin,
-                    max_goal_m=30.0 if origin is None else 60.0)
+        kw = {"extra_xy": list(extra), "partial": True, "origin": origin, "max_goal_m": 30.0 if origin is None else 60.0}
+        if hasattr(mapview, "plan"):            # map_process.RemoteMapView: planned in its own process
+            return mapview.plan(a, b, **kw)
+        idx, stamps, _pose = mapview.arrays()
+        return plan(idx, mapview.voxel, a, b, stamps=stamps, now=clock(), **kw)
 
     def clear(path, extra=()):
+        if hasattr(mapview, "route_clear"):
+            return mapview.route_clear(path, extra_xy=list(extra))
         idx, stamps, _pose = mapview.arrays()
         return route_clear(idx, mapview.voxel, path, stamps=stamps, now=clock(), extra_xy=extra)
 

@@ -346,8 +346,8 @@ def test_a_pit_touching_the_blind_disc_is_not_crossed():
 def test_steer_delay_setting():
     from humanoid_arc_bme.onboard.runtime import path_follow as PF
     try:
-        assert PF.set_steer_delay("") == 0.4 and PF.set_steer_delay("0") == 0.0
-        assert PF.set_steer_delay("0.2") == 0.2 and PF.set_steer_delay("3") == 0.6
+        assert PF.set_steer_delay("") == 0.7 and PF.set_steer_delay("0") == 0.0
+        assert PF.set_steer_delay("0.2") == 0.2 and PF.set_steer_delay("3") == 1.2
         assert PF.set_steer_delay("0,4") == 0.0 and PF.set_steer_delay("nan") == 0.0 and PF.set_steer_delay("-1") == 0.0
     finally:
         PF.set_steer_delay("")
