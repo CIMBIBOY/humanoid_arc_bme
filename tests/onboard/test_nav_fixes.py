@@ -1,4 +1,4 @@
-"""Nav stack review 2026-11-28, fixes 1 and 2 (fix 3 is tests/navmap/test_replan_remaining.py, fix 4 tests/test_c2g_metrics.py).
+"""Nav stack review 2026-11-28, fixes 1 and 2 (fix 3 is tests/navmap/test_replan_remaining.py; fix 4 was in the removed click-to-go Isaac harness).
 
 Fix 1: every distance term (camera, lidar, cost map) is a distance AHEAD from the body axis, the same reference as the stage's d_stop / hard floor;
 the cost-map term no longer loses the 0.30 m inflation radius (a wall at raw 0.73 m read 0.43 = d_stop and stopped the robot 0.3 m early).

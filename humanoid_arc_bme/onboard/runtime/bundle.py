@@ -16,7 +16,7 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-INCLUDE = ["humanoid_arc_bme/__init__.py", "humanoid_arc_bme/onboard", "config", "deploy", "tests/__init__.py", "tests/conftest.py", "tests/onboard"]
+INCLUDE = ["humanoid_arc_bme/__init__.py", "humanoid_arc_bme/onboard", "config", "deploy", "tests/onboard"]
 
 
 def _walk(p: Path) -> list[Path]:

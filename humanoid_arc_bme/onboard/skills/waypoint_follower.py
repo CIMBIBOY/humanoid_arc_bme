@@ -1,8 +1,8 @@
 """Route and timing of the right wrist between the named waypoints (plan A4.2).
 
-Pure Python. The waypoints are the ones of scripted_pick_place.WAYPOINTS. The
+Pure Python. The waypoints are the ones of the old IsaacLab timer script (removed). The
 wrist only moves along the edges below, which are the motions the timer script
-already proved safe (it rises to `ready_*` before the hand turns toward the
+proved safe (it rises to `ready_*` before the hand turns toward the
 object, so the fingers do not sweep it). A new target is routed from the node
 the wrist is heading to: the segment in flight always finishes first, so the
 commanded motion never jumps.

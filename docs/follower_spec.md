@@ -1,6 +1,6 @@
 # Route follower: specification (draft, 2026-11-30)
 
-Status: DRAFT. Numbers marked (TBD) are filled from the SONIC test `sonic_gait_test.py --exps K` (gK1.json), not guessed.
+Status: DRAFT. Numbers marked (TBD) are filled from the SONIC gait test (Isaac, gK1.json; script removed), not guessed.
 
 ## Purpose
 Walk the robot along a given smooth route (list of points, rounded corners) to its end and stop there. The route comes from the planner (`navmap`); the follower never invents a path and never steers around obstacles on its own (the obstacle stage only stops).

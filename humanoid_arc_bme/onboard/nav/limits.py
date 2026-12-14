@@ -7,7 +7,7 @@ These are the legged-robot adaptations that sit around any path-tracking law:
 - a lateral-acceleration limit (v^2 * |kappa| <= a_lat);
 - linear and angular acceleration limits (speed ramps: the gait needs steps to change speed);
 - a deadband floor: a learned or vendor gait may stand still for tiny commands (the AGILE policy did, see
-  humanoid_arc_bme/policies/navigator.py), so commands between 0 and `v_min` are lifted to `v_min` while moving;
+  the removed IsaacLab navigator), so commands between 0 and `v_min` are lifted to `v_min` while moving;
 - stop-and-balance: the follower ramps to zero and holds zero for `settle_s` before it reports success.
 
 Defaults are the S1 base limits of config/g1_limits.yaml (vx 0.2 m/s, wz 0.3 rad/s, NOT validated on the robot) and

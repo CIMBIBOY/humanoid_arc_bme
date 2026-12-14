@@ -3,7 +3,7 @@
 A click (x, y, z in the saved map's frame "gmap") becomes a plan, and after ONE operator Confirm a chain of single-leg `Route`s that go
 through the existing gateway submit path (`StackCommandService.submit`). Nothing else moves the robot.
 
-Design rules (spec_click_to_go.md + spec_review.md "required changes", user decisions of 2026-11-26):
+Design rules (click-to-go spec and its review, user decisions of 2026-11-26):
 - F1: every leg is its own `Route` of ONE waypoint, converted to odom and submitted from the CURRENT pose, so the executor re-aims at the planned
   vertex (it fixes its line through wherever the leg started and ignores sideways error at arrival).
 - Auto-replan under the one Confirm is bounded: same goal only (the snapped goal may not move > goal_move_max_m), <= max_replans, each replan must

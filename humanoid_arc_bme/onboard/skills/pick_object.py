@@ -83,7 +83,7 @@ class ObjectSpec:
 @dataclass(frozen=True)
 class PickConfig:
     pelvis_height_m: float = 0.788
-    fk_bias: tuple = (0.004, 0.0, -0.044)      # SIM (door_plan.py), right hand; assumed mirrored for the left
+    fk_bias: tuple = (0.004, 0.0, -0.044)      # SIM (Isaac door script), right hand; assumed mirrored for the left
     pre_distance_m: float = 0.08
     approach_speed_mps: float = 0.04
     setpoint_speed_mps: float = 0.10
@@ -106,7 +106,7 @@ class PickConfig:
     grasp_z_inset_m: float = 0.02               # a grasp height offset keeps the pocket centre this far inside the object's top/bottom. The
                                                 # Dex3 fingers span ~+-2.9 cm, so +3 cm on a 10 cm cup puts the top finger ~1 cm over the rim
                                                 # (the test cup at the best reach pose plans exactly that; dz = 0 does not solve there): UNVERIFIED
-    # grasp_style "top" = the OLD scripted pick-and-place strategy (skills/scripted_pick_place.py, 6/6 in IsaacLab): the wrist frame is the
+    # grasp_style "top" = the OLD scripted pick-and-place strategy (IsaacLab timer script, 6/6; removed): the wrist frame is the
     # robot's heading frame (fingers forward, palm to the LEFT, z up), the object centre sits at top_pocket in the wrist frame (12 cm along
     # the fingers, 4.5 cm toward the palm), the hand goes to a ready pose (top_ready_back_m behind, top_ready_up_m above the grasp: the
     # fingers do not sweep the object), then above the object (top_above_m), descends vertically, closes the fingers to FIXED angles

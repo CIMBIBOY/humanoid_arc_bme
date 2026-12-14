@@ -1,7 +1,7 @@
 """perception/handle_detect.py without scipy: the numpy grid helpers, a synthetic depth image rendered here, and (when the files are
 available) the three simulated depth views used during development.
 
-Set HANDLE_DEPTH_DIR to a folder with d100.npz, d100_side.npz, d70.npz (render_depth.py output) to run the recorded-view test."""
+Set HANDLE_DEPTH_DIR to a folder with d100.npz, d100_side.npz, d70.npz (Isaac depth renders) to run the recorded-view test."""
 
 from __future__ import annotations
 

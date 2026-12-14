@@ -8,15 +8,15 @@ was checked:
 - **A**: abstract only.
 - **R**: from memory or secondhand. Treat it as a hypothesis.
 
-Numbers measured on our own machine are in [../results.md](../results.md). When
-a number here disagrees with one there, the measured one wins.
+Numbers measured on our own machine were in results.md (removed with the IsaacLab RL demos in the 2026-12
+cleanup; git history). When a number here disagrees with a measured one, the measured one wins.
 
 ## 1. The dominant architecture: two layers
 
 1. **Low level: a whole-body or lower-body controller trained with massively
    parallel RL.** This is the only part trained with thousands of envs:
    HOMIE used 4,096 envs on an RTX 4090 (V), and the AGILE quick-start uses
-   2,048 (V). Our walking run used 8,192 envs (results.md).
+   2,048 (V). Our walking run used 8,192 envs.
 2. **Task level: a policy learned by imitation** from a few demos,
    multiplied in sim. HOMIE uses 50 episodes per task (V), Isaac Lab Mimic
    turns 5 demos into 1,000 (V), and SONIC + GR00T use 300-3,900
@@ -74,7 +74,7 @@ How this maps onto IsaacLab (source checked, V):
 
 Caveat: manager-based envs need `replicate_physics=True` for the automatic
 filtering (IsaacLab issue #1918). We checked isolation directly instead of
-trusting it: see `scripts/infra/check_env_isolation.py` and results.md.
+trusting it (the check script was removed with the IsaacLab RL demos).
 
 The usual throughput killer is host-side Python: keep rewards, observations,
 resets and randomization as batched torch ops on the device.
@@ -83,7 +83,7 @@ Sizing: NVIDIA's G1 rough-terrain benchmark (RTX 4090, 4,096 envs) reports
 94k / 88k / 82k env-steps/s (step / step + inference / full PPO loop) and
 6.1 GB of VRAM (V). Isaac Lab's framework paper (arXiv 2511.04831) benchmarks
 a real RTX 5090 on G1 locomotion and finds its lead is largest at small env
-counts (V; numbers only in log-scale plots). Our own measurement (results.md)
+counts (V; numbers only in log-scale plots). Our own measurement
 saturates between 8,192 and 16,384 envs at about 0.5 MB per env, a third of
 the 1.5 MB per env the 4090 benchmark implies.
 
@@ -101,8 +101,8 @@ the 1.5 MB per env the 4090 benchmark implies.
   Isaac Sim 5.1.
 - Published rsl_rl checkpoints from Isaac Lab (`--use_pretrained_checkpoint`)
   are in the pre-v5 format and fail under rsl-rl-lib 5.x with
-  `KeyError: 'actor_state_dict'`. `scripts/locomotion/convert_rsl_rl_checkpoint.py`
-  remaps the keys; weights, parameter order and optimizer state are unchanged.
+  `KeyError: 'actor_state_dict'`. Remapping the keys (`model_state_dict` -> `actor_state_dict` /
+  `critic_state_dict`) fixes it; weights, parameter order and optimizer state are unchanged.
 
 ## 4. If PPO stalls (pushes, whole-body tasks)
 

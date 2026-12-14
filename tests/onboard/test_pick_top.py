@@ -1,4 +1,4 @@
-"""grasp_style "top": the old scripted pick-and-place strategy (skills/scripted_pick_place.py) in the onboard skill, on a kinematic stand-in."""
+"""grasp_style "top": the old scripted pick-and-place strategy (IsaacLab timer script, removed) in the onboard skill, on a kinematic stand-in."""
 from __future__ import annotations
 
 import dataclasses

@@ -5,7 +5,7 @@ Code: `humanoid_arc_bme/onboard/skills/door.py` (skill), `door_task.py` (door de
 (kinematic stand-in). Configuration: `config/door_task.yaml` (per door, set by the operator), `config/door_skill.yaml`
 (skill parameters), `config/autonomy.yaml` section `door:`.
 
-**Status: nothing in this skill has run on hardware.** It was ported from the Isaac/SONIC door script (`scripts/isaac/door_plan.py`) and
+**Status: nothing in this skill has run on hardware.** It was ported from the Isaac/SONIC door script (removed in the 2026-12 cleanup) and
 tested only against a kinematic stand-in (no forces, no balance, no slip). Read "Not verified" below before the first stage.
 
 ## The four former blockers: what is relaxed, how it is scoped, how to roll it back

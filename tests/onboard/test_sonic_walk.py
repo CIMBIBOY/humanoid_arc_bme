@@ -172,7 +172,7 @@ def test_stop_streams_idle_for_a_second():
 
 
 def test_measured_hand_correction_absorbs_a_steady_sonic_arm_offset():
-    """Isaac R15: SONIC holds the arm 5-15 cm off its target. The onboard correction (door_plan.py's clipped integrator) must bring the
+    """Isaac R15: SONIC holds the arm 5-15 cm off its target. The onboard correction (the Isaac door script's clipped integrator) must bring the
     hand to the bar anyway, and the 8 cm arm-error abort must judge the error AFTER the correction. Without the correction it fails."""
     from humanoid_arc_bme.onboard.skills.door_sim import StandInParams, run
 
