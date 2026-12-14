@@ -1,0 +1,78 @@
+# Behaviour chain and shared tree (design for the 2026-12-15 integration)
+
+Repo: humanoid_arc_bme (PUBLIC, MIT). Integration worktree: /home/satiadmin/isaacsim/wt_integrate, branch integrate-20261215
+(= origin/main + Dávid's robot work). Everything below must also work in Isaac (Isaac-only rule: no MuJoCo for new work).
+
+## 1. The bracket
+
+```
+LYING ──operator "get up" (or auto)──► GETUP(plan) ──► HANDOVER(v4) ──► SONIC ─┬─ sub-mode WALK  (Dávid's runtime, obstacle guards ON)
+  ▲                                                                            └─ sub-mode GRAB  (Pick / Place / Fetch grasp: obstacle guards OFF, STOP stays)
+  │                                                                                     │ fall detector fires (in every SONIC sub-mode)
+  └──────── SETTLE (guard 'landed'/'done', pose classified) ◄── FALL_REFLEX ◄───────────┘
+any state ──STOP / 'd' / remote──► DAMP or POLICY_HOLD (rules of getup_runner.decide_estop: never damp an upright robot by itself)
+```
+
+Plan choice from the landed pose: supine -> getup_back_i2w; prone -> getup_front_f3w; side_L/side_R -> no plan: stay in SETTLE and ask the
+operator (the fall guard's side reflex normally ends supine; if not, the operator rolls the robot). Sitting / kneeling: not covered: SETTLE +
+operator. Before any get-up: clearance check (2 m clear) is the operator's confirmation in the UI ("area clear, get up"); auto mode is a config
+switch, default OFF.
+
+## 2. One writer on rt/lowcmd at a time
+
+| state | writer of rt/lowcmd | SONIC process |
+|---|---|---|
+| LYING / SETTLE | nobody (motors damped by the last writer's final damping command) | not running |
+| GETUP | supervisor (ScriptedRunner, existing standup/runner code) | spawned behind the START gate while the plan runs |
+| HANDOVER | runner until SONIC's first command (v4: SONIC holds the runner's last command, shadow 0.3 s, fade 1 s) | gate touched |
+| SONIC | SONIC deploy | running |
+| FALL_REFLEX | supervisor (fall guard) after touching SONIC's STOP gate (patched SONIC publishes nothing more, latched) | stop-gated, then terminated |
+
+SONIC patches needed on the deploy (one series, applied in order, each opt-in by env so the unpatched behaviour is kept when unset):
+1. start gate + standing start v3 (`standup/handover/sonic_standing_start_v3.patch`; on the robot today),
+2. handover v4 (`standup/scripted/night/fable/sonic_handover_v4.patch`, `SONIC_HANDOVER_HOLD=1`),
+3. stop gate (`standup/scripted/night/pipeline/sonic_stop_gate.patch`, `SONIC_STOP_GATE_FILE`).
+The robot build happens only in a separate deploy copy and only with the user's go. Never touch ~/GR00T-WholeBodyControl/gear_sonic_deploy.
+
+SONIC is started by running the deploy binary directly (the env above + its normal args), NOT deploy.sh: deploy.sh runs `just build` and a sudo
+max-performance step every time. The max-performance step is done once per boot by the operator (documented in the runbook).
+
+## 3. One gateway to SONIC's ZMQ input
+
+Today both the runner's SonicStarter and the runtime's GrootController BIND tcp://127.0.0.1:5556: they cannot both live in a loop.
+New: the supervisor owns 5556 (PUB, the deploy connects to it). The runtime's GrootController publishes to the supervisor's input port
+(config `sonic_input_endpoint`, default tcp://127.0.0.1:5557; the runtime CONNECTS) and the supervisor forwards those messages to 5556
+only in state SONIC. In HANDOVER the supervisor sends the start + IDLE planner stream itself (the existing SonicStarter logic).
+Without the supervisor (old setups) the runtime keeps binding 5556 (config switch), so nothing breaks for a deploy without it.
+
+## 4. Supervisor <-> runtime/UI contract (local only, 127.0.0.1)
+
+Supervisor serves ZMQ REP on tcp://127.0.0.1:5571, JSON in/out:
+- {"op":"status"} -> {"state": "LYING|GETUP|HANDOVER|SONIC|FALL_REFLEX|SETTLE|DAMP|POLICY_HOLD|STOPPED|FAULT",
+   "sub_mode": "walk|grab|null", "pose": "supine|prone|side_L|side_R|upright|unknown", "plan": name|null, "plan_progress": 0..1|null,
+   "fall_guard": "armed|disarmed|falling|landed|done", "sonic": {"running": bool, "pid": int|null, "gate": "waiting|open|stopped|null"},
+   "auto_getup": bool, "last_event": str, "events": [[t, str], ...last 20], "faults": [...], "t": unix}
+- {"op":"getup","confirm_clear":true} -> start the chosen plan from LYING/SETTLE (refused otherwise, with the reason)
+- {"op":"stop"} -> operator stop (decide_estop rules); {"op":"damp"}; {"op":"sub_mode","value":"walk|grab"} (sent by the runtime when
+  TaskExecutor.grabbing() changes); {"op":"auto_getup","value":bool}
+The runtime's web server proxies these under /api/behaviour/* with its existing token rules (STOP without token, as today).
+The sim backend (Isaac UI server) serves the same /api/behaviour/* from the sim supervisor.
+
+## 5. Shared UI
+
+Base: our sim UI page (humanoid_arc_bme/isaac/ui/static/index.html: 3D view, typed commands with the vocabulary/grammar, detector, confirm
+flow). Added from Dávid's robot UI: camera, lidar 3D, costmap, walk / goto / waypoints, joystick drive, damp, release to vendor, resources,
+plots, logs, events, preflight, clear map / clear obstacle memory, Bring me the cup / What do you see. New: behaviour panel (state, pose,
+plan + progress, fall guard, SONIC, events; buttons: Get up (with "area is clear" confirm), Stop, Damp, auto get-up toggle).
+One page, one JS API layer; GET /api/capabilities tells the page which panels the backend supports (robot vs sim). Served by the robot
+runtime's web server and by the Isaac UI server. Security model unchanged (token; STOP without token; loopback/tailscale bind).
+
+## 6. Package layout after the restructure
+
+- humanoid_arc_bme/behaviour/   supervisor, sonic_process, sonic_gateway (ZMQ), fall guard process, pose classifier, plan registry
+- standup/runner, standup/scripted core (player_core, balance, fall_guard, getup_scripted, getup_runner, gate_spec, sonic_start): kept as the
+  get-up engine (imported by behaviour/); experiment trees (standup/scripted/night, dev, hf_*, spec_v*, policy, sonic_ref, bc, handover
+  harness experiments) are removed from main at the end, after the audit, when nothing in the product path imports them (git history keeps them).
+- plans: only the robot-proven ones stay: getup_back_i2w, getup_front_f3w (+ layouts). Everything else is "old behaviour".
+- deploy/sonic_patches/: the three patches + apply/verify script.
+- Public repo hygiene: no internal IPs, hostnames, user home paths in tracked files.
