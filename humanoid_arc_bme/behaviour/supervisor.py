@@ -38,7 +38,9 @@ Decisions (non-negotiable rules of the task, docs section 1):
     with the runner's last words). While SONIC writes this is never a dead end: FAULT with SONIC still the writer (`degraded`), the
     fall guard stepped every tick, the runtime not forwarded, IDLE to SONIC; stop / damp / release accepted, resume and get-up refused.
     Each tick part (observation, gateway, state step, process poll) and each fall-guard step has its own try: a raising guard step is
-    counted and the next tick tries again; GIVE_UP_TICKS of them in a row = status fall_guard "DOWN" plus a fault.
+    counted and the next tick tries again; GIVE_UP_TICKS of them in a row = status fall_guard "DOWN" plus a fault. Only the state
+    step (the command) enters the exception path above; the other parts never send anything: counted, GIVE_UP_TICKS in a row =
+    "<part> DOWN" (a fault; under SONIC the degraded FAULT).
   * exit: a signal is an operator stop; the process exits only once nothing of ours writes and SONIC does not write (`safe_to_exit`),
     or after the operator's explicit `release` (SONIC left running UNSUPERVISED).
 """
@@ -132,6 +134,8 @@ class Supervisor:
         self.degraded: str | None = None      # a failure while SONIC held the robot: FAULT state, still protecting (see _on_exception)
         self.guard_errors = self.guard_streak = 0
         self.guard_down = False
+        self.part_streak: dict = {}           # non-command parts (observation, gateway, process): failing ticks in a row / in total
+        self.part_errors: dict = {}
         self.rogue: float | None = None       # time SONIC was found ignoring its stop gate (killed, waiting for its silence)
         self._post_stop: collections.deque = collections.deque()
         self._post_stop_key = None
@@ -243,20 +247,52 @@ class Supervisor:
     # ================================================================== the tick
     def tick(self) -> None:
         """Observation, gateway, state step and process poll, each in its own try: a failing part does not skip the others (the state
-        step, with the fall guard, runs on the last observation marked stale). One failing tick counts once."""
+        step, with the fall guard, runs on the last observation marked stale). Only a failure of the state step (the part that makes
+        the motor command) enters the writer's exception path (_on_exception, decide_estop); the other parts publish nothing when
+        they fail: they are counted and reported (_part_failed)."""
         t = self.clock()
-        err = None
-        for part in (self._observe, self._pump_gateway, lambda tt: getattr(self, "_step_" + self.state)(tt), lambda _tt: self.sonic.poll()):
+        bad = {}
+        for name, part in (("observation", self._observe), ("gateway", self._pump_gateway),
+                           ("step", lambda tt: getattr(self, "_step_" + self.state)(tt)), ("process", lambda _tt: self.sonic.poll())):
             try:
                 part(t)
             except Exception as e:  # noqa: BLE001
-                if part == self._observe:
+                if name == "observation":
                     self.fresh = False
-                err = err or e
-        if err is None:
-            self.exc_streak = 0
+                bad[name] = e
+        if "step" in bad:
+            self._on_exception(t, bad["step"])
         else:
-            self._on_exception(t, err)
+            self.exc_streak = 0
+        for name in ("observation", "gateway", "process"):
+            self._part_failed(name, bad.get(name))
+
+    def _part_failed(self, name: str, e: Exception | None) -> None:
+        """A non-command part's health: never a command. GIVE_UP_TICKS failures in a row = that part DOWN (a fault); while SONIC
+        holds the robot that is the degraded FAULT (runtime not forwarded, IDLE, guard stepped); while we write, our command path goes
+        on with what it has (a stale observation: the runner's own stale check, the reflex freezes)."""
+        n = self.part_streak.get(name, 0)
+        if e is None:
+            if n >= G.GIVE_UP_TICKS:
+                self.event(f"{name} back after {n} failing ticks")
+            self.part_streak[name] = 0
+            return
+        self.part_streak[name] = n = n + 1
+        self.part_errors[name] = self.part_errors.get(name, 0) + 1
+        if n == 1:
+            self.event(f"{name} failed (writer {self.writer}, nothing sent for it): {e!r}")
+        if n == G.GIVE_UP_TICKS:
+            self.fault(f"{name} DOWN: {n} failing ticks in a row ({e!r})")
+            self._degrade_under_sonic(f"{name} DOWN under SONIC ({e!r})")
+
+    def _degrade_under_sonic(self, why: str) -> bool:
+        if self.writer != "sonic" or self.degraded is not None or not self.sonic_may_write():
+            return False
+        self.degraded = why
+        self.fault(why + ": runtime no longer forwarded, SONIC on IDLE, fall guard still stepped; stop / damp / release accepted, "
+                         "resume refused")
+        self.state = "FAULT"
+        return True
 
     def _pump_gateway(self, t: float) -> None:
         for n in self.gateway.poll(self._forwarding(t), t):
@@ -290,12 +326,8 @@ class Supervisor:
         except Exception:  # noqa: BLE001 - the next tick tries again
             pass
         if self.exc_streak >= self.give_up_ticks() and not self.fatal and self.degraded is None:
-            if self.writer == "sonic" and self.sonic_may_write():
-                # never a dead end while SONIC holds the robot: keep protecting (guard stepped, IDLE stream, no forwarding)
-                self.degraded = f"{self.exc_streak} failing ticks in a row under SONIC ({e!r})"
-                self.fault(self.degraded + ": runtime no longer forwarded, SONIC on IDLE, fall guard still stepped; stop / damp / "
-                           "release accepted, resume refused")
-                self.state = "FAULT"
+            # never a dead end while SONIC holds the robot: keep protecting (guard stepped, IDLE stream, no forwarding)
+            if self._degrade_under_sonic(f"{self.exc_streak} failing state steps in a row under SONIC ({e!r})"):
                 return
             self.fatal = True
             self.fault(f"{self.exc_streak} failing ticks in a row: supervisor gives up")

@@ -79,9 +79,25 @@ def binary_markers(path, chunk: int = 1 << 22) -> set[str]:
             tail = buf[-keep:]
 
 
+def write_shared(path, text: str) -> None:
+    """Write a small host-wide file readable and writable by every user (mode 0666 despite the umask: root and the operator share it)."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+    try:
+        try:
+            os.fchmod(fd, 0o666)
+        except OSError:                                   # created by another user: their mode stays
+            pass
+        os.write(fd, text.encode())
+    finally:
+        os.close(fd)
+
+
 class SonicProcess:
-    def __init__(self, cfg: SonicConfig, run_dir, clock=time.monotonic, deploy_pids=SS.deploy_pids):
+    def __init__(self, cfg: SonicConfig, run_dir, clock=time.monotonic, deploy_pids=SS.deploy_pids, pid_file=None):
+        """pid_file: where the running deploy's pid is recorded (host-wide, next to the supervisor lock): the one pid
+        `sonic-stop --kill` may target."""
         self.cfg, self.run_dir, self.clock, self._deploy_pids = cfg, Path(run_dir), clock, deploy_pids
+        self.pid_file = Path(pid_file) if pid_file else None
         self.proc: subprocess.Popen | None = None
         self.k = 0
         self.gate = self.stop_file = self.log = None
@@ -143,6 +159,8 @@ class SonicProcess:
         self.proc = subprocess.Popen(self.cfg.argv(), cwd=self.cfg.deploy_dir, env=env, stdin=subprocess.DEVNULL, stdout=self._logf,
                                      stderr=subprocess.STDOUT, start_new_session=True)
         self._kill_t, self.stop_touched_t = None, None
+        if self.pid_file is not None:
+            write_shared(self.pid_file, str(self.proc.pid))
 
     def env_check(self) -> tuple[bool, str]:
         """/proc/<pid>/environ has our gate and a valid ramp (sonic_start.deploy_env_check)."""
@@ -189,6 +207,12 @@ class SonicProcess:
             if self._logf is not None:
                 self._logf.close()
                 self._logf = None
+                if self.pid_file is not None:              # the recorded deploy has exited: no --kill target any more
+                    try:
+                        if self.pid_file.read_text().strip() == str(self.proc.pid):
+                            self.pid_file.unlink()
+                    except OSError:
+                        pass
             return
         if self._kill_t is not None and self.clock() >= self._kill_t:
             try:

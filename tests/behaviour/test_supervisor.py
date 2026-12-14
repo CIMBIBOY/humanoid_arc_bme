@@ -342,6 +342,8 @@ def test_exception_while_runner_commands_lying_robot_goes_to_runner_exception_pa
 
 
 def test_exception_in_reflex_damps_and_in_sonic_sends_nothing():
+    """A failing STATE STEP (the part that makes the command) is the writer's exception path: in the reflex, damping. A failing
+    observation sends nothing by itself (third audit): under SONIC nothing, in the reflex the last command stays frozen."""
     sup, ns = make()
     to_sonic(sup, ns)
     n = len(ns.link.published)
@@ -353,7 +355,16 @@ def test_exception_in_reflex_damps_and_in_sonic_sends_nothing():
     run(sup, ns, 0.04)
     ns.link.raise_latest = True
     run(sup, ns, 0.04)
-    assert np.all(ns.link.published[-1][1].kp == 0)        # reflex phase: damping on an exception
+    assert np.all(ns.link.published[-1][1].kp == 50.0)     # observation lost: the reflex command frozen, not damping
+    run(sup, ns, 1.2)
+    assert not sup.fatal and sup.state == "FALL_REFLEX" and "observation DOWN" in sup.faults[-1]
+    ns.link.raise_latest = False
+
+    def broken(t):
+        raise RuntimeError("reflex step bug")
+    sup._step_FALL_REFLEX = broken
+    run(sup, ns, 0.04)
+    assert np.all(ns.link.published[-1][1].kp == 0)        # the command part failed: damping (exception path)
     run(sup, ns, 1.2)
     assert sup.fatal and sup.state == "FAULT"
 

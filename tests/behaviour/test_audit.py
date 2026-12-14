@@ -1,10 +1,12 @@
 """Regression tests of the 2026-12-15 supervisor audit (items 1-14), each failing on the audited code (integrate-20261215 0b74f7b)."""
 from __future__ import annotations
 
+import os
 import signal
 import socket
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import zmq
@@ -360,16 +362,21 @@ def test_13_vendor_release_never_blocks_the_control_socket():
 
 # ------------------------------------------------------------------ 14 single instance
 def test_14_single_instance_lock_per_host(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(cli, "LOCK_DIR", tmp_path)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/elsewhere")                           # third audit: not taken from the environment
     p = cli.lock_path({"run_dir": "/a"})
     assert p == tmp_path / "g1_behaviour.lock" and cli.lock_path({"run_dir": "/b", "control_endpoint": "tcp://127.0.0.1:1"}) == p
     assert cli.lock_path({"sim_loopback": True, "domain": 94}) == tmp_path / "g1_behaviour_sim94.lock"
     a = cli.acquire_lock(p)
-    assert a is not None and cli.acquire_lock(p) is None
+    assert a is not None and cli.acquire_lock(p) is None and (p.stat().st_mode & 0o777) == 0o666
     a.close()
     b = cli.acquire_lock(p)
     assert b is not None
     b.close()
+
+
+def test_14_default_lock_is_fixed_in_tmp():
+    assert cli.lock_path({}) == Path("/tmp/g1_behaviour.lock") and cli.deploy_pid_path({}) == Path("/tmp/g1_behaviour.deploy_pid")
 
 
 def test_14_refused_when_a_port_is_taken():
@@ -462,23 +469,78 @@ class _Tr:
         self.closed = True
 
 
-def test_B_sonic_stop_sends_the_deploys_own_stop_and_kills_on_request():
+def test_B_sonic_stop_sends_the_deploys_own_stop_and_kills_on_request(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "LOCK_DIR", tmp_path)
     t = [0.0]
     clk, slp = (lambda: t[0]), (lambda d: t.__setitem__(0, t[0] + d))
+    q = dict(sleep=slp, clock=clk, out=lambda m: None)
     tr = _Tr()
-    assert cli.sonic_stop({}, transport=tr, sleep=slp, clock=clk, out=lambda m: None) == 0
+    assert cli.sonic_stop({}, transport=tr, **q) == 0
     assert tr.sent and set(tr.sent) == {SS.command_message(False, True, False)} and tr.closed
-    sig, alive = [], {77: True}
-
-    def signal_fn(p, s):
-        sig.append((p, s))
-        alive[p] = s != signal.SIGTERM and False
-    assert cli.sonic_stop({}, kill=True, transport=_Tr(0), pids=[77], signal_fn=signal_fn, alive_fn=lambda p: alive[p],
-                          sleep=slp, clock=clk, out=lambda m: None) == 0
+    sig = []
+    cli.deploy_pid_path({}).write_text("77")                                      # recorded by our supervisor at spawn
+    assert cli.sonic_stop({}, kill=True, transport=_Tr(0), check_pid=lambda p: None, signal_fn=lambda p, s_: sig.append((p, s_)),
+                          alive_fn=lambda p: not sig, **q) == 0
     assert sig == [(77, signal.SIGTERM)]
     stubborn = []
-    assert cli.sonic_stop({}, kill=True, transport=_Tr(0), pids=[78], signal_fn=lambda p, s: stubborn.append(s),
-                          alive_fn=lambda p: signal.SIGKILL not in stubborn, sleep=slp, clock=clk, out=lambda m: None) == 0
+    assert cli.sonic_stop({}, kill=True, pid=78, transport=_Tr(0), check_pid=lambda p: None, signal_fn=lambda p, s_: stubborn.append(s_),
+                          alive_fn=lambda p: signal.SIGKILL not in stubborn, **q) == 0
     assert stubborn == [signal.SIGTERM, signal.SIGKILL]
-    assert cli.sonic_stop({}, kill=True, transport=_Tr(0), pids=[1, 2], signal_fn=lambda p, s: 1 / 0, sleep=slp, clock=clk,
-                          out=lambda m: None) == 1                                # several deploys: --pid needed, nothing killed
+
+
+def test_B_sonic_stop_kill_refused_while_a_supervisor_runs_and_for_foreign_pids(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "LOCK_DIR", tmp_path)
+    t = [0.0]
+    q = dict(sleep=lambda d: t.__setitem__(0, t[0] + d), clock=lambda: t[0], out=lambda m: None, signal_fn=lambda p, s_: 1 / 0)
+    held = cli.acquire_lock(cli.lock_path({}))                                    # a live supervisor
+    tr = _Tr()
+    assert cli.sonic_stop({}, kill=True, pid=77, transport=tr, check_pid=lambda p: None, **q) == 2 and not tr.sent
+    held.close()
+    cli.deploy_pid_path({}).unlink(missing_ok=True)
+    assert cli.sonic_stop({}, kill=True, transport=_Tr(0), check_pid=lambda p: None, **q) == 1          # nothing recorded: no guessing
+    assert cli.sonic_stop({}, kill=True, pid=1, transport=_Tr(0), **q) == 1                             # pid 1 is no g1_deploy of ours
+    assert cli.own_deploy(1) and cli.own_deploy(os.getpid()) and cli.own_deploy(2 ** 22 + 1)
+
+
+# ------------------------------------------------------------------ third audit 1: a non-command part never sends
+def _gateway_breaks(ns):
+    ns.gateway.poll = lambda fwd, t: (_ for _ in ()).throw(RuntimeError("zmq broke"))
+
+
+def test_3a_gateway_failure_does_not_cancel_the_reflex():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    _gateway_breaks(ns)
+    run(sup, ns, 1.1)
+    g = ns.guards[-1]
+    g.fire_at, g.done_at = ns.clock.t, 1e9
+    n0 = len(ns.link.published)
+    run(sup, ns, 0.2)
+    assert sup.state == "FALL_REFLEX" and all(np.all(c.kp == 50.0) for _t, c in ns.link.published[n0:])
+
+
+def test_3a_gateway_failure_does_not_damp_a_healthy_getup():
+    sup, ns = make()
+    to_lying(sup, ns)
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    ns.sonic.flags["loaded"] = 1.0
+    run(sup, ns, 0.1)
+    r = ns.runners[-1]
+    r.phase = "POLICY"
+    _gateway_breaks(ns)
+    run(sup, ns, 1.5)
+    assert r.exceptions == [] and r.phase == "POLICY" and not sup.fatal and "gateway DOWN" in sup.faults[-1]
+    assert all(np.all(c.kp == 1.0) for _t, c in ns.link.published[-10:])          # the runner's own commands only
+
+
+def test_3a_gateway_failure_sends_nothing_while_waiting_for_a_rogue_sonic():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    fire(sup, ns, done_after=3.0)
+    ns.sonic.alive_ = True
+    _gateway_breaks(ns)
+    run(sup, ns, 0.3, each=_sonic_writes(ns))
+    assert sup.rogue is not None
+    n1 = len(ns.link.published)
+    run(sup, ns, 0.04, each=_sonic_writes(ns))
+    assert len(ns.link.published) == n1

@@ -52,7 +52,7 @@ upright robot drops). Ctrl-C / SIGTERM on the supervisor = operator stop, never 
 standing robot it stays in POLICY_HOLD. To end the supervisor: support the robot (gantry / hands), Damp, wait for SETTLE; it then exits
 and terminates the deploy. Only `{"op":"release","confirm_unsupervised":true}` (token, API) exits with SONIC still balancing, unsupervised
 and without a fall guard (logged as a fault). SIGHUP (closed terminal / ssh) is ignored: run it in tmux. One supervisor per host
-(`$XDG_RUNTIME_DIR/g1_behaviour.lock`, else `/tmp/g1_behaviour.lock`; Isaac: one per DDS domain); refused while its ports (SONIC input
+(`/tmp/g1_behaviour.lock`, mode 0666 so root and the operator share it; Isaac: one per DDS domain); refused while its ports (SONIC input
 5556, gateway 5572, control 5571) are taken. A fault while SONIC holds the robot leaves the supervisor in FAULT, still guarding:
 support the robot and Damp (or release). A fatal fault (the runner's give-up tick counts) ends the loop with the
 runner's last words: lying = 1 s damping; upright = the last command frozen until 2 s of failure, then 1 s damping (it drops).
@@ -61,11 +61,22 @@ runner's last words: lying = 1 s damping; upright = the last command frozen unti
 Stopping a deploy nobody supervises (after `release`, or after the supervisor died): support the robot first, then
 
     python -m humanoid_arc_bme.behaviour sonic-stop            # binds SONIC's input port 5556, sends the deploy's own stop (= its 'O':
-                                                                # damping, a standing robot drops) 20 x over 1 s; refused while a
-                                                                # supervisor holds the port (use its Damp)
-    python -m humanoid_arc_bme.behaviour sonic-stop --kill     # the same, then SIGTERM the deploy (the only g1_deploy* process, or
-                                                                # --pid N), SIGKILL after 2 s: the last resort (the motors keep the
-                                                                # last command they got, damping if the stop arrived)
+                                                                # damping, a standing robot drops) 20 x over 1 s
+    python -m humanoid_arc_bme.behaviour sonic-stop --kill     # the same, then SIGTERM the deploy, SIGKILL after 2 s: the last resort
+                                                                # (the motors keep the last command they got, damping if the stop arrived)
+
+Both are refused (exit 2, nothing sent or killed) while a supervisor holds the host lock: use its Damp. --kill targets only the pid
+the supervisor recorded when it spawned the deploy (`/tmp/g1_behaviour.deploy_pid`, removed when that deploy exits) or an explicit
+`--pid N`, and only if it is a g1_deploy process of the calling user; never "whatever g1_deploy runs on the host".
+
+## Known limits
+
+- Rogue-SONIC detection after a stop gate counts rt/lowcmd ARRIVALS (receive time; the LowCmd sample carries no send time on this
+  link). A burst of 3 or more delayed DDS deliveries of messages SONIC sent BEFORE the touch, all arriving more than 0.1 s after it,
+  is indistinguishable from a deploy ignoring its gate: the supervisor then goes silent, SIGKILLs the deploy and resumes the reflex
+  after 60 ms of quiet, i.e. the reflex pauses for at least ~60-100 ms. Not seen in Isaac (0 SONIC messages after any stop gate).
+- A failing non-command part (observation, gateway, process poll) never sends a command; observation lost while we write = the
+  reflex / hold freezes its last command (the runner has its own stale check) until the part recovers or the operator damps.
 
 ## Open before the robot
 
