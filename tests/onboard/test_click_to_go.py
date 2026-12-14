@@ -79,6 +79,15 @@ class Robot:
 @pytest.mark.parametrize("yaw0", [0.0, math.pi, -1.6])
 def test_closed_loop_reaches_the_goal_around_the_wall(yaw0):
     r = Robot(WALL, yaw=yaw0)
+    ask, sent = r.nav.command, []                                    # the G1 answers about 1.3 s late (robot logs, 2026-12-14)
+
+    def late(state):
+        sent.append((r.t, ask(state)))
+        while len(sent) > 1 and r.t - sent[1][0] >= 1.3:
+            sent.pop(0)
+        return sent[0][1] if r.t - sent[0][0] >= 1.3 else (0.0, 0.0, 0.0)
+
+    r.nav.command = late
     r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
     low, vmax = r.run(90.0)
     assert math.hypot(r.x - 3.0, r.y) < 0.4, (r.x, r.y, r.nav.status()["state"], r.nav.status()["reason"])
