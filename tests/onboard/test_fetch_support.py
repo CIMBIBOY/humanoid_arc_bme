@@ -172,3 +172,33 @@ def test_the_table_is_found_in_the_depth_picture():
         assert T.find_table(object(), 0.5, -0.2, 0.5) is None
     finally:
         T.depth_to_points = original
+
+
+def test_the_executor_hands_the_table_to_the_arm_for_a_real_object_spec(tmp_path):
+    from humanoid_arc_bme.onboard.task.executor import grasp_spec
+
+    rt, clock, _fake = make(tmp_path)
+    loop = build_autonomy(rt, load_config(ROOT / "config" / "autonomy_fetch.yaml"), camera=Cam(), lidar=SimpleNamespace(latest=lambda: None),
+                          localizer=Loc(), hands=StandInHands(load_limits(ROOT / "config" / "g1_limits.yaml")), semantics=NullSemantics(), arm=SimpleNamespace())
+    ex = loop.stack.executor
+    obs = SimpleNamespace(pose=(1.0, 2.0, 0.0), depth=None)
+    height, edge = ex._table_under(obs, grasp_spec("bottle", (1.42, 1.82, 0.91)))
+    assert abs(height - 0.81) < 0.01 and edge is None                      # nothing seen: the bottle's underside
+    assert grasp_spec("cup", (1.42, 1.82, 0.85)) is not None and ex._table_under(obs, grasp_spec("cup", (1.42, 1.82, 0.85)))[0] < 0.85
+
+
+def test_the_grab_step_runs_from_the_executor(tmp_path):
+    """The line that builds the arm skill (table, tolerances) runs here: a crash in it once reached the robot (2026-12-15)."""
+    from humanoid_arc_bme.onboard.g1_layout import LEFT_HAND_JOINTS, RIGHT_HAND_JOINTS, UPPER_BODY_JOINTS
+
+    rt, clock, _fake = make(tmp_path)
+    loop = build_autonomy(rt, load_config(ROOT / "config" / "autonomy_fetch.yaml"), camera=Cam(), lidar=SimpleNamespace(latest=lambda: None),
+                          localizer=Loc(), hands=StandInHands(load_limits(ROOT / "config" / "g1_limits.yaml")), semantics=NullSemantics(), arm=SimpleNamespace(holding=False))
+    ex = loop.stack.executor
+    ex._target, ex._cmd_text, ex._phase = ("bottle", "green", (0.42, -0.18, 0.91)), "Pick", "grasp_obj"
+    ex.status = SimpleNamespace(state="running")
+    q = {n: 0.0 for n in UPPER_BODY_JOINTS + LEFT_HAND_JOINTS + RIGHT_HAND_JOINTS}
+    for i in range(3):
+        obs = SimpleNamespace(stamp=1.0 + 0.1 * i, pose=(0.0, 0.0, 0.0), joints=q, roll=0.0, pitch=0.0, safe=True, base_speed=0.0, held=True, depth=None)
+        ex._p_grasp_obj(obs, 0.1)
+    assert ex._obj_skill is not None and ex._obj_skill.cfg.table_z_m is not None and ex._obj_skill.status == "running"
