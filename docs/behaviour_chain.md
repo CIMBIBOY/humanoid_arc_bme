@@ -15,8 +15,12 @@ any state ──STOP / 'd' / remote──► DAMP or POLICY_HOLD (rules of getup
 
 Plan choice from the landed pose: supine -> getup_back_i2w; prone -> getup_front_f3w; side_L/side_R -> no plan: stay in SETTLE and ask the
 operator (the fall guard's side reflex normally ends supine; if not, the operator rolls the robot). Sitting / kneeling: not covered: SETTLE +
-operator. Before any get-up: clearance check (2 m clear) is the operator's confirmation in the UI ("area clear, get up"); auto mode is a config
-switch, default OFF.
+operator. Before any get-up: clearance check (2 m clear) is the operator's confirmation in the UI ("area clear, get up"). Auto get-up skips
+that confirmation: OFF at every start (config `supervisor.auto_getup`, default false), toggled at runtime only by the token-protected
+`auto_getup` op (UI checkbox with its own confirmation).
+The fall guard is armed in every SONIC sub-mode, in POLICY_HOLD under SONIC, and while the get-up runner holds a STANDING robot
+(HOLD_FOR_SONIC, GATE_OPEN, its POLICY_HOLD / ESTOP_HOLD): a fire there releases the runner and the reflex replaces its commands (same
+process, same writer). A reflex that ends (or times out) with the robot upright freezes its last command until the operator damps.
 
 ## 2. One writer on rt/lowcmd at a time
 
@@ -27,6 +31,12 @@ switch, default OFF.
 | HANDOVER | runner until SONIC's first command (v4: SONIC holds the runner's last command, shadow 0.3 s, fade 1 s) | gate touched |
 | SONIC | SONIC deploy | running |
 | FALL_REFLEX | supervisor (fall guard) after touching SONIC's STOP gate (patched SONIC publishes nothing more, latched) | stop-gated, then terminated |
+
+The supervisor treats SONIC as a possible writer while the deploy is alive and either its rt/lowcmd arrives (seen on DDS) or its start
+gate was touched and the deploy was not given up. A deploy that never takes over after its start gate (runner `gate_failed`) is
+stop-gated and terminated at once. Before a plan starts the deploy must have printed `[stop-gate] armed` and `[handover] v4 on` (unless
+explicitly overridden, `--no-fall-guard` / `--no-handover-hold`). A deploy whose rt/lowcmd keeps arriving after its stop gate was
+touched (arriving more than 0.1 s after the touch) is not fought: the supervisor stops publishing, terminates it and goes to FAULT.
 
 SONIC patches needed on the deploy (one series, applied in order, each opt-in by env so the unpatched behaviour is kept when unset):
 1. start gate + standing start v3 (`standup/handover/sonic_standing_start_v3.patch`; on the robot today),
@@ -55,8 +65,17 @@ Supervisor serves ZMQ REP on tcp://127.0.0.1:5571, JSON in/out:
    "auto_getup": bool, "last_event": str, "events": [[t, str], ...last 20], "faults": [...], "t": unix}
 - {"op":"getup","confirm_clear":true} -> start the chosen plan from LYING/SETTLE (refused otherwise, with the reason):
   {"ok": true, "plan": name} | {"ok": false, "error": reason}; the other ops reply {"ok": bool, ...} | {"ok": false, "error": reason}
-- {"op":"stop"} -> operator stop (decide_estop rules); {"op":"damp"}; {"op":"sub_mode","value":"walk|grab"} (sent by the runtime when
-  TaskExecutor.grabbing() changes); {"op":"auto_getup","value":bool}
+- {"op":"stop"} -> operator stop (decide_estop rules). Under SONIC with the robot upright: POLICY_HOLD = the runtime's messages are no
+  longer forwarded and the supervisor streams SONIC the zero-velocity IDLE planner message (SONIC keeps balancing, the guard stays armed).
+- {"op":"resume"} -> from POLICY_HOLD under SONIC back to SONIC (forwarding again); refused elsewhere.
+- {"op":"damp"} -> damping (an upright robot drops): stop gate + the supervisor's damping, or SONIC's own stop without the stop-gate patch.
+- {"op":"release","confirm_unsupervised":true} -> only while SONIC owns the motors: the operator hands the robot to SONIC UNSUPERVISED
+  (no fall guard), logged as a fault; the supervisor process then exits leaving the deploy running. The only way to exit with SONIC
+  writing: a signal (Ctrl-C, SIGTERM) is an operator stop, SIGHUP is ignored, and the process otherwise exits only when nothing of ours
+  writes and SONIC does not write.
+- {"op":"sub_mode","value":"walk|grab"} (sent by the runtime when TaskExecutor.grabbing() changes, and re-sent every 2 s so a restarted
+  supervisor has it; the supervisor resets it to walk at every get-up); {"op":"auto_getup","value":bool}
+Every request gets one reply, whatever it contains (malformed or multipart: {"ok": false, "error": ...}).
 The runtime's web server proxies these under /api/behaviour/* with its existing token rules (STOP without token, as today).
 The sim backend (Isaac UI server) serves the same /api/behaviour/* from the sim supervisor.
 
@@ -75,7 +94,8 @@ capabilities, BehaviourProxy over behaviour/client.py). ONE endpoint: control_en
 file; behaviour/endpoint.py), read by both servers and by the runtime's sub-mode reporter (autonomy config `behaviour: {}`);
 G1_BEHAVIOUR_ENDPOINT may override it, loopback-checked like the file; a bad one disables only the behaviour panel. The old pages
 (isaac/ui/static/index.html, onboard/runtime/web/static/) are deleted. Both servers: GET /api/capabilities and /api/behaviour/status
-(token); POST /api/behaviour/{getup,damp,auto_getup} (token; getup needs confirm_clear: true); POST /api/behaviour/stop without token;
+(token); POST /api/behaviour/{getup,damp,resume,release,auto_getup} (token; getup needs confirm_clear: true, release
+confirm_unsupervised: true; the panel has a Resume button, release is API only); POST /api/behaviour/stop without token;
 /api/behaviour/stop is the same full STOP as /api/stop (runtime first, then the supervisor in a finally; the forward is retried for
 3 s in the background and its result, last_stop, is shown next to the STOP answer and in the behaviour chip). No supervisor: the panel
 says so, nothing else changes.

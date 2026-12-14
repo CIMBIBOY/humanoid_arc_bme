@@ -220,6 +220,7 @@
       <label class="check"><input type="checkbox" id="bh-clear"> <span><b>The area is clear:</b> nobody and nothing within 2 m of the robot. (Expires after 15 s.)</span></label>
       <div class="row gap-top"><button class="btn primary" id="bh-getup" disabled title="Start the get-up plan for the landed pose (only from LYING or SETTLE)">Get up</button>
         <button class="btn stopbtn" id="bh-stop" title="Operator STOP: the robot STOP of this page, also to the supervisor (no token needed)">Stop</button>
+        <button class="btn" id="bh-resume" disabled title="After a Stop under SONIC (POLICY_HOLD): forward the runtime's commands to SONIC again">Resume</button>
         <button class="btn danger" id="bh-damp" title="The supervisor damps the motors: the robot goes limp">Damp</button></div>
       <label class="check"><input type="checkbox" id="bh-auto"> Automatic get-up after a fall (off by default: it skips the clear-area confirmation)</label>
       <div class="msg" id="bh-msg"></div>

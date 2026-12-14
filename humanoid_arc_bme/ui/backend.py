@@ -5,7 +5,7 @@ The page (static/) is served by the robot runtime's web server (onboard/runtime/
 holds no HTTP code, only what both answer the same way:
 
 - GET /api/capabilities: which panels the backend supports (`capabilities`), so robot-only and sim-only panels show only where they work.
-- /api/behaviour/{status,getup,stop,damp,auto_getup}: the behaviour supervisor (docs/behaviour_chain.md section 4) through
+- /api/behaviour/{status,getup,stop,damp,resume,release,auto_getup}: the behaviour supervisor (docs/behaviour_chain.md section 4) through
   `behaviour.client.BehaviourClient` (`BehaviourProxy`). A missing supervisor is an answer ({"available": false}), never an exception.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def capabilities(backend: str, drop=(), add=(), **info) -> dict:
 
 
 # ----------------------------------------------------------------------------------------------------------- behaviour supervisor proxy
-BEHAVIOUR_COMMANDS = ("getup", "stop", "damp", "auto_getup")
+BEHAVIOUR_COMMANDS = ("getup", "stop", "damp", "resume", "release", "auto_getup")
 LINK_ERRORS = ("supervisor not answering", "supervisor link", "bad reply", "no behaviour client", "no supervisor endpoint")   # no answer at all
 STOP_FORWARD_S = 3.0                       # the supervisor STOP forward retries this long (each try: one client timeout)
 
@@ -145,6 +145,10 @@ class BehaviourProxy:
             if type(body.get("value")) is not bool:
                 return 400, {"ok": False, "error": "auto_getup needs value: true or false"}
             fields["value"] = body["value"]
+        elif op == "release":
+            if body.get("confirm_unsupervised") is not True:
+                return 400, {"ok": False, "error": "release needs confirm_unsupervised: true (SONIC keeps running WITHOUT the supervisor)"}
+            fields["confirm_unsupervised"] = True
         r = self._request("stop" if op == "stop" else "cmd", op, **fields)
         self._cache = None                                        # the next status shows the effect
         if op == "stop":

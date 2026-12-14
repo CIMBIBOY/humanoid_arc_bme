@@ -128,6 +128,14 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
     def behaviour_damp() -> JSONResponse:
         return behaviour_answer("damp", {})
 
+    @app.post("/api/behaviour/resume", dependencies=[Depends(auth)])
+    def behaviour_resume() -> JSONResponse:
+        return behaviour_answer("resume", {})
+
+    @app.post("/api/behaviour/release", dependencies=[Depends(auth)])
+    def behaviour_release(body: dict = Body(default_factory=dict)) -> JSONResponse:   # the proxy checks confirm_unsupervised (400)
+        return behaviour_answer("release", body)
+
     @app.post("/api/behaviour/auto_getup", dependencies=[Depends(auth)])
     def behaviour_auto_getup(body: dict = Body(default_factory=dict)) -> JSONResponse:
         return behaviour_answer("auto_getup", body)

@@ -219,7 +219,7 @@ def test_guard_fire_stop_gate_and_command_same_tick_then_settle():
     assert sup.state == "FALL_REFLEX" and ns.sonic.stop_touched_t is not None
     first = [t for t, _ in ns.link.published[n_pub:]][0]
     assert first == ns.sonic.stop_touched_t               # the reflex command in the tick of the touch
-    assert sup.fire_info["sub_mode"] == "grab"
+    assert "sub-mode grab" in sup.last_event
     run(sup, ns, 0.7)
     assert ns.sonic.terminated == 1                        # stop-gated deploy terminated 0.6 s after the fire
     ns.link.quat = SUPINE.copy()

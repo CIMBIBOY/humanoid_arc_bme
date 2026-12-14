@@ -86,16 +86,17 @@ class FakeSonic:
         self.alive_ = False
         self.gate_touched_ = False
         self.stop_touched_t = None
-        self.flags: dict = {}
+        self.flags: dict = {}     # what the deploy's log says (read by FakeRunner.poll_deploy_log): loaded, error, stop_armed, handover_on
         self.k = 0
         self.terminated = 0
         self.stop_gate = True
         self.spawn_error = None
+        self.dir = "/nonexistent/fake_sonic"   # where prepare() puts the gate / log paths (a test with the real runner sets a tmp dir)
 
     def prepare(self):
         self.k += 1
         self.flags, self.gate_touched_, self.stop_touched_t = {}, False, None
-        return f"/tmp/gate{self.k}", f"/tmp/log{self.k}"
+        return f"{self.dir}/gate{self.k}", f"{self.dir}/log{self.k}"
 
     def spawn(self):
         if self.spawn_error:
@@ -111,9 +112,6 @@ class FakeSonic:
 
     def gate_touched(self):
         return self.gate_touched_
-
-    def scan_log(self):
-        return self.flags
 
     def env_check(self):
         return True, "env ok"
@@ -140,8 +138,8 @@ class FakeSonic:
 class FakeRunner:
     """Phases are set by the test; while in a publishing phase it publishes one command per tick through the link (like the runner)."""
 
-    def __init__(self, link):
-        self.link = link
+    def __init__(self, link, sonic=None):
+        self.link, self.sonic = link, sonic
         self.phase = "PRECHECK"
         self.events: list = []
         self.exit_code = 0
@@ -155,6 +153,32 @@ class FakeRunner:
         self.keys: list = []
         self.last_play = {"row": 9}
         self.log_path = None
+        self.exc_count = 0
+        self.upright = False
+        self.last_cmd = None
+        self.sonic_loaded = self.sonic_stop_armed = self.sonic_handover_on = False
+
+    def poll_deploy_log(self, t=None):
+        f = self.sonic.flags
+        self.sonic_loaded = "loaded" in f
+        self.sonic_stop_armed, self.sonic_handover_on = f.get("stop_armed", True), f.get("handover_on", True)
+
+    def deploy_failed(self):
+        e = self.sonic.flags.get("error")
+        return f"deploy exited: {e}" if e else None
+
+    def set_phase(self, t, ph, why=""):
+        self.phase = ph
+
+    def tick_guarded(self, t):
+        try:
+            self.tick(t)
+            self.exc_count = 0
+            return False
+        except Exception as e:  # noqa: BLE001
+            self.exc_count += 1
+            self.on_loop_exception(t, e)
+            return self.exc_count >= (G.GIVE_UP_TICKS_FROZEN if self.phase == "ESTOP_HOLD" else G.GIVE_UP_TICKS)
 
     def precheck(self, s, rate, foreign_since=0):
         return list(self.bad)
@@ -172,7 +196,8 @@ class FakeRunner:
         if self.raise_tick:
             raise RuntimeError("runner tick failed")
         if self.publishing():
-            self.link.publish(G.Cmd.damping() if self.phase == "DAMP" else G.Cmd(np.zeros(29), np.ones(29), np.ones(29)))
+            self.last_cmd = G.Cmd.damping() if self.phase == "DAMP" else G.Cmd(np.full(29, 0.05), np.ones(29), np.ones(29))
+            self.link.publish(self.last_cmd)
 
     def on_loop_exception(self, t, e):
         self.exceptions.append(repr(e))
@@ -238,6 +263,10 @@ class Plan:
     def __init__(self, name):
         self.name, self.traj = name, {"T": 100}
 
+    def layout(self):
+        import types
+        return types.SimpleNamespace(dt=0.02, safety=G.SafetyCfg())
+
 
 def make(cfg=None, chain_refusal=None, **over):
     """A supervisor wired to fakes. Returns (sup, ns) with ns.clock, .link, .sonic, .pub, .sub, .runners, .guards."""
@@ -247,7 +276,7 @@ def make(cfg=None, chain_refusal=None, **over):
     ns.gateway = SonicGateway(pub=ns.pub, sub=ns.sub)
 
     def mk_runner(plan, link, gate, slog, starter, n):
-        r = FakeRunner(link)
+        r = FakeRunner(link, ns.sonic)
         r.plan, r.starter = plan.name, starter
         ns.runners.append(r)
         return r
@@ -256,7 +285,7 @@ def make(cfg=None, chain_refusal=None, **over):
         g = FakeGuard()
         ns.guards.append(g)
         return g
-    c = SupervisorConfig(vendor_mode_check=False, **(cfg or {}))
+    c = SupervisorConfig(**{"vendor_mode_check": False, **(cfg or {})})
     plans = {"getup_back_i2w": Plan("getup_back_i2w"), "getup_front_f3w": Plan("getup_front_f3w")}
     sup = Supervisor(c, ns.link, ns.sonic, ns.gateway, plans, mk_guard, mk_runner, lambda tr: SS.SonicStarter(tr, clock=clock),
                      chain_refusal=chain_refusal, clock=clock, wall=lambda: 1.7e9 + clock.t, log=lambda m: None, **over)

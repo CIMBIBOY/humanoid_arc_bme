@@ -4,7 +4,8 @@ Contract: docs/behaviour_chain.md. Code: humanoid_arc_bme/behaviour/. Config: co
 Status: CPU-tested and run in Isaac (full chain over DDS with the patched sim deploy). NOT run on the robot yet.
 Isaac (2026-12-14, `SCRIPT=sup_chain.py run_instance.sh`, run sup_chain_r3): 3 back get-ups, 2 pushes (1.4 m/s), 2 guard fires, 0 writer
 overlaps, 0 SONIC commands after a stop gate. The run passed the sim-only `--overrun-factor 4` (busy shared PC; two earlier runs faulted
-`overrun_period` at the pinned 2.0), but its worst loop period was 43 ms, which the pinned layout also accepts.
+`overrun_period` at the pinned 2.0), but its worst loop period was 43 ms, which the pinned layout also accepts. That run predates the
+audit fixes (2026-12-15); see the end of this file for the rerun.
 
 ## Build once (separate deploy copy; only with the go of the robot owner)
 
@@ -46,11 +47,23 @@ Put it into `sonic.ld_library_path` once:
    (tens of seconds, nothing sent), then the plan, hand-over, SONIC. Walk / grab as before; the fall guard is armed throughout.
 6. After a fall: FALL_REFLEX, DAMP, SETTLE (pose shown). Supine / prone: Get up again. Side / other: roll the robot, then Get up.
 
-Stop: SONIC holds (POLICY_HOLD, runtime not forwarded). Damp: stop gate + damping (an upright robot drops). Ctrl-C on the supervisor:
-operator stop, then exit once nothing of ours writes; if SONIC owns the motors the deploy is LEFT RUNNING (stop it with its own 'O').
+Stop: SONIC holds (POLICY_HOLD: runtime not forwarded, IDLE planner stream); Resume forwards again. Damp: stop gate + damping (an
+upright robot drops). Ctrl-C / SIGTERM on the supervisor = operator stop, never an exit while we or SONIC write: with SONIC holding a
+standing robot it stays in POLICY_HOLD. To end the supervisor: support the robot (gantry / hands), Damp, wait for SETTLE; it then exits
+and terminates the deploy. Only `{"op":"release","confirm_unsupervised":true}` (token, API) exits with SONIC still balancing, unsupervised
+and without a fall guard (logged as a fault; stop that deploy with its own 'O'). SIGHUP (closed terminal / ssh) is ignored: run it in
+tmux. One supervisor per run folder (`<run_dir>/behaviour.lock`). A fatal fault (the runner's give-up tick counts) ends the loop with the
+runner's last words: lying = 1 s damping; upright = the last command frozen until 2 s of failure, then 1 s damping (it drops).
+`getup_layout_overrides` and `sonic.exclusive_host: false` are refused without `sim_loopback`.
 
 ## Open before the robot
 
 - Runtime deploy-identity check: every fall starts a NEW deploy process; the runtime's check needs its confirm_deploy_restarted.
 - Robot log 2026-12-15: HOLD_FOR_SONIC at +60 ms with `sent 0` at every swap; re-check with v4 before trusting the hand-over.
 - Dex3 hands: the supervisor does not command them (the guard's hand curl is off in the spec).
+
+## Isaac rerun after the audit fixes (2026-12-15, run sup_chain_r4, 1 cycle, `--overrun-factor 4`, host load ~60)
+
+2 back get-ups (deploy readiness lines seen, fall guard armed over the runner's HOLD_FOR_SONIC / GATE_OPEN without a false fire), 1 push,
+1 guard fire (capture-point, 0 SONIC rt/lowcmd after the stop gate, fire gap 0.0 s), landed supine, 0 hand-floor contacts, 2 writer
+switches, unsafe_writes 0, worst loop period 53 ms. Teardown: Damp -> SETTLE, then SIGTERM = stop and a clean exit (summary written).

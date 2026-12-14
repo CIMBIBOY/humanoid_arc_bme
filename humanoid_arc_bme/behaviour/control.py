@@ -36,20 +36,23 @@ class ControlServer:
         self.sock.setsockopt(zmq.LINGER, 0)
         self.sock.bind(endpoint)
         self.endpoint = endpoint
-        self.served = 0
 
     def poll(self, handler, limit: int = 20) -> int:
+        """Answer up to `limit` waiting requests; every request gets exactly one reply (REP), whatever it contains: a multipart
+        message, bad UTF-8 / JSON, JSON nested past the parser's recursion limit, a handler exception, an unserialisable reply."""
         n = 0
         while n < limit and self.sock.poll(0):
-            raw = self.sock.recv()
+            parts = self.sock.recv_multipart()
             try:
-                req = json.loads(raw.decode())
+                if len(parts) != 1:
+                    raise ValueError(f"{len(parts)} message parts (one JSON object expected)")
+                req = json.loads(parts[0].decode())
                 rep = handler(req) if isinstance(req, dict) else {"ok": False, "error": "request must be a JSON object"}
-            except ValueError as e:
-                rep = {"ok": False, "error": f"bad JSON: {e}"}
-            self.sock.send(json.dumps(rep, default=_jsonable).encode())
+                out = json.dumps(rep, default=_jsonable).encode()
+            except Exception as e:  # noqa: BLE001 - the loop's thread: nothing a client sends may end it
+                out = json.dumps({"ok": False, "error": f"bad request: {type(e).__name__}: {str(e)[:200]}"}).encode()
+            self.sock.send(out)
             n += 1
-        self.served += n
         return n
 
     def close(self) -> None:

@@ -1,0 +1,331 @@
+"""Regression tests of the 2026-12-15 supervisor audit (items 1-14), each failing on the audited code (integrate-20261215 0b74f7b)."""
+from __future__ import annotations
+
+import signal
+import socket
+import threading
+import time
+
+import numpy as np
+import zmq
+
+from fakes import SUPINE, UPRIGHT, make, run, to_lying, to_sonic
+from humanoid_arc_bme.behaviour import cli
+from humanoid_arc_bme.behaviour.client import SubModeReporter
+from humanoid_arc_bme.behaviour.control import ControlServer
+from humanoid_arc_bme.behaviour.standup_core import G
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def planner_msg():
+    from humanoid_arc_bme.onboard.runtime.groot_controller import build_planner_message
+    return build_planner_message(1, (1, 0, 0), (1, 0, 0), 0.5)
+
+
+def fire(sup, ns, done_after=None):
+    g = ns.guards[-1]
+    g.fire_at = ns.clock.t + 0.02
+    g.done_at = None if done_after is None else ns.clock.t + done_after
+    run(sup, ns, 0.06)
+    assert sup.state == "FALL_REFLEX", sup.status()
+    return g
+
+
+# ------------------------------------------------------------------ 1 exit semantics
+def test_1_signal_is_a_stop_and_never_exits_while_sonic_holds_a_standing_robot():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    sup.request_exit()
+    run(sup, ns, 1.0)
+    assert sup.state == "POLICY_HOLD" and sup.writer == "sonic" and not sup.safe_to_exit()
+    assert not sup.handle({"op": "release"})["ok"]                               # needs the explicit confirmation
+    assert sup.handle({"op": "release", "confirm_unsupervised": True})["ok"] and sup.safe_to_exit()
+    assert "UNSUPERVISED" in sup.faults[-1]
+
+
+def test_1_exit_after_a_damp_of_a_lying_robot_and_release_refused_when_idle():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    sup.request_exit()
+    sup.handle({"op": "damp"})
+    ns.link.quat = SUPINE.copy()
+    run(sup, ns, 3.0)
+    assert sup.state == "SETTLE" and sup.writer is None and sup.safe_to_exit()
+    assert not sup.handle({"op": "release", "confirm_unsupervised": True})["ok"]  # nothing to release
+
+
+def test_1_sighup_ignored_sigint_sigterm_counted():
+    old = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        c = {"n": 0}
+        cli.install_signals(c)
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        assert c["n"] == 2
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
+# ------------------------------------------------------------------ 2 control socket, last words
+def test_2_control_socket_answers_every_malformed_request():
+    ep = f"tcp://127.0.0.1:{free_port()}"
+    srv = ControlServer(ep)
+    ctx = zmq.Context.instance()
+
+    def ask(send, handler=lambda r: {"ok": True}):
+        c = ctx.socket(zmq.REQ)
+        c.setsockopt(zmq.LINGER, 0)
+        c.setsockopt(zmq.RCVTIMEO, 1000)
+        c.connect(ep)
+        send(c)
+        t0 = time.time()
+        while srv.poll(handler) == 0 and time.time() - t0 < 1:
+            time.sleep(0.005)
+        r = c.recv_json()
+        c.close(0)
+        return r
+    try:
+        assert "parts" in ask(lambda c: c.send_multipart([b'{"op":"status"}', b"x"]))["error"]
+        assert ask(lambda c: c.send(b"[" * 100000))["ok"] is False                  # RecursionError in the JSON parser
+        assert ask(lambda c: c.send(b"\xff\xfe"))["ok"] is False                     # not UTF-8
+        assert "ZeroDivisionError" in ask(lambda c: c.send(b'{"op":"status"}'), handler=lambda r: 1 / 0)["error"]
+        assert ask(lambda c: c.send(b'{"op":"status"}'), handler=lambda r: {"x": float("nan"), 1j: 1})["ok"] is False   # unserialisable
+        assert ask(lambda c: c.send(b'{"op":"status"}'))["ok"] is True               # still serving
+    finally:
+        srv.close()
+
+
+class _WordsLink:
+    def __init__(self):
+        self.pub = []
+
+    def publish(self, cmd):
+        self.pub.append(cmd)
+
+    def latest(self):
+        return None
+
+
+def test_2_last_words_follow_decide_estop_whenever_we_write():
+    sup, ns = make()
+    to_lying(sup, ns)
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    ns.sonic.flags["loaded"] = 1.0
+    run(sup, ns, 0.1)
+    assert sup.writer == "runner" and not sup.fatal                                # not fatal: the audited code sent nothing here
+    lk = _WordsLink()
+    assert cli.last_words(sup, lk, 0.02, sleep=lambda s: None) == "damp"
+    assert len(lk.pub) == int(round(G.QUIT_DAMP_S / 0.02)) and all(np.all(c.kp == 0) for c in lk.pub)
+    sup.lying, sup.last_cmd = False, G.Cmd(np.full(29, 0.2), np.full(29, 60.0), np.ones(29))  # upright: frozen first, then damping
+    lk = _WordsLink()
+    assert cli.last_words(sup, lk, 0.02, sleep=lambda s: None) == "hold"
+    n_hold = G.GIVE_UP_TICKS_FROZEN                                               # no failing tick behind us: the whole 2 s
+    assert all(np.all(c.kp == 60.0) for c in lk.pub[:n_hold]) and np.all(lk.pub[-1].kp == 0)
+    sup2, ns2 = make()
+    to_sonic(sup2, ns2)
+    lk = _WordsLink()
+    assert cli.last_words(sup2, lk, 0.02, sleep=lambda s: None) == "not the writer" and not lk.pub
+
+
+# ------------------------------------------------------------------ 3 POLICY_HOLD under SONIC, resume
+def test_3_stop_under_sonic_streams_idle_and_resume_forwards_again():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    run(sup, ns, 2.0)
+    assert sup.handle({"op": "stop"})["state"] == "POLICY_HOLD"
+    f0, n0 = ns.gateway.forwarded, len(ns.pub.sent)
+    for _ in range(50):
+        ns.sub.inbox.append(planner_msg())
+        run(sup, ns, 0.02)
+    assert ns.gateway.forwarded == f0 and len(ns.pub.sent) > n0                   # runtime not forwarded, IDLE stream instead
+    assert sup.handle({"op": "resume"})["state"] == "SONIC"
+    for _ in range(50):
+        ns.sub.inbox.append(planner_msg())
+        run(sup, ns, 0.02)
+    assert ns.gateway.forwarded > f0
+    assert not sup.handle({"op": "resume"})["ok"]                                  # only from POLICY_HOLD under SONIC
+
+
+# ------------------------------------------------------------------ 4 damp without the stop-gate patch
+def test_4_nogate_damp_keeps_sonic_the_writer_and_settles():
+    sup, ns = make({"fall_guard": False})
+    ns.sonic.stop_gate = False
+    to_sonic(sup, ns)
+    n = len(ns.link.published)
+    assert sup.handle({"op": "damp"})["state"] == "DAMP" and sup.writer == "sonic"
+    run(sup, ns, 1.2)
+    assert sup.exc_streak == 0 and not sup.fatal and sup.unsafe_writes == 0 and len(ns.link.published) == n
+    ns.link.quat = SUPINE.copy()
+    run(sup, ns, 2.5)
+    assert sup.state == "SETTLE" and sup.writer is None and ns.sonic.terminated
+
+
+# ------------------------------------------------------------------ 5 gate_failed
+def test_5_gate_failed_terminates_the_deploy_and_no_unsafe_writes():
+    sup, ns = make()
+    to_lying(sup, ns)
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    ns.sonic.flags["loaded"] = 1.0
+    run(sup, ns, 0.1)
+    r = ns.runners[-1]
+    r.phase = "GATE_OPEN"
+    ns.sonic.gate_touched_ = True
+    r.starter.gate_opened()
+    run(sup, ns, 0.1)
+    r.phase, r.gate_failed = "HOLD_FOR_SONIC", True
+    run(sup, ns, 0.1)
+    assert ns.sonic.terminated and ns.sonic.stop_touched_t is not None and not sup.sonic_may_write()
+    sup.handle({"op": "damp"})
+    r.phase = "DAMP"
+    run(sup, ns, 4.5)
+    assert sup.state == "SETTLE" and sup.unsafe_writes == 0
+
+
+def test_5_sonic_may_write_when_its_lowcmd_arrives_even_without_the_gate():
+    sup, ns = make()
+    to_lying(sup, ns)
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    assert not ns.sonic.gate_touched_ and not sup.sonic_may_write()
+    ns.link.sonic = (np.zeros(29), ns.clock.t)                                    # a deploy writing despite its gate
+    assert sup.sonic_may_write()
+
+
+# ------------------------------------------------------------------ 6 stop gate verification
+def test_6_handover_line_required_before_the_plan():
+    sup, ns = make()
+    to_lying(sup, ns)
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    ns.sonic.flags.update(loaded=1.0, handover_on=False)
+    run(sup, ns, 0.1)
+    assert sup.state == "LYING" and ns.runners[-1].started is None and "handover] v4 on" in sup.faults[-1]
+
+
+def test_6_sonic_ignoring_its_stop_gate_faults_and_we_stop_publishing():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    fire(sup, ns)
+    n0 = len(ns.link.published)
+    run(sup, ns, 0.2, each=lambda: setattr(ns.link, "sonic", (np.zeros(29), ns.clock.t)))
+    assert sup.state == "FAULT" and sup.writer is None and ns.sonic.terminated
+    n1 = len(ns.link.published)
+    assert n1 - n0 <= 4                                                           # stopped within the grace
+    run(sup, ns, 0.5, each=lambda: setattr(ns.link, "sonic", (np.zeros(29), ns.clock.t)))
+    assert len(ns.link.published) == n1
+
+
+# ------------------------------------------------------------------ 7 reflex end on an upright robot
+def test_7_reflex_timeout_upright_freezes_and_only_the_operator_damps():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    g = fire(sup, ns)
+    g.state, g.fire_at = "armed", 1e9                                             # handed back: not a fall; robot stays upright
+    run(sup, ns, 21.0)
+    assert sup.state == "POLICY_HOLD" and sup.writer == "guard"
+    assert np.all(ns.link.published[-1][1].kp == 50.0)                            # frozen reflex command, not damping
+    run(sup, ns, 5.0)
+    assert sup.state == "POLICY_HOLD" and np.all(ns.link.published[-1][1].kp == 50.0)
+    sup.handle({"op": "damp"})
+    assert sup.state == "DAMP" and np.all(ns.link.published[-1][1].kp == 0)
+
+
+# ------------------------------------------------------------------ 8 fall guard over a runner hold
+def test_8_guard_fires_while_the_runner_holds_a_standing_robot():
+    sup, ns = make()
+    to_lying(sup, ns)
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    ns.sonic.flags["loaded"] = 1.0
+    run(sup, ns, 0.1)
+    r = ns.runners[-1]
+    r.phase, r.upright = "HOLD_FOR_SONIC", True
+    ns.link.quat = UPRIGHT.copy()
+    run(sup, ns, 0.1)
+    g = ns.guards[-1]
+    assert sup.status()["fall_guard"] == "armed" and np.allclose(g.steps[-1][1], 0.05)   # q_cmd = the runner's last command
+    g.fire_at = ns.clock.t + 0.02
+    run(sup, ns, 0.06)
+    assert sup.state == "FALL_REFLEX" and sup.writer == "guard" and r.phase == "RELEASED" and sup.runner is None
+    assert np.all(ns.link.published[-1][1].kp == 50.0) and sup.unsafe_writes == 0 and ns.sonic.stop_touched_t is not None
+
+
+# ------------------------------------------------------------------ 9 sub-mode
+def test_9_sub_mode_resets_to_walk_at_every_getup():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    sup.handle({"op": "sub_mode", "value": "grab"})
+    fire(sup, ns, done_after=0.5)
+    ns.link.quat = SUPINE.copy()
+    run(sup, ns, 6.0)
+    assert sup.state == "SETTLE"
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"] and sup.sub_mode_req == "walk"
+
+
+def test_9_reporter_resends_its_value_periodically():
+    class C:
+        def __init__(self):
+            self.n = 0
+
+        def request(self, op, **f):
+            self.n += 1
+            return {"ok": True}
+    c = C()
+    rep = SubModeReporter(c, retry_s=0.01, resend_s=0.05)
+    rep.report(True)
+    time.sleep(0.4)
+    assert c.n >= 3                                                               # acknowledged, still re-sent (a restarted supervisor)
+
+
+# ------------------------------------------------------------------ 10 sim-only knobs
+def test_10_sim_only_knobs_need_sim_loopback():
+    assert cli.sim_only_refusal({"getup_layout_overrides": {"safety": {"overrun_factor": 4}}})
+    assert cli.sim_only_refusal({"sonic": {"exclusive_host": False}})
+    assert cli.sim_only_refusal({"sonic": {"exclusive_host": False}, "getup_layout_overrides": {"a": 1}, "sim_loopback": True}) is None
+    assert cli.sim_only_refusal({}) is None
+
+
+# ------------------------------------------------------------------ 11 numbers from the layout and the runner
+def test_11_layout_numbers_and_runner_give_up_counts():
+    sup, _ns = make()
+    sc = G.SafetyCfg()
+    assert (sup.dt, sup.stale_s, sup.lying_tilt_deg) == (0.02, sc.stale_s, sc.lying_tilt_deg)
+    assert not hasattr(sup, "fire_info") and not hasattr(ControlServer, "served")
+    assert sup.give_up_ticks() == G.GIVE_UP_TICKS
+
+
+# ------------------------------------------------------------------ 13 vendor mode release off the loop
+def test_13_vendor_release_never_blocks_the_control_socket():
+    sup, ns = make({"vendor_mode_check": True})
+    ns.link.vmode = "ai"
+    gate = threading.Event()
+
+    def slow_release():
+        gate.wait(5)
+        return False
+    ns.link.release_vendor_mode = slow_release
+    to_lying(sup, ns)
+    t0 = time.monotonic()
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    assert time.monotonic() - t0 < 0.2
+    ns.sonic.flags["loaded"] = 1.0
+    run(sup, ns, 0.2)
+    assert sup.getup_phase == "loading" and ns.runners[-1].started is None       # waits for the release
+    gate.set()
+    time.sleep(0.05)
+    run(sup, ns, 0.06)
+    assert sup.state == "LYING" and "did not release" in sup.faults[-1] and ns.sonic.terminated
+
+
+# ------------------------------------------------------------------ 14 single instance
+def test_14_single_instance_lock(tmp_path):
+    a = cli.acquire_lock(tmp_path)
+    assert a is not None and cli.acquire_lock(tmp_path) is None
+    a.close()
+    b = cli.acquire_lock(tmp_path)
+    assert b is not None
+    b.close()

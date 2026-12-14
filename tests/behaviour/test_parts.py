@@ -9,6 +9,7 @@ import socket
 import stat
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -173,9 +174,9 @@ def test_sonic_process_spawn_env_log_terminate(tmp_path):
     gate, log = sp.prepare()
     sp.spawn()
     t0 = time.time()
-    while not sp.scan_log().get("loaded") and time.time() - t0 < 3:
+    while "[start-gate] loaded" not in Path(log).read_text() and time.time() - t0 < 3:
         time.sleep(0.02)
-    assert sp.flags.get("loaded") and sp.alive() and sp.gate_state() == "waiting"
+    assert "[start-gate] loaded" in Path(log).read_text() and sp.alive() and sp.gate_state() == "waiting"
     env = dict(ln.split("=", 1) for ln in (d / "target/release/env.txt").read_text().split())
     assert env["SONIC_START_GATE_FILE"] == gate and env["SONIC_HANDOVER_HOLD"] == "1" and env["SONIC_STANDING_START_RAMP_S"] == "0.5"
     assert env["SONIC_STOP_GATE_FILE"] == sp.stop_file and env["SONIC_HANDOVER_FADE_S"] == "1.0"
@@ -249,6 +250,26 @@ def test_guard_factory_real_fallguard():
 
 
 # ------------------------------------------------------------------ the real runner under the supervisor
+DEPLOY_READY = ("[standing-start] config: SONIC_START_GATE_FILE=/g SONIC_STANDING_START_RAMP_S=0.5 SONIC_START_GATE_TIMEOUT_S=(unset)\n"
+                "[standing-start] mode: standing start, INIT ramp 0.500000 s, gated\n[stop-gate] armed: /s\n[handover] v4 on\n"
+                "[start-gate] loaded; NO rt/lowcmd until /g is touched AFTER this line\n")
+
+
+def test_real_runner_refuses_a_deploy_without_the_stop_gate_line(tmp_path):
+    """Audit 6: the deploy loaded but never printed '[stop-gate] armed' -> the plan does not start, the get-up is aborted (nothing sent)."""
+    sup, ns = make()
+    plans = P.load_all()
+    sup.plans, sup.make_runner = plans, runner_factory(tmp_path, verbose=False)
+    ns.link.q = np.asarray(plans["getup_back_i2w"].traj["q_ref"][0], float)
+    ns.sonic.dir = str(tmp_path)
+    to_lying(sup, ns)
+    assert sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    (tmp_path / "log1").write_text(DEPLOY_READY.replace("[stop-gate] armed: /s\n", ""))
+    run(sup, ns, 0.3)
+    assert sup.state == "LYING" and not ns.link.published and ns.sonic.terminated
+    assert "stop-gate] armed" in sup.faults[-1]
+
+
 def test_real_runner_exception_on_lying_robot_damps(tmp_path):
     """The robot code (ScriptedRunner, back plan) driven by the supervisor's tick on a fake link: RAMP publishes; an exception in the
     loop while the robot lies -> the runner's own exception path sends damping (kp 0, kd 8)."""
@@ -257,10 +278,11 @@ def test_real_runner_exception_on_lying_robot_damps(tmp_path):
     sup.plans = plans
     sup.make_runner = runner_factory(tmp_path, verbose=False)
     ns.link.q = np.asarray(plans["getup_back_i2w"].traj["q_ref"][0], float)
+    ns.sonic.dir = str(tmp_path)
     to_lying(sup, ns)
     rep = sup.handle({"op": "getup", "confirm_clear": True})
     assert rep["ok"], rep
-    ns.sonic.flags["loaded"] = 1.0
+    (tmp_path / "log1").write_text(DEPLOY_READY)          # read by the runner's own deploy-log reader
     run(sup, ns, 0.3)
     assert sup.runner.phase == "RAMP" and sup.writer == "runner" and ns.link.published
     ns.link.raise_latest = True

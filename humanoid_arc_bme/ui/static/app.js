@@ -796,6 +796,9 @@ function renderBehaviour(b) {
   $("bh-prog").style.width = up && typeof b.plan_progress === "number" ? clampv(b.plan_progress, 0, 1) * 100 + "%" : "0";
   $("bh-getup").disabled = !(up && $("bh-clear").checked && ["LYING", "SETTLE"].includes(b.state));
   $("bh-getup").title = !up ? "no supervisor" : !["LYING", "SETTLE"].includes(b.state) ? `only from LYING or SETTLE (now ${b.state})` : !$("bh-clear").checked ? "confirm first that the area is clear (2 m)" : "start the get-up plan";
+  const held = up && b.state === "POLICY_HOLD" && so.running && b.sub_mode !== null && b.sub_mode !== undefined;   // held by SONIC
+  $("bh-resume").disabled = !held;
+  $("bh-resume").title = held ? "forward the runtime's commands to SONIC again" : "only in POLICY_HOLD under SONIC (after a Stop)";
   $("bh-damp").disabled = !up; $("bh-auto").disabled = !up || autoBusy;
   if (up && !autoBusy && document.activeElement !== $("bh-auto")) $("bh-auto").checked = !!b.auto_getup;
   const ul = $("bh-events"); ul.innerHTML = "";
@@ -813,6 +816,11 @@ $("bh-getup").onclick = async () => {
   pollBehaviourNow();
 };
 $("bh-stop").onclick = () => { $("bh-msg").className = "msg"; $("bh-msg").textContent = "STOP sent (robot + supervisor)…"; stop(); };   // the page's full STOP
+$("bh-resume").onclick = async () => {
+  const r = await API.behaviour("resume"), m = $("bh-msg");
+  m.className = r.ok ? "msg" : "msg bad"; m.textContent = r.ok ? "Resumed: the runtime's commands go to SONIC again." : "Resume refused: " + reason(r);
+  pollBehaviourNow();
+};
 $("bh-damp").onclick = async () => {
   if (!(await ask("Damp through the supervisor: the motors go limp and the robot falls unless it is supported. Send?"))) return;
   const r = await API.behaviour("damp"), m = $("bh-msg");
