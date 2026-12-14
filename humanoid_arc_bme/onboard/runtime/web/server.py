@@ -12,7 +12,8 @@ Security model:
   browser never sends to the server.
 - Exception: POST /api/stop works WITHOUT the token. Anyone who can reach the page can stop the robot; nobody without
   the token can move it. It also forwards an operator STOP to the behaviour supervisor (queued, the answer does not wait for it).
-  POST /api/behaviour/stop (the supervisor alone) needs no token either; the other /api/behaviour/* calls do.
+  The forward is retried in the background for a few seconds; its result is in /api/behaviour/status (last_stop). POST
+  /api/behaviour/stop is the same STOP (same handler, no token, exempt from the limits); the other /api/behaviour/* calls need the token.
 - While armed, only the client id that armed may send heartbeats (others can only STOP).
 - UI-07: at most MAX_CONCURRENT requests are handled at once and each client IP at most RATE_PER_S requests per second
   (failed-auth requests AUTH_FAIL_PER_S); beyond that 503 / 429. STOP is exempt from both. status/plots never take the
@@ -39,6 +40,7 @@ from humanoid_arc_bme.ui.backend import PAGE_FILES, STATIC, BehaviourProxy, capa
 from ..costmap2d import costmap
 
 STATIC_FILES = {"/": "index.html", **{"/" + name: name for name in PAGE_FILES}}
+STOP_PATHS = ("/api/stop", "/api/behaviour/stop")   # the behaviour panel's Stop is the same STOP (runtime + supervisor), with its exemptions
 MAX_BODY = 16 * 1024
 MAX_CONCURRENT = 8  # request threads handled at once (STOP exempt)
 SAFETY_SLOTS = 4    # extra slots only for /api/heartbeat: a slow poll (map, plots, resources) must never make the deadman heartbeat 503
@@ -125,20 +127,19 @@ class WebApp:
 
     def handle(self, method: str, path: str, query: dict, headers, body: bytes, client_ip: str = "?") -> tuple[int, str, bytes]:
         """Returns (status, content type, body)."""
-        if method == "POST" and path == "/api/stop":  # deliberately without the token, before any limit
-            confirmed = self.rt.stop("ui" if self.authorized(headers, {}) else f"ui_noauth:{client_ip}")
-            self.behaviour.stop_async()                   # after the runtime STOP, never in its way: queued, not awaited
+        if method == "POST" and path in STOP_PATHS:  # deliberately without the token, before any limit; both are the same full STOP
+            try:
+                confirmed = self.rt.stop("ui" if self.authorized(headers, {}) else f"ui_noauth:{client_ip}")
+            finally:                                      # after the runtime STOP, never in its way (queued, not awaited), never lost
+                seq = self.behaviour.stop_async()
             st = self.rt.sup.state
             return self._json({"ok": True, "confirmed": bool(confirmed) and st != "armed", "state": st,
-                               "stop_latched": self.rt.sup.stop_latched, "behaviour": "forwarded"})
+                               "stop_latched": self.rt.sup.stop_latched, "behaviour": "forwarded", "behaviour_seq": seq})
         if self._over(self._rate, client_ip, RATE_PER_S):
             return 429, "application/json", b'{"error": "rate limit"}'
         if method == "GET" and path in STATIC_FILES:
             name = STATIC_FILES[path]
             return 200, PAGE_FILES[name], (STATIC / name).read_bytes()
-        if method == "POST" and path == "/api/behaviour/stop":  # the supervisor's STOP: without the token, like every STOP
-            code, r = self.behaviour.command("stop")
-            return self._json(r, code)
         if not path.startswith("/api/"):
             return 404, "text/plain", b"not found"
         if path == "/api/ping":
@@ -349,7 +350,7 @@ class WebApp:
                     return self._send(400, "text/plain", b"bad length")
                 if n > MAX_BODY or n < 0:
                     return self._send(413, "text/plain", b"too large")
-                is_stop = method == "POST" and u.path == "/api/stop"
+                is_stop = method == "POST" and u.path in STOP_PATHS
                 sem = app._hb_busy if (method == "POST" and u.path == "/api/heartbeat") else app._busy
                 got = sem.acquire(blocking=False)
                 if not got and not is_stop:

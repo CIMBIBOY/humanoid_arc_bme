@@ -368,17 +368,17 @@ export function start(G) {
     if (st.path && st.path.length && ["PLANNED", "RUNNING"].includes(st.state)) setLine(gpathLine, st.path, 0.035); else if (!NAV.plan) setLine(gpathLine, [], 0.035);
     $("navstate").textContent = st.state === "RUNNING" ? `${st.state} · leg ${st.leg}/${st.legs} · replans ${st.replans}/${(st.limits || {}).max_replans}` : (st.state || "");
     if (st.state === "RUNNING") NAV.seenRunning = true;
-    if (["SUCCEEDED", "FAILED", "STOPPED"].includes(st.state)) { if (NAV.seenRunning || NAV.run) { NAV.seenRunning = false; navEnd(st); navBar(`${st.state}${st.reason ? ": " + esc(st.reason) : ""}`, false); NAV.plan = null; setTimeout(() => { if (!NAV.run && !NAV.plan) navBar("", false); }, 8000); } }
+    if (["SUCCEEDED", "FAILED", "STOPPED"].includes(st.state)) { if (NAV.seenRunning || NAV.run) { NAV.seenRunning = false; navEnd(st); navBar(`${esc(st.state)}${st.reason ? ": " + esc(st.reason) : ""}`, false); NAV.plan = null; setTimeout(() => { if (!NAV.run && !NAV.plan) navBar("", false); }, 8000); } }
   }
   setInterval(single(navPoll), 500);
   $("navcancel").onclick = async () => { NAV.plan = null; NAV.run = false; $("latch").checked = false; await api("/nav/cancel", {}); navBar("", false); };
   $("navgo").onclick = async () => {
     if (!NAV.plan) return; const p = NAV.plan;
-    if (!(G.S && G.S.armed)) { const a = await G.api("/api/arm", {}); if (!(a.j && a.j.ok)) { toast("Not armed: " + ((a.j && (a.j.reason || a.j.error)) || "no answer"), 4500); return; } }
+    const err = await G.armForTask(); if (err) { toast("Not armed: " + err, 4500); return; }
     G.mode = "ros";                                                                                                   // the gateway path: the executor Route, not the runtime follower
     const c = await api("/nav/confirm", { id: p.id, accept_relaxations: (p.relaxations || []).length > 0 }, 5000);
-    if (c.j && c.j.started) { NAV.run = true; NAV.plan = null; $("latch").checked = true; navBar("Running on its own. STOP, Esc or Space stop it.", false);
-      $("armmsg").className = "msg"; $("armmsg").textContent = "Running to the goal on its own (map route). STOP, Esc or Space stop it."; }
+    if (c.j && c.j.started) { NAV.run = true; NAV.plan = null; navBar("Running on its own. STOP, Esc or Space stop it.", false);
+      G.startAutoRun("Running to the goal on its own (map route).", false); }
     else { toast("Not started: " + ((c.j && (c.j.reason || c.j.detail)) || "no answer"), 5000); }
   };
   function navTarget() {                                                                                           // the clicked point: our trav tiles first (gives the floor height), else the floor plane
@@ -401,9 +401,9 @@ export function start(G) {
     const r = await api("/nav/goal", { x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3) }, 6000), j = r.j;
     if (!j || !j.accepted) { NAV.plan = null; navBar(""); toast("Goal refused: " + ((j && (j.reason || j.detail)) || "no answer"), 5000); return; }
     NAV.plan = j; setLine(gpathLine, j.path, 0.035);
-    navBar(`Route ${j.length_m.toFixed(1)} m, ${j.legs} legs · goal tolerance ${j.goal_tolerance_m} m · <b>${Math.round(j.unseen_frac * 100)} %</b> of it over floor the robot never saw`
+    navBar(`Route ${j.length_m.toFixed(1)} m, ${esc(j.legs)} legs · goal tolerance ${esc(j.goal_tolerance_m)} m · <b>${Math.round(j.unseen_frac * 100)} %</b> of it over floor the robot never saw`
       + (j.relaxations.length ? "<br>" + j.relaxations.map(esc).join("<br>") + "<br>Pressing Go accepts this." : "")
-      + `<br>Up to ${j.limits.max_replans} automatic re-plans toward this same goal, at most ${j.limits.distance_cap_m} m walked and ${j.limits.deadline_s} s, all under this one Go.`, true);
+      + `<br>Up to ${esc(j.limits.max_replans)} automatic re-plans toward this same goal, at most ${esc(j.limits.distance_cap_m)} m walked and ${esc(j.limits.deadline_s)} s, all under this one Go.`, true);
   });
 
   loadGeometry();

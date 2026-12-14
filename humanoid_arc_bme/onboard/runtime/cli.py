@@ -401,7 +401,14 @@ def build_operator(args, clock=time.monotonic):
         rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock, tilt_fn=None if getattr(rt, "leveler", None) else _map_tilt(rt))      # the lidar guard levels the scan itself
     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
     host = resolve_bind(args)
-    app = WebApp(rt, token, host=host, port=args.port if args.port is not None else int(rcfg.get("web_port", 8080)))
+    from humanoid_arc_bme.behaviour.endpoint import resolve
+    from humanoid_arc_bme.ui.backend import BehaviourProxy
+
+    sup_ep, sup_err = resolve()                 # config/behaviour.yaml control_endpoint: the supervisor's own file, one source
+    print(f"behaviour supervisor: {sup_ep}" if sup_ep else f"behaviour panel OFF ({sup_err}); STOP and the rest of the page work",
+          file=sys.stderr, flush=True)        # stderr: stdout's first line is machine-read by launchers (tests/onboard/ui_latency_probe.py)
+    app = WebApp(rt, token, host=host, port=args.port if args.port is not None else int(rcfg.get("web_port", 8080)),
+                 behaviour=BehaviourProxy(sup_ep, error=sup_err))
     return rt, app, token
 
 

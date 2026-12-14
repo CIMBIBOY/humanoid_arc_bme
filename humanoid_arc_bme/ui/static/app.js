@@ -80,13 +80,6 @@ const API = {
   clearMemory: () => (ROBOT ? api("/api/obstacle/clear_memory", { confirm: "CLEAR MEMORY" }, 4000) : api("/api/clear_memory", {}, 4000)),
   camera: (name) => (ROBOT ? `/api/camera/${encodeURIComponent(name)}.png` : `/api/img/${encodeURIComponent(name)}.jpg`),
   behaviour: (op, body) => (op === "status" ? api("/api/behaviour/status", undefined, 1500) : api("/api/behaviour/" + op, body || {}, 2500)),
-  behaviourStop: async () => {             // no token needed (sent when present, for the log)
-    try {
-      const r = await fetch("/api/behaviour/stop", { method: "POST", headers: token ? { "Authorization": "Bearer " + token, "X-Client": clientId } : {} });
-      let j = null; try { j = await r.json(); } catch (e) { /* ignore */ }
-      return { ok: r.ok, status: r.status, j };
-    } catch (e) { return { ok: false, status: 0, j: null }; }
-  },
 };
 
 // =================================================================== in-page confirmation (never window.confirm: it freezes the heartbeat)
@@ -123,7 +116,7 @@ async function stop() {
       if (r.ok && j && j.confirmed) {
         clearTimeout(warn); autoRun = null;
         msg.textContent = ROBOT ? "STOP CONFIRMED (" + j.state + ", latched)" : "STOP confirmed. Arm to run again."; msg.className = "msg stopok";
-        setTimeout(pollBehaviourNow, 300);
+        watchSupStop(seq, j.behaviour_seq, msg.textContent);
         return;
       }
     } catch (e) { /* retry */ } finally { clearTimeout(t); }
@@ -132,6 +125,23 @@ async function stop() {
   if (seq === stopSeq) { msg.textContent = "STOP NOT CONFIRMED: use the remote"; msg.className = "msg stopfail"; }
 }
 $("stop").onclick = stop;
+// the server forwards every STOP to the behaviour supervisor (retried for a few seconds); its result is shown next to the STOP answer
+let supStop = null;            // {text, cls, at}: the last forward's result, shown in the behaviour chip for a while
+async function watchSupStop(seq, bseq, base) {
+  if (!bseq || !token || !has("behaviour")) return;
+  for (const t0 = Date.now(); Date.now() - t0 < 6000;) {
+    await sleep(300);
+    const r = await API.behaviour("status"), ls = r.j && r.j.last_stop;
+    if (!(ls && ls.seq >= bseq && ls.result !== "pending")) continue;
+    const text = ls.result === "stopped" ? "supervisor: stopped" : ls.result === "refused" ? "supervisor answered: " + ((ls.reply && ls.reply.error) || "refused")
+      : "supervisor NOT reached";
+    supStop = { text, cls: ls.result === "not reached" ? "bad" : ls.result === "stopped" ? "ok" : "warn", at: Date.now() };
+    if (seq === stopSeq && $("armmsg").className === "msg stopok") $("armmsg").textContent = base + " · " + text;
+    $("bh-msg").className = ls.result === "stopped" ? "msg stopok" : "msg bad"; $("bh-msg").textContent = "STOP sent; " + text + ".";
+    BH = r.j; renderBehaviour(BH);
+    return;
+  }
+}
 
 // =================================================================== inputs: keys, analog pad (robot page), button pad (sim page), HOLD
 const keys = new Set(), DRIVE_KEYS = ["w", "s", "a", "d", "q", "e"];
@@ -142,11 +152,12 @@ let mode = "ros";          // heartbeat mode: robot = the Drive tab (teleop | cu
 const isTyping = () => {
   const ae = document.activeElement;
   if (!ae) return false;
-  return ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || (ae.tagName === "INPUT" && !["checkbox", "range", "button"].includes(ae.type));
+  return ae.tagName === "TEXTAREA" || (ae.tagName === "INPUT" && !["checkbox", "range", "button"].includes(ae.type));
 };
 document.addEventListener("keydown", (e) => {
   const typing = isTyping();
   if (e.key === "Escape" || (!typing && (e.code === "Space" || e.key === "r" || e.key === "R"))) { e.preventDefault(); stop(); return; }
+  if (document.activeElement && document.activeElement.tagName === "SELECT") return;     // its own arrows / letters, not driving
   if (typing || askOpen) return;
   const k = e.key.toLowerCase();
   keys.add(k);
@@ -159,6 +170,7 @@ function releaseAll() {
   document.querySelectorAll("#keypad button.on").forEach((b) => b.classList.remove("on"));
 }
 window.addEventListener("blur", releaseAll);
+document.addEventListener("change", (e) => { if (e.target.tagName === "SELECT") e.target.blur(); });   // back to the keys at once
 window.addEventListener("pagehide", releaseAll);
 document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); });
 
@@ -334,14 +346,20 @@ $("clrmem").onclick = () => clearMemory($("mapmsg"));
 // A goal or a path in the simulator is a task, not driving: once accepted the robot arms (if needed) and runs on its own until the
 // navigation ends. STOP, Esc and Space still stop it at once (stop() clears the latch).
 let autoRun = null;
+async function armForTask() {                  // "" when armed (arms if needed), else why not
+  if (S && S.armed) return "";
+  const r = await API.arm();
+  return r.j && r.j.ok ? "" : reason(r);
+}
+function startAutoRun(text, track = true) {    // track: endAutoRun ends it with the navigation (the map route ends itself: track = false)
+  $("armmsg").className = "msg"; $("armmsg").textContent = text + " STOP, Esc or Space stop it.";
+  $("latch").checked = true; autoRun = track ? { t0: Date.now() } : null;
+}
 async function runToGoal() {
-  const m = $("armmsg");
-  if (!(S && S.armed)) {
-    const r = await API.arm();
-    if (!(r.j && r.j.ok)) { m.className = "msg bad"; m.textContent = "Goal sent, but the robot is not armed: " + reason(r) + ". Fix that, then Arm."; return false; }
-  }
-  m.className = "msg"; m.textContent = "Running to the goal on its own. STOP, Esc or Space stop it.";
-  $("latch").checked = true; autoRun = { t0: Date.now() }; return true;
+  const err = await armForTask();
+  if (err) { $("armmsg").className = "msg bad"; $("armmsg").textContent = "Goal sent, but the robot is not armed: " + err + ". Fix that, then Arm."; return false; }
+  startAutoRun("Running to the goal on its own.");
+  return true;
 }
 function endAutoRun(s) {                       // the navigation has finished: back to hold-to-run
   if (!autoRun || Date.now() - autoRun.t0 < 2500) return;
@@ -457,7 +475,7 @@ async function toggleDoor(id, open) {
 function renderSee(s) {
   const d = s.detections || {};
   $("detlist").textContent = "Detected: " + ((d.d435 || []).map((x) => `${x.label} ${Math.round(x.confidence * 100)}%`).join(", ") || "nothing");
-  const rows = s.scene.map((o) => `<tr><td>${esc(o.label)}</td><td>${esc(o.color)}</td><td class="num">${o.range_m} m</td><td class="num">${o.x}, ${o.y}, ${o.z}</td></tr>`).join("");
+  const rows = s.scene.map((o) => `<tr><td>${esc(o.label)}</td><td>${esc(o.color)}</td><td class="num">${esc(o.range_m)} m</td><td class="num">${esc(o.x)}, ${esc(o.y)}, ${esc(o.z)}</td></tr>`).join("");
   $("scenelist").innerHTML = rows ? `<table><tr><th>Object</th><th>Colour</th><th>Range</th><th>Body x, y, z</th></tr>${rows}</table>` : "No objects in memory.";
 }
 
@@ -761,7 +779,8 @@ function renderBehaviour(b) {
   $("bh-down").hidden = up;
   $("bh-down").textContent = up ? "" : `No behaviour supervisor answers (${b.error || "unknown"}). Get up, the supervisor's Damp and auto get-up are unavailable; STOP and everything else on this page work as before.`;
   $("bh-src").textContent = b.endpoint || (CAPS && CAPS.behaviour_endpoint) || "";
-  chip("c-beh", up ? `${b.state}${b.sub_mode ? " · " + b.sub_mode : ""}` : "no supervisor", up ? BH_CLASS[b.state] || "" : "");
+  const ss = supStop && Date.now() - supStop.at < 20000 ? supStop : null;        // a STOP's forward result stays in the chip for 20 s
+  chip("c-beh", (up ? `${b.state}${b.sub_mode ? " · " + b.sub_mode : ""}` : "no supervisor") + (ss ? " · " + ss.text : ""), ss ? ss.cls : up ? BH_CLASS[b.state] || "" : "");
   const so = b.sonic || {};
   kv($("bh-kv"), up ? [
     ["State", `<b class="${{ ok: "cg", warn: "cw", bad: "cb" }[BH_CLASS[b.state]] || ""}">${esc(b.state)}</b>`],
@@ -773,7 +792,7 @@ function renderBehaviour(b) {
     ["Auto get-up", b.auto_getup ? "<b class='cw'>on</b>" : "off"],
     ["Last event", esc(b.last_event || "–")],
     ["Faults", b.faults && b.faults.length ? `<span class="cb">${esc(b.faults.join(", "))}</span>` : "none"],
-  ] : [["Endpoint", esc(b.endpoint || (CAPS && CAPS.behaviour_endpoint) || "–")], ["Last STOP to it", b.last_stop ? esc(JSON.stringify(b.last_stop.reply)) : "–"]]);
+  ] : [["Endpoint", esc(b.endpoint || (CAPS && CAPS.behaviour_endpoint) || "–")], ["Last STOP to it", b.last_stop ? esc(b.last_stop.result + (b.last_stop.reply && b.last_stop.reply.error ? ": " + b.last_stop.reply.error : "")) : "–"]]);
   $("bh-prog").style.width = up && typeof b.plan_progress === "number" ? clampv(b.plan_progress, 0, 1) * 100 + "%" : "0";
   $("bh-getup").disabled = !(up && $("bh-clear").checked && ["LYING", "SETTLE"].includes(b.state));
   $("bh-getup").title = !up ? "no supervisor" : !["LYING", "SETTLE"].includes(b.state) ? `only from LYING or SETTLE (now ${b.state})` : !$("bh-clear").checked ? "confirm first that the area is clear (2 m)" : "start the get-up plan";
@@ -793,13 +812,7 @@ $("bh-getup").onclick = async () => {
   m.textContent = r.ok ? "Get up started" + (r.j && r.j.plan ? ": " + r.j.plan : "") + ". STOP stops it." : "Get up refused: " + reason(r);
   pollBehaviourNow();
 };
-$("bh-stop").onclick = async () => {
-  stop();                                                            // the page's STOP: runtime + supervisor (forwarded by the server)
-  const r = await API.behaviourStop(), m = $("bh-msg");
-  m.className = r.ok ? "msg stopok" : "msg bad";
-  m.textContent = r.ok ? "Supervisor STOP confirmed: " + ((r.j && (r.j.state || r.j.result)) || "ok") : "Supervisor STOP: " + reason(r) + " (the robot STOP was sent too)";
-  pollBehaviourNow();
-};
+$("bh-stop").onclick = () => { $("bh-msg").className = "msg"; $("bh-msg").textContent = "STOP sent (robot + supervisor)…"; stop(); };   // the page's full STOP
 $("bh-damp").onclick = async () => {
   if (!(await ask("Damp through the supervisor: the motors go limp and the robot falls unless it is supported. Send?"))) return;
   const r = await API.behaviour("damp"), m = $("bh-msg");
@@ -820,8 +833,8 @@ $("bh-auto").onchange = async () => {
 // =================================================================== start
 let V = null, M = null;        // the sim's 3D view module, the robot's map module (loaded on demand)
 const G = {                    // what view3d.js and map2d.js use from this page
-  $, api, bin, toast, esc, fmt, single, has, ask, runToGoal, toggleDoor, setDriveMode, clearMemory,
-  get S() { return S; }, get plan() { return plan; }, get status() { return status; }, get token() { return token; }, get pane() { return pane; },
+  $, api, bin, toast, esc, single, has, ask, runToGoal, armForTask, startAutoRun, toggleDoor, setDriveMode,
+  get S() { return S; }, get plan() { return plan; }, get status() { return status; }, get token() { return token; },
   get mode() { return mode; }, set mode(v) { mode = v; },
 };
 async function loadPlan() {

@@ -11,7 +11,7 @@
 [hidden]{display:none!important}
 body.nocaps [data-cap],.capoff{display:none!important}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-rows:56px 1fr;overflow:hidden;-webkit-font-smoothing:antialiased}
+body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-rows:56px 1fr;grid-template-columns:minmax(0,1fr);overflow:hidden;-webkit-font-smoothing:antialiased}
 button,select,input,textarea{font:inherit;color:inherit}
 .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .cw{color:var(--warn)} .cb{color:var(--bad)} .cg{color:var(--ok)}
@@ -19,8 +19,8 @@ button,select,input,textarea{font:inherit;color:inherit}
 .gap-top{margin-top:10px}
 
 /* ---------- top bar */
-header{display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--panel)}
-.brand{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+header{display:flex;align-items:center;gap:14px;padding:0 16px;min-width:0;overflow:hidden;border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;flex-direction:column;line-height:1.15;min-width:0;flex:0 1 auto}
 .brand b{font-size:15px;font-weight:600;letter-spacing:.01em}
 .brand span{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
 .chips{display:flex;gap:8px;flex-wrap:nowrap;overflow:hidden;min-width:0;flex:1}
@@ -31,12 +31,12 @@ header{display:flex;align-items:center;gap:14px;padding:0 16px;border-bottom:1px
 .chip.bad{color:#ffc4c6;border-color:#5a2226}.chip.bad i{background:var(--bad)}
 .chip.armed{color:#ffc4c6;border-color:var(--bad);animation:pulse 1s infinite}.chip.armed i{background:var(--bad)}
 @keyframes pulse{50%{opacity:.65}}
-#stop{margin-left:auto;flex:none;background:var(--bad);color:#fff;border:0;border-radius:9px;padding:10px 26px;font-weight:700;font-size:15px;letter-spacing:.06em;cursor:pointer;box-shadow:0 0 0 3px #f2555a33}
+#stop{margin-left:auto;flex:none;position:relative;z-index:5;background:var(--bad);color:#fff;border:0;border-radius:9px;padding:10px 26px;font-weight:700;font-size:15px;letter-spacing:.06em;cursor:pointer;box-shadow:0 0 0 3px #f2555a33}
 body.robot #stop{padding:11px 34px;font-size:18px;font-weight:900;box-shadow:0 0 0 3px #ff6a6a66}
 #stop:hover{filter:brightness(1.08)}#stop:active{filter:brightness(.9)}
 
 /* ---------- layout */
-main{display:grid;grid-template-columns:1fr 392px;min-height:0}
+main{display:grid;grid-template-columns:minmax(0,1fr) 392px;min-height:0;min-width:0}
 #stage{position:relative;min-width:0;min-height:0;background:#1b2027;overflow:hidden}
 #gl{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
 #mapcv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair;touch-action:none;background:#0f1317}
@@ -195,7 +195,7 @@ canvas#plotv,canvas#plots{width:100%;height:auto;display:block;margin-bottom:6px
 
 @media (max-width:980px){
   body{overflow:auto;grid-template-rows:auto auto}
-  header{flex-wrap:wrap;padding:10px 16px;gap:10px}
+  header{flex-wrap:wrap;padding:10px 16px;gap:10px;position:sticky;top:0;z-index:20}   /* STOP stays on screen while the page scrolls */
   .chips{order:3;flex-basis:100%;flex-wrap:wrap}
   main{grid-template-columns:1fr;grid-template-rows:62vh auto}
   aside{border-left:0;border-top:1px solid var(--line)}

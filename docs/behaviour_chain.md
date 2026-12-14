@@ -62,7 +62,7 @@ The sim backend (Isaac UI server) serves the same /api/behaviour/* from the sim 
 
 ## 5. Shared UI
 
-Base: our sim UI page (humanoid_arc_bme/isaac/ui/static/index.html: 3D view, typed commands with the vocabulary/grammar, detector, confirm
+Base: our sim UI page (was humanoid_arc_bme/isaac/ui/static/index.html, now humanoid_arc_bme/ui/static/: 3D view, typed commands with the vocabulary/grammar, detector, confirm
 flow). Added from Dávid's robot UI: camera, lidar 3D, costmap, walk / goto / waypoints, joystick drive, damp, release to vendor, resources,
 plots, logs, events, preflight, clear map / clear obstacle memory, Bring me the cup / What do you see. New: behaviour panel (state, pose,
 plan + progress, fall guard, SONIC, events; buttons: Get up (with "area is clear" confirm), Stop, Damp, auto get-up toggle).
@@ -71,10 +71,14 @@ runtime's web server and by the Isaac UI server. Security model unchanged (token
 
 Where it lives: humanoid_arc_bme/ui/static/ (index.html, style.css, app.js; view3d.js = sim 3D view, loaded only on the sim; map2d.js =
 robot 2D/3D lidar map, loaded only on the robot; hbworker.js = sim heartbeat clock) and humanoid_arc_bme/ui/backend.py (panel lists,
-capabilities, BehaviourProxy over behaviour/client.py, endpoint G1_BEHAVIOUR_ENDPOINT, loopback only). The old pages
+capabilities, BehaviourProxy over behaviour/client.py). ONE endpoint: control_endpoint of config/behaviour.yaml (the supervisor's own
+file; behaviour/endpoint.py), read by both servers and by the runtime's sub-mode reporter (autonomy config `behaviour: {}`);
+G1_BEHAVIOUR_ENDPOINT may override it, loopback-checked like the file; a bad one disables only the behaviour panel. The old pages
 (isaac/ui/static/index.html, onboard/runtime/web/static/) are deleted. Both servers: GET /api/capabilities and /api/behaviour/status
 (token); POST /api/behaviour/{getup,damp,auto_getup} (token; getup needs confirm_clear: true); POST /api/behaviour/stop without token;
-the page's main STOP (/api/stop) also forwards a stop to the supervisor. No supervisor: the panel says so, nothing else changes.
+/api/behaviour/stop is the same full STOP as /api/stop (runtime first, then the supervisor in a finally; the forward is retried for
+3 s in the background and its result, last_stop, is shown next to the STOP answer and in the behaviour chip). No supervisor: the panel
+says so, nothing else changes.
 
 ## 6. Package layout after the restructure
 

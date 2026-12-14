@@ -7,7 +7,7 @@ export function start(G) {
   // The server sends a few thousand 10 cm voxels (odom frame) and the pose/trail; nothing here can move the robot except
   // "Send goal", which only LOADS a path: the robot still needs ARM and a held HOLD TO RUN / G key (release = stop).
   const mapEl = $("mapcv"), mctx = mapEl.getContext("2d");
-  let mapData = null, mapPts = [], mapVoxel = 0.1, mapVersion = -1, mapScale = 40, mapCenter = [0, 0], mapGoal = null, mapBusy = false;
+  let mapData = null, mapPts = [], mapVoxel = 0.1, mapVersion = -1, mapCenter = [0, 0], mapGoal = null, mapBusy = false;
   const heightColors = Array.from({ length: 12 }, (_, i) => `hsl(${240 - i * 22}, 85%, 55%)`);
   // ---- 3D view: orbit camera (drag = orbit, wheel = zoom, click = place goal on the floor), plain canvas-2D perspective projection
   let camYaw = Math.PI + 0.0, camPitch = 0.75, camDist = 6;           // looking at the robot from behind and above

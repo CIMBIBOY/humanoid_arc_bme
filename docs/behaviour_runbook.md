@@ -40,7 +40,8 @@ Put it into `sonic.ld_library_path` once:
 3. Supervisor: `python -m humanoid_arc_bme.behaviour run --iface <if>` (python with unitree_sdk2py, numpy, pyyaml, pyzmq, as the
    get-up runner). Its state goes STOPPED -> LYING once rt/lowstate shows a robot lying still. Nothing is sent.
 4. Runtime with `groot.sonic_input_endpoint: tcp://127.0.0.1:5572` in robot_runtime.yaml (it connects to the gateway instead of binding
-   5556) and `behaviour: {endpoint: tcp://127.0.0.1:5571}` in the autonomy config (grab / walk sub-mode reports).
+   5556) and `behaviour: {}` in the autonomy config (grab / walk sub-mode reports; the endpoint defaults to `control_endpoint` of
+   config/behaviour.yaml, which the operator page's /api/behaviour/* proxy reads too; `G1_BEHAVIOUR_ENDPOINT` overrides both, loopback only).
 5. Operator: Get up (UI, "area is clear" confirm) = `{"op":"getup","confirm_clear":true}` on 5571. The deploy loads behind its start gate
    (tens of seconds, nothing sent), then the plan, hand-over, SONIC. Walk / grab as before; the fall guard is armed throughout.
 6. After a fall: FALL_REFLEX, DAMP, SETTLE (pose shown). Supine / prone: Get up again. Side / other: roll the robot, then Get up.

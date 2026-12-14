@@ -13,67 +13,58 @@ JS = (STATIC / "app.js").read_text()
 HTML = (STATIC / "index.html").read_text()
 
 
-def const_ms(name):
-    m = re.search(rf"\b{name}\s*=\s*(\d+)", JS)
-    assert m, name
-    return int(m.group(1))
+def body_of(src, head, until):
+    i = src.index(head)
+    return src[i:src.index(until, i + len(head))]
 
 
-@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
-def test_drive_and_heartbeat_are_separate_timers_at_the_right_rates():
-    assert re.search(r"setInterval\(\s*heartbeatTick\s*,\s*HB_MS\s*\)", JS)
-    assert re.search(r"\},\s*DRIVE_MS\s*\)", JS)                     # drive timer closes with DRIVE_MS
-    assert const_ms("HB_MS") == 100                                  # heartbeat 10 Hz
-    assert 33 <= const_ms("DRIVE_MS") <= 50                          # 20-30 Hz drive timer
-    assert "heartbeatTick" in JS and "beat(\"hb\"" in JS and "beat(\"drive\"" in JS
+MAP = (STATIC / "map2d.js").read_text()
 
 
-@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
-def test_heartbeat_never_waits_for_the_drive_path():
-    # one request-in-flight slot per path; a tick finding its own slot busy drops, it never awaits the other path
-    assert re.search(r"slots\s*=\s*\{\s*drive:.*hb:", JS, re.S)
-    body = JS[JS.index("async function beat("):JS.index("function kick()")]
-    assert "slots[kind]" in body and "lat.dropped++" in body and ".abort()" in body
-    assert "await slots" not in JS and "await beat(" not in JS
-    assert "keepalive: true" in body                                  # drive/heartbeat posts use fetch keepalive
-    assert "keepalive" in JS[JS.index("async function api("):JS.index("backend detection")]
+def test_robot_heartbeat_is_10hz_visible_only_and_never_waits_for_one_slow_answer():
+    start = body_of(JS, "async function startRobot()", "\n}\n")
+    assert "setInterval(beatRobot, 100)" in start                       # 10 Hz deadman
+    beat = body_of(JS, "async function beatRobot()", "\n}\n")
+    assert "hbInFlight >= 3" in beat                                    # up to 3 in flight: one slow request leaves no gap
+    assert 'document.visibilityState !== "visible"' in beat             # a hidden tab stops beating (the robot disarms by itself)
+    assert re.search(r'api\("/api/heartbeat", body, (\d+)\)', beat) and int(re.search(r'body, (\d+)\)', beat).group(1)) <= 600
+    assert "body.seq = ++hbSeq" in beat                                 # the server drops a reordered older frame
 
 
-@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
-def test_key_state_comes_from_keydown_keyup_and_ignores_os_repeat():
-    kd = JS[JS.index('document.addEventListener("keydown"'):JS.index('document.addEventListener("keyup"')]
-    assert "e.repeat" in kd and "keys.add(" in kd and "kick()" in kd
-    assert re.search(r'document\.addEventListener\("keyup",.*keys\.delete\(.*kick\(\)', JS)   # release sends a zero at once
-    assert "ArrowUp".lower() in JS and "arrowup" in JS
+def test_sim_heartbeat_is_clocked_by_a_worker_at_10hz():
+    assert "setInterval(() => postMessage(0), 100)" in (STATIC / "hbworker.js").read_text()
+    start = body_of(JS, "function startSim()", "\n}\n")
+    assert 'new Worker("hbworker.js")' in start and "setInterval(beatSim, 100)" in start      # fallback when no worker
+    assert "busy >= 2" in body_of(JS, "async function beatSim()", "\n}\n")
 
 
-@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
-def test_release_and_focus_loss_stop_the_robot():
-    assert re.search(r'window\.addEventListener\("blur",\s*dropInputs\)', JS)
-    assert re.search(r'document\.addEventListener\("visibilitychange",\s*dropInputs\)', JS)
-    assert re.search(r'window\.addEventListener\("pagehide",\s*dropInputs\)', JS)
-    assert 'document.addEventListener("focusin"' in JS                 # focus moving into a text box drops held keys
-    drop = JS[JS.index("const dropInputs"):JS.index('window.addEventListener("blur"')]
-    assert "keys.clear()" in drop and "kick()" in drop
-    kick = JS[JS.index("function kick()"):JS.index("setInterval(() => {\n    const held")]
-    assert 'beat("drive", true)' in kick and "tail = 2" in kick       # urgent send + follow-up zero frames
-    assert "e.metaKey" in JS                                           # Cmd+key swallows keyup: treated as release
+def test_stop_keys_work_except_in_a_text_box_and_drive_keys_come_from_keydown_keyup():
+    kd = body_of(JS, 'document.addEventListener("keydown"', "\n});")
+    assert 'e.key === "Escape" || (!typing && (e.code === "Space" || e.key === "r" || e.key === "R"))' in kd and "stop()" in kd
+    typing = body_of(JS, "const isTyping", "\n};")
+    assert '"SELECT"' not in typing and '"TEXTAREA"' in typing           # a focused select is not typing: Space / R still stop
+    assert re.search(r'document\.addEventListener\("change", \(e\) => \{ if \(e\.target\.tagName === "SELECT"\) e\.target\.blur\(\)', JS)
+    assert "keys.add(k)" in kd
+    assert 'document.addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()))' in JS
 
 
-@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
-def test_latency_is_shown_in_the_ui():
-    for i in ("rttTxt", "cmdAgeTxt"):
-        assert f'id="{i}"' in HTML and f'"{i}"' in JS
-    assert "lat.rtt" in JS and "lat.accepted" in JS
+def test_release_and_focus_loss_drop_every_held_input():
+    for ev in ('window.addEventListener("blur", releaseAll)', 'window.addEventListener("pagehide", releaseAll)'):
+        assert ev in JS
+    assert 'document.addEventListener("visibilitychange", () => { if (document.hidden) releaseAll(); })' in JS
+    rel = body_of(JS, "function releaseAll()", "\n}\n")
+    for held in ("keys.clear()", "pad = null", "padKey = null", "holdBtn = false"):
+        assert held in rel
 
 
-@pytest.mark.skip(reason="static checks of the glass UI (app.js of branch fetch-ui-glass); the shipped UI is the robot team's friday-demo page")
-def test_request_rate_stays_under_the_server_rate_limit():
-    # server RATE_PER_S = 40 req/s per IP: drive + status polling + camera + logs must fit with margin
+def test_robot_page_request_rate_stays_under_the_server_rate_limit():
     from humanoid_arc_bme.onboard.runtime.web.server import RATE_PER_S
-    drive_hz = 1000 / const_ms("DRIVE_MS")
-    other = 4 + 2 + 0.2           # /api/status 250 ms, camera 500 ms, logs 5 s
-    assert drive_hz + other <= RATE_PER_S * 0.85
+    src = body_of(JS, "async function startRobot()", "\n}\n") + body_of(JS, "async function boot()", "\n}\n") + MAP
+    timers = re.findall(r"setInterval\((?:single\()?(\w+)\)?, (\d+)\)", src)
+    assert {"beatRobot", "pollStatus", "pullCameras", "pollBehaviour", "pollMap"} <= {n for n, _ in timers}
+    cameras = 4                                                         # pullCameras: the PiP + every robot camera on the See tab
+    hz = sum(1000 / int(ms) * (cameras if name == "pullCameras" else 1) for name, ms in timers if name != "updateWarn")
+    assert hz <= RATE_PER_S * 0.85, hz
 
 
 @pytest.fixture(scope="module")

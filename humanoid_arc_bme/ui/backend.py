@@ -10,12 +10,11 @@ holds no HTTP code, only what both answer the same way:
 """
 from __future__ import annotations
 
-import ipaddress
-import os
 import threading
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+
+from humanoid_arc_bme.behaviour.endpoint import check_local_endpoint, resolve  # noqa: F401 - check_local_endpoint: re-exported
 
 STATIC = Path(__file__).resolve().parent / "static"
 JS = "application/javascript; charset=utf-8"
@@ -28,12 +27,12 @@ THREE_FILES = ("build/three.module.js", "examples/jsm/controls/OrbitControls.js"
 IMPORTMAP = ('<script type="importmap">\n{"imports": {"three": "/vendor/three/build/three.module.js",\n'
              '             "three/addons/": "/vendor/three/examples/jsm/"}}\n</script>\n')
 
-# Panels of the page. Common to both: drive (arm, hold to run), teleop (joystick, keys), tell (sentences), cameras, behaviour.
-COMMON_PANELS = ("drive", "teleop", "tell", "cameras", "behaviour")
+# Panels of the page that differ by backend (each name is a data-cap in index.html or a has() in the page's JS). The Drive card (arm,
+# hold to run, joystick, keys) and STOP are on every backend and need no capability. Common: tell (sentences), cameras, behaviour.
+COMMON_PANELS = ("tell", "cameras", "behaviour")
 ROBOT_PANELS = ("status", "controller", "reset_stop", "damp", "release_vendor", "walk_settings", "drive_modes", "map2d", "lidar_map", "lidar3d", "costmap",
-                "goto", "map_clear", "clear_memory", "preflight", "resources", "plots", "events", "logs", "say", "robot_json")
-SIM_PANELS = ("view3d", "doors", "faults", "scenario_reset", "parser", "gateway", "detector", "safety_gate", "clear_memory", "standins",
-              "sim_state", "heartbeat_hidden")
+                "goto", "map_clear", "preflight", "resources", "plots", "events", "logs", "say", "robot_json")
+SIM_PANELS = ("view3d", "doors", "faults", "scenario_reset", "parser", "detector", "safety_gate", "standins", "sim_state")
 
 
 def capabilities(backend: str, drop=(), add=(), **info) -> dict:
@@ -46,29 +45,8 @@ def capabilities(backend: str, drop=(), add=(), **info) -> dict:
 
 # ----------------------------------------------------------------------------------------------------------- behaviour supervisor proxy
 BEHAVIOUR_COMMANDS = ("getup", "stop", "damp", "auto_getup")
-LINK_ERRORS = ("supervisor not answering", "supervisor link", "bad reply", "no behaviour client")   # BehaviourClient's own failures
-
-
-def behaviour_endpoint() -> str:
-    from humanoid_arc_bme.behaviour.client import DEFAULT_ENDPOINT
-    return os.environ.get("G1_BEHAVIOUR_ENDPOINT") or DEFAULT_ENDPOINT
-
-
-def check_local_endpoint(endpoint: str) -> str:
-    """The supervisor's socket is local only (contract: 127.0.0.1): refuse any other host."""
-    u = urlparse(endpoint)
-    if u.scheme == "ipc":
-        return endpoint
-    if u.scheme != "tcp" or not u.port:
-        raise ValueError(f"behaviour endpoint {endpoint!r}: tcp://127.0.0.1:PORT expected")
-    host = u.hostname or ""
-    if host != "localhost":
-        try:
-            if not ipaddress.ip_address(host).is_loopback:
-                raise ValueError
-        except ValueError:
-            raise ValueError(f"behaviour endpoint {endpoint!r} is not loopback: the supervisor is local only") from None
-    return endpoint
+LINK_ERRORS = ("supervisor not answering", "supervisor link", "bad reply", "no behaviour client", "no supervisor endpoint")   # no answer at all
+STOP_FORWARD_S = 3.0                       # the supervisor STOP forward retries this long (each try: one client timeout)
 
 
 def _link_failed(reply: dict) -> bool:
@@ -81,12 +59,18 @@ class BehaviourProxy:
     - status(): cached 0.25 s (several tabs, one request); after a failed request the next try waits `retry_s`, so a missing supervisor
       costs one timeout per `retry_s`, not one per poll.
     - command(op, body): getup needs {"confirm_clear": true} (the operator confirmed the 2 m area is clear), auto_getup {"value": bool}.
-    - stop_async(): what the page's STOP sends besides the runtime STOP: queued to one worker thread so the runtime STOP answers at once.
-      STOP has its own client (socket), so it never waits behind a status poll.
+    - stop_async(): what the page's STOP sends besides the runtime STOP: queued to one worker thread so the runtime STOP answers at once;
+      retried for STOP_FORWARD_S until the supervisor answers. Its result is `last_stop` ({seq, result: pending | stopped | refused |
+      not reached}), part of status(). STOP has its own client (socket), so it never waits behind a status poll.
+    - endpoint: given, else config/behaviour.yaml's control_endpoint (behaviour.endpoint). A bad or missing one never raises: the
+      proxy answers {"available": false, "error": ...} and the page shows it; the servers and their STOP start as usual.
     """
 
-    def __init__(self, endpoint: str | None = None, timeout_s: float = 0.4, retry_s: float = 2.0, client_factory=None, clock=time.monotonic):
-        self.endpoint = check_local_endpoint(endpoint or behaviour_endpoint())
+    def __init__(self, endpoint: str | None = None, timeout_s: float = 0.4, retry_s: float = 2.0, client_factory=None, clock=time.monotonic,
+                 error: str = "", forward_s: float = STOP_FORWARD_S):
+        self.endpoint, err = ("", error) if error else resolve(endpoint)
+        self.config_error = f"no supervisor endpoint: {err}" if err else ""
+        self.forward_s = forward_s
         self.timeout_s, self.retry_s, self.clock = timeout_s, retry_s, clock
         self._factory = client_factory
         self._clients: dict = {}
@@ -96,9 +80,12 @@ class BehaviourProxy:
         self._down_error = ""
         self._stop_evt = threading.Event()
         self._stop_thread: threading.Thread | None = None
-        self.last_stop: dict | None = None                       # the supervisor's answer to the last forwarded STOP (shown by status)
+        self._stop_seq = 0
+        self.last_stop: dict | None = None                       # the last forwarded STOP: {seq, t, result, reply} (shown by status)
 
     def _client(self, which: str):
+        if self.config_error:
+            return None, self.config_error
         with self._lock:
             c = self._clients.get(which)
             if c is None:
@@ -161,19 +148,37 @@ class BehaviourProxy:
         r = self._request("stop" if op == "stop" else "cmd", op, **fields)
         self._cache = None                                        # the next status shows the effect
         if op == "stop":
-            self.last_stop = {"t": time.time(), "reply": r}
+            self._record_stop(None, r)
         if _link_failed(r) or not isinstance(r, dict):
             return 503, {"ok": False, **self._down(r if isinstance(r, dict) else {})}
         self._down_since = None
         return (409 if r.get("ok") is False else 200), {"available": True, **r}
 
-    def stop_async(self) -> None:
-        """Forward an operator STOP to the supervisor without waiting for it (the runtime STOP has already been applied)."""
-        self._stop_evt.set()
+    def _record_stop(self, seq: int | None, r: dict) -> None:
+        reached = isinstance(r, dict) and not _link_failed(r)
+        result = ("stopped" if r.get("ok") is not False else "refused") if reached else "not reached"
         with self._lock:
+            if seq is None:
+                self._stop_seq += 1
+                seq = self._stop_seq
+            elif seq != self._stop_seq:
+                return                                           # a newer STOP is on its way: its result is the one to show
+            self.last_stop = {"seq": seq, "t": time.time(), "result": result, "reply": r}
+            self._cache = None
+
+    def stop_async(self) -> int:
+        """Forward an operator STOP to the supervisor without waiting for it (call it after the runtime STOP, in a finally).
+        Returns the forward's number: status()["last_stop"] with that seq (or later) carries its result."""
+        with self._lock:
+            self._stop_seq += 1
+            seq = self._stop_seq
+            self.last_stop = {"seq": seq, "t": time.time(), "result": "pending"}
+            self._cache = None
+            self._stop_evt.set()
             if self._stop_thread is None:
                 self._stop_thread = threading.Thread(target=self._stop_worker, name="behaviour-stop", daemon=True)
                 self._stop_thread.start()
+        return seq
 
     def _stop_worker(self) -> None:
         while True:
@@ -183,9 +188,13 @@ class BehaviourProxy:
                     self._stop_thread = None                     # idle: the next STOP starts a new worker
                     return
                 self._stop_evt.clear()
-            r = self._request("stop", "stop")
-            self.last_stop = {"t": time.time(), "reply": r}
-            self._cache = None
+                seq = self._stop_seq
+            deadline = time.monotonic() + self.forward_s
+            while True:                                          # until the supervisor answers, a newer STOP comes, or forward_s
+                r = self._request("stop", "stop")
+                if not _link_failed(r) or self.config_error or time.monotonic() >= deadline or self._stop_evt.wait(0.2):
+                    break
+            self._record_stop(seq, r)
 
     def close(self) -> None:
         with self._lock:

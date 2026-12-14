@@ -1,7 +1,8 @@
 # Keyboard driving latency (operator web UI)
 
 Report from a real-robot drive: keyboard control worked but "was not very responsive". This documents the chain from key press to the SONIC
-planner message, what was changed in `humanoid_arc_bme/onboard/runtime/web/static/app.js` (the only file area the UI task may touch), what
+planner message, what was changed in the robot page's app.js (then `onboard/runtime/web/static/app.js`; since 2026-12-15 the shared page
+`humanoid_arc_bme/ui/static/app.js`, served by both the robot and the Isaac server; tests/onboard/test_ui_latency.py checks it), what
 is requested from the server side (`work/requests_for_robot_code.md`, section UI-LAT), and the numbers.
 
 ## The chain, one delay per link

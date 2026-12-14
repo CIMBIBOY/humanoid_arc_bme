@@ -37,9 +37,9 @@ def page_html() -> str:
 
 
 def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 0.0, 0.0), behaviour: "BehaviourProxy | None" = None):
-    from fastapi import Depends, FastAPI, HTTPException, Request
+    from fastapi import Body, Depends, FastAPI, HTTPException, Request
     from fastapi.responses import HTMLResponse, JSONResponse, Response
-    from pydantic import BaseModel, StrictBool
+    from pydantic import BaseModel
 
     from humanoid_arc_bme.onboard.runtime.command_gateway import StackCommandService, create_app
 
@@ -84,12 +84,6 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
         name: str
         on: bool
 
-    class AutoGetup(BaseModel):
-        value: StrictBool
-
-    class Getup(BaseModel):
-        confirm_clear: StrictBool = False                           # strict: only a JSON true confirms the area is clear
-
     @app.get("/", response_class=HTMLResponse)
     @app.get("/index.html", response_class=HTMLResponse)
     def index() -> str:
@@ -126,21 +120,17 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
         code, r = behaviour.command(op, body)
         return JSONResponse(r, status_code=code)
 
-    @app.post("/api/behaviour/stop")
-    def behaviour_stop() -> JSONResponse:                            # no token: STOP must always work
-        return behaviour_answer("stop", {})
-
     @app.post("/api/behaviour/getup", dependencies=[Depends(auth)])
-    def behaviour_getup(g: Getup) -> JSONResponse:
-        return behaviour_answer("getup", g.model_dump())
+    def behaviour_getup(body: dict = Body(default_factory=dict)) -> JSONResponse:    # the proxy checks it (400, as on the robot)
+        return behaviour_answer("getup", body)
 
     @app.post("/api/behaviour/damp", dependencies=[Depends(auth)])
     def behaviour_damp() -> JSONResponse:
         return behaviour_answer("damp", {})
 
     @app.post("/api/behaviour/auto_getup", dependencies=[Depends(auth)])
-    def behaviour_auto_getup(a: AutoGetup) -> JSONResponse:
-        return behaviour_answer("auto_getup", a.model_dump())
+    def behaviour_auto_getup(body: dict = Body(default_factory=dict)) -> JSONResponse:
+        return behaviour_answer("auto_getup", body)
 
     @app.get("/api/plan", dependencies=[Depends(auth)])
     def plan() -> dict:
@@ -203,9 +193,13 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
         return {"cells": live.map_cells()}
 
     @app.post("/api/stop")
+    @app.post("/api/behaviour/stop")                                 # the behaviour panel's Stop is the same full STOP
     def stop() -> dict:                                              # no token: STOP must always work
-        behaviour.stop_async()                                       # the supervisor too; queued, the sim's STOP does not wait for it
-        return {**live.call("stop", timeout=1.0), "behaviour": "forwarded"}
+        try:
+            r = live.call("stop", timeout=1.0)                       # the sim first, as on the robot
+        finally:
+            seq = behaviour.stop_async()                             # then the supervisor: queued and retried, never lost, never awaited
+        return {**r, "behaviour": "forwarded", "behaviour_seq": seq}
 
     @app.post("/api/arm", dependencies=[Depends(auth)])
     def arm(request: Request) -> dict:
@@ -243,10 +237,14 @@ def serve(live, token: str, host: str, port: int, nav_planner=None) -> threading
     """Run the app with uvicorn in a daemon thread. `host` must be loopback or a Tailscale address."""
     import uvicorn
 
+    from humanoid_arc_bme.behaviour.endpoint import resolve
     from humanoid_arc_bme.onboard.runtime.command_gateway import check_bind_host
 
     check_bind_host(host)
-    server = uvicorn.Server(uvicorn.Config(create_ui_app(live, token, nav_planner), host=host, port=port, log_level="warning", access_log=False))
+    sup_ep, sup_err = resolve()                                      # config/behaviour.yaml control_endpoint, as on the robot
+    print(f"[ui] behaviour supervisor: {sup_ep}" if sup_ep else f"[ui] behaviour panel OFF ({sup_err})", flush=True)
+    app = create_ui_app(live, token, nav_planner, behaviour=BehaviourProxy(sup_ep, error=sup_err))
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False))
     th = threading.Thread(target=server.run, name="ui-server", daemon=True)
     th.start()
     return th
