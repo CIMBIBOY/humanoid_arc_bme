@@ -63,3 +63,37 @@ class BehaviourClient:
     def close(self) -> None:
         with self._lock:
             self._drop()
+
+
+class SubModeReporter:
+    """Robot runtime -> supervisor: the SONIC sub-mode ('grab' while TaskExecutor.grabbing(), else 'walk'). report() is called every
+    stack tick and never blocks: only a CHANGE is queued, a daemon thread sends the newest value (and retries every retry_s until the
+    supervisor has acknowledged it), so a slow or absent supervisor never delays the control tick."""
+
+    def __init__(self, client: BehaviourClient, retry_s: float = 1.0):
+        self.client, self.retry_s = client, retry_s
+        self._want: str | None = None
+        self._acked: str | None = None
+        self._evt = threading.Event()
+        self.sent = self.failed = 0
+        threading.Thread(target=self._run, name="behaviour-submode", daemon=True).start()
+
+    def report(self, grabbing: bool) -> None:
+        v = "grab" if grabbing else "walk"
+        if v != self._want:
+            self._want = v
+            self._evt.set()
+
+    def _run(self) -> None:
+        while True:
+            self._evt.wait(self.retry_s)
+            self._evt.clear()
+            want = self._want
+            if want is None or want == self._acked:
+                continue
+            r = self.client.request("sub_mode", value=want)
+            if r.get("ok"):
+                self._acked = want
+                self.sent += 1
+            else:
+                self.failed += 1

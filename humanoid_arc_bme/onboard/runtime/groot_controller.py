@@ -170,15 +170,20 @@ class FakeTransport:
 
 
 class ZmqPubTransport:
-    """The real transport: a PUB socket that binds `endpoint` (the deploy's SUB connects to it). pyzmq is imported here only."""
+    """The real transport: a PUB socket that binds `endpoint` (the deploy's SUB connects to it). pyzmq is imported here only.
+    connect=True (config groot.sonic_input_endpoint): CONNECT to the behaviour supervisor's gateway input instead; the supervisor owns
+    5556 and forwards these messages to the deploy only while SONIC owns the motors (docs/behaviour_chain.md section 3)."""
 
-    def __init__(self, endpoint: str = "tcp://127.0.0.1:5556"):
+    def __init__(self, endpoint: str = "tcp://127.0.0.1:5556", connect: bool = False):
         import zmq
 
         self._ctx = zmq.Context.instance()
         self._sock = self._ctx.socket(zmq.PUB)
         self._sock.setsockopt(zmq.LINGER, 0)
-        self._sock.bind(endpoint)
+        if connect:
+            self._sock.connect(endpoint)
+        else:
+            self._sock.bind(endpoint)
 
     def send(self, msg: bytes) -> None:
         self._sock.send(msg)
