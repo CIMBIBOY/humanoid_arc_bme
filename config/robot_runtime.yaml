@@ -60,6 +60,8 @@ nav_module: humanoid_arc_bme.onboard.nav.runtime_hook   # waypoint panel (humano
 obstacle_stage:               # command shaping from the 2026-11-28 SONIC command audit (the guard MODE stays ramp unless you add mode: stopdist;
   turn_clearance_m: 0.32     # 2026-12-14 operator: a turn in place is held only when something is closer than this (default 0.45: a low
                              # object 0.449 m away froze the robot). The body and arms sweep about 0.3 m.
+  turn_clearance_away_m: 0.25 # 2026-12-14 operator: something close on one side must not block the turn AWAY from it. Turns are judged
+                             # on the real distance from the body axis; the near side may be 0.25 when turning away from it.
                               # config/obstacle_stopdist_example.yaml). SOFT cuts of a walk are held, HARD ones act at once: see docs/onboard.md
   # STEER PASS (2026-11-29, stopdist mode only; NOT yet run on the robot / Isaac; default OFF). With true, a stop distance that is crossed by a cell
   # the commanded walk direction no longer points at is not a stop: the swept body (steer_swept_half_m) along the commanded direction must have

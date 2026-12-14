@@ -199,6 +199,9 @@ def test_no_way_round_means_stand_and_no_replan_without_hold():
     r.nav.planner, r.nav.route_clear = no_route, lambda path, extra: False
     r.t += 2.5
     r.fix()
+    assert r.nav.maintain() is None                            # one look is not enough: the map flickers
+    r.t += 1.1
+    r.fix()
     assert r.nav.maintain() == "no route" and r.nav.command(None) == (0.0, 0.0, 0.0)
     held = [False]
     r.nav.held_fn = lambda: held[0]
@@ -382,3 +385,15 @@ def test_held_message_clearance_falls_back_through_the_usual_width(monkeypatch):
     monkeypatch.delenv("G1_MESSAGE_HOLD")
     P.plan(None, 0.1, (0, 0), (1, 0))
     assert tried == [0.40]
+
+
+def test_a_route_blocked_for_one_look_is_not_replanned():
+    r = Robot([])
+    r.nav.start_goal(r.nav.plan_goal([(3.0, 0.0)]))
+    r.run(3.0)
+    seen = iter([False, True, False, True])                    # route_clear: blocked, clear, blocked, clear
+    r.nav.route_clear = lambda path, extra: next(seen)
+    for _ in range(4):
+        r.t += 0.6
+        r.fix()
+        assert r.nav.maintain() is None

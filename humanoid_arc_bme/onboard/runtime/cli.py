@@ -33,6 +33,23 @@ from .telemetry import FoxgloveSink, JsonlSink, MemorySink, MultiSink
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def _map_tilt(rt):
+    """() -> (waist angles, roll, pitch, pelvis height) from a fresh robot state, or None (the map then uses the scan as it is)."""
+    from .footprint_wiring import STATE_MAX_AGE_S, roll_pitch
+    from humanoid_arc_bme.onboard.nav.footprint_guard import WAIST_JOINTS, FootprintConfig
+
+    def tilt():
+        st, age = getattr(rt, "state", None), getattr(rt, "state_age", None)
+        if st is None or age is None or age > STATE_MAX_AGE_S:
+            return None
+        joints = dict(zip(st.joint_names, st.joint_pos))
+        if not all(n in joints for n in WAIST_JOINTS):
+            return None
+        return ([float(joints[n]) for n in WAIST_JOINTS], *roll_pitch(st.imu.quat), FootprintConfig().pelvis_height_m)
+
+    return tilt
+
+
 def default_config_dir() -> Path:
     """G1_RUNTIME_CONFIG, else <repo>/config (checkout or --symlink-install), else share/g1_runtime_ros/config of a colcon
     install (found through AMENT_PREFIX_PATH, which `source install/setup.bash` sets)."""
@@ -339,7 +356,7 @@ def build_operator(args, clock=time.monotonic):
     elif src is not None and (src.hub.lidar is not None or src.hub.localizer is not None):
         # 60 s: with 15 s the floor seen earlier turned unknown again and routes ended elsewhere; with 10 min (tried 2026-12-11) stale points
         # turned the map red and planning slow. Longer needs erasing what the lidar sees through.
-        kw = {"keep_s": float(os.environ.get("G1_MAP_KEEP_S") or 60.0), "level_floor": True, "see_through": True, "confirm_scans": 2}
+        kw = {"keep_s": float(os.environ.get("G1_MAP_KEEP_S") or 60.0), "level_floor": True, "see_through": True, "confirm_scans": 2, "erase_scans": 4}
         if os.environ.get("G1_MAP_PROCESS", "1") != "0":    # map, costmap and planner away from the control loop's interpreter
             from .map_process import RemoteMapView
 
@@ -350,10 +367,11 @@ def build_operator(args, clock=time.monotonic):
             from .planner2d import connect
             connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)
             rt.nav.lock = rt.lock
-            from humanoid_arc_bme.onboard.runtime.path_follow import set_goal_speed, set_walk_floor
+            from humanoid_arc_bme.onboard.runtime.path_follow import TUNE, set_goal_speed, set_walk_floor
 
             # on unless G1_WALK_FLOOR=0: below 0.3 m/s the robot stands, so a turn must not slow under it (page: Walking card)
             set_walk_floor(os.environ.get("G1_WALK_FLOOR", "") != "0")
+            TUNE["start_speed"] = 0.0 if os.environ.get("G1_WALK_START") == "0" else 0.3      # a walk starts at 0.3, not from zero
             print(f"click-to-go speed: {set_goal_speed(rt.sup.lim.vx_max, rt.sup.lim.wz_max):.2f} m/s", flush=True)
             if rt.sup.lim.vx_max < 0.32:
                 print("click-to-go WILL NOT WALK: the limits file allows less than the robot's walking speed (use g1_limits_today.yaml)", flush=True)
@@ -364,7 +382,7 @@ def build_operator(args, clock=time.monotonic):
         rt.navlog = NavLog(rt.runlog.dir, rt.mapview)
         if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
             rt.nav.navlog = rt.navlog
-        rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock)
+        rt.mapsvc = MapService(rt.mapview, src.hub.lidar, src.hub.localizer, nav=rt.nav, nav_lock=rt.lock, tilt_fn=None if getattr(rt, "leveler", None) else _map_tilt(rt))      # the lidar guard levels the scan itself
     token = args.token or os.environ.get("G1_RUNTIME_TOKEN") or secrets.token_urlsafe(18)
     host = resolve_bind(args)
     app = WebApp(rt, token, host=host, port=args.port if args.port is not None else int(rcfg.get("web_port", 8080)))

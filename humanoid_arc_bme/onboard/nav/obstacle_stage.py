@@ -267,6 +267,25 @@ class ObstacleStage:
         away = (wz < 0) if obstacle_left else (wz > 0)       # CCW (wz > 0) turns the front toward the left
         return away_c if away else self.turn_clearance_m
 
+    def _turn_free(self, wz: float) -> bool:
+        """A turn in place that the forward corridor would hold, but the real distances allow: nothing within turn_clearance_m of
+        the body axis on either side, or a turn AWAY from the only near side, which is still turn_clearance_away_m off. Needs a
+        source with turn_sides() and turn_clearance_away_m set; otherwise False (the corridor rule decides, as before)."""
+        away_m, sides = self.turn_clearance_away_m, getattr(self.distance, "turn_sides", None)
+        if away_m is None or sides is None or not (_num(wz) and wz != 0.0):
+            return False
+        try:
+            left, right = (float(v) for v in sides())
+        except Exception:  # noqa: BLE001 - no reading of the sides: the corridor rule decides
+            return False
+        if left != left or right != right:
+            return False
+        if min(left, right) >= self.turn_clearance_m:
+            return True
+        near_left = left < right
+        away = (wz < 0) if near_left else (wz > 0)           # CCW (wz > 0) turns the front toward the left
+        return away and min(left, right) >= away_m and max(left, right) >= self.turn_clearance_m
+
     @property
     def has_sensor(self) -> bool:
         return self.distance is not None
@@ -531,7 +550,8 @@ class ObstacleStage:
                 # P4 MEDIUM-B: the FRONT only (the arms sweep forward; a spotter or a post behind must not block every turn)
                 front = self._read(1)
                 tc = self._turn_clearance_for(cmd[2])
-                if isinstance(front, (int, float)) and not isinstance(front, bool) and front == front and front < tc:
+                if (isinstance(front, (int, float)) and not isinstance(front, bool) and front == front and front < tc
+                        and not self._turn_free(cmd[2])):
                     raw = self._raw.get(1)
                     if (isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw == raw and raw >= tc
                             and self.turn_wz_max > 0.0 and front < self.turn_memory_min_m):

@@ -20,6 +20,7 @@ import time
 import numpy as np
 
 SELF_RADIUS_M = 0.35        # body-frame returns closer than this (xy) are the robot itself
+CONFIRM_WITHIN_S = 1.0       # confirm_scans: the second hit must come within this (minutes-apart strays used to count)
 LIDAR_HEIGHT_M = 1.24        # where the rays start, above the floor (config/sensor_mounts.yaml)
 ERASE_BIN_DEG, ERASE_MARGIN_M, ERASE_RANGE_M = 1.5, 0.2, 8.0   # a cell is erased when all returns in its direction pass this far beyond it
 MAX_SCAN_AGE_POSE_S = 0.3   # a scan is only merged when the pose is this close in time (both stamped on arrival)
@@ -63,7 +64,7 @@ def level_to_floor(p: np.ndarray, cell: float = 0.5) -> np.ndarray:
 class MapView:
     def __init__(self, voxel: float = 0.10, max_voxels: int = 120000, max_range: float = 15.0, trail_step: float = 0.05,
                  trail_max: int = 4000, keep_s: float | None = None, level_floor: bool = False, see_through: bool = False,
-                 confirm_scans: int = 1):
+                 confirm_scans: int = 1, erase_scans: int = 2):
         if not (voxel > 0 and max_voxels >= 100 and max_range > 0 and trail_step > 0 and trail_max >= 10):
             raise ValueError("bad MapView parameters")
         self.voxel, self.max_voxels, self.max_range = float(voxel), int(max_voxels), float(max_range)
@@ -72,9 +73,10 @@ class MapView:
         # see_through: erase cells above the floor that this scan's rays went through. confirm_scans = 2: a cell above the floor counts
         # only when a second scan hits it too (one stray return painted the costmap red, 2026-12-14). Floor cells count at once.
         self.see_through, self.confirm = bool(see_through), int(confirm_scans)
+        self.erase_scans = int(erase_scans)                 # this many scans in a row must see through a cell to erase it
         self._pending: dict[tuple[int, int, int], float] = {}
         self.erased = 0
-        self._doubt: set[tuple[int, int, int]] = set()      # passed through once; erased if the next scan does too (sparse lidar)
+        self._doubt: dict[tuple[int, int, int], int] = {}   # scans in a row that passed through the cell (sparse lidar)
         self._lock = threading.Lock()
         self._vox: dict[tuple[int, int, int], float] = {}   # voxel index -> stamp last seen
         self._version = 0
@@ -119,16 +121,18 @@ class MapView:
         idx = unique_voxels(np.floor(world / self.voxel).astype(np.int64))
         gone = self._passed_through(origin, world) if self.see_through else []
         with self._lock:
-            doubted, self._doubt = self._doubt, set()
+            doubted, self._doubt = self._doubt, {}
             for key in gone:
-                if key in doubted and self._vox.pop(key, None) is not None:
+                n = doubted.get(key, 0) + 1
+                if n >= self.erase_scans and self._vox.pop(key, None) is not None:
                     self.erased += 1
                 else:
-                    self._doubt.add(key)
+                    self._doubt[key] = n
             for ix, iy, iz in idx.tolist():
                 key = (ix, iy, iz)
-                self._doubt.discard(key)                    # hit: it is there
-                if self.confirm <= 1 or iz < 1 or key in self._vox or self._pending.pop(key, None) is not None:
+                self._doubt.pop(key, None)                  # hit: it is there
+                first = None if key in self._vox else self._pending.pop(key, None)
+                if self.confirm <= 1 or iz < 1 or key in self._vox or (first is not None and stamp - first <= CONFIRM_WITHIN_S):
                     self._vox[key] = stamp
                 else:
                     self._pending[key] = stamp
@@ -219,11 +223,12 @@ POSE_JUMP_M = 0.2            # a larger step between two estimates less than 0.5
 class MapService:
     """Polls lidar + localizer, feeds the MapView, and gives the pose to the navigation module."""
 
-    def __init__(self, view: MapView, lidar=None, localizer=None, nav=None, nav_lock=None, hz: float = 5.0, clock=time.monotonic):
+    def __init__(self, view: MapView, lidar=None, localizer=None, nav=None, nav_lock=None, hz: float = 5.0, clock=time.monotonic, tilt_fn=None):
         if not hz >= 1.0:
             raise ValueError("hz >= 1")
         self.view, self.lidar, self.localizer, self.nav, self.nav_lock = view, lidar, localizer, nav, nav_lock
         self.period, self.clock = 1.0 / hz, clock
+        self.tilt_fn = tilt_fn                   # () -> (waist angles, roll, pitch, pelvis height) or None
         self._last_scan = None
         self._prev_yaw: tuple | None = None      # (stamp, yaw) of the previous estimate
         self._turned_at = -math.inf
@@ -233,6 +238,18 @@ class MapService:
         self._thread: threading.Thread | None = None
         self.last_error = ""
         self.pose_fixes = 0
+
+    def _level(self, points):
+        """The scan with the measured waist and pelvis tilt taken out (what the depth guard does): the floor stays level when the robot
+        leans. Without a fresh robot state the points are used as they are (the floor fit in add_scan still levels them)."""
+        tilt = self.tilt_fn() if self.tilt_fn is not None else None
+        if tilt is None:
+            return points
+        from humanoid_arc_bme.onboard.pipeline.perception.ground import gravity_align
+        from humanoid_arc_bme.onboard.sensors.self_model import waist_correct
+
+        waist, roll, pitch, height = tilt
+        return gravity_align(waist_correct(points, waist, height), roll, pitch)
 
     def tick(self) -> None:
         """One cycle. Never raises."""
@@ -269,7 +286,7 @@ class MapService:
             if (frame is not None and est.healthy and frame.stamp != self._last_scan
                     and abs(frame.stamp - est.stamp) <= MAX_SCAN_AGE_POSE_S):
                 self._last_scan = frame.stamp
-                self.view.add_scan(est.pose, frame.points, frame.stamp)
+                self.view.add_scan(est.pose, self._level(frame.points), frame.stamp)
         except Exception as exc:  # noqa: BLE001 - the map is advisory; a fault must not reach the control path
             self.last_error = f"{type(exc).__name__}: {exc}"
 

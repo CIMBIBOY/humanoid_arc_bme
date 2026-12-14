@@ -78,6 +78,7 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
                 stamp, fwd, rear = guard.snapshot()
                 if stamp is not None:
                     out["result"] = (guard.clock(), stamp, fwd, rear)
+                    out["sides"] = guard.turn_sides()
                 if msg["view"] and time.monotonic() - last_view >= VIEW_PERIOD_S:
                     last_view = time.monotonic()
                     out["view"] = (time.monotonic(), guard.view3d(*msg["view"]))       # its age_s / stale are as of now
@@ -151,6 +152,7 @@ class ProcessGuardWorker:
                 out = self._conn.recv()
                 self.info, self.error = out["info"], out["error"]
                 self._result = None if out["result"] is None else (*out["result"], out["gen"])
+                self._sides = out.get("sides")
                 if out["view"] is not None:
                     self._view = out["view"]
                 self._stop.wait(max(0.005, self.period - (time.monotonic() - t)))
@@ -165,6 +167,10 @@ class ProcessGuardWorker:
         if now - r[0] > self.max_result_age_s or now - r[1] > self.max_input_age_s:
             return None
         return r[2] if direction >= 0 else r[3]
+
+    def turn_sides(self) -> tuple | None:
+        """FootprintGuard.turn_sides of the current result, or None without a fresh reading."""
+        return None if self(1) is None else getattr(self, "_sides", None)
 
     def why(self, direction: int = 1) -> str | None:
         if self(direction) is not None:

@@ -31,7 +31,7 @@ TUNE = {"align_enter": 0.52, "rotate_min_angle": 0.52,          # 30 deg (operat
         "corner_radius": 0.5,
         "min_lookahead": 0.3, "max_lookahead": 0.9, "slow_radius": 0.9,     # pure pursuit: aim point distance; turn radius below which it slows
         "walk_floor": False,                                                  # never ask for a forward speed the robot would not step at
-        "start_speed": 0.0,                                                   # a walk starts at this speed, not from zero (0 = off; G1_WALK_START=1 -> 0.3)
+        "start_speed": 0.0,                                                   # a walk starts at this speed, not from zero (0 = off; the page sets 0.3)
         "predict_s": 1.3}                                                     # steer from where the robot will be after its response delay
                                                                               # (robot 2026-12-14: the body starts turning 1.3 s after the command; 1.3 best in sim)
 GOAL_SPEED_MAX = 0.5
@@ -90,6 +90,7 @@ GOAL_START_S = 60.0                      # a goal not started within this is dro
 MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 30, 0.8, 0.5, 60.0      # twice as quick to react since 2026-12-11
 REPLAN_PERIOD_S = 0.25
 PARTIAL_GAIN_M = 0.3        # a new goal's part route must end at least this much nearer to the goal than the robot is
+MAP_BLOCKED_BEFORE_REPLAN_S = 1.0
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
 TRAVEL_FACTOR, TRAVEL_EXTRA_M = 3.0, 10.0   # a goal is dropped after walking this much more than its straight distance (exploring in circles)
 
@@ -162,10 +163,14 @@ class NavSessionAdapter:
         extra = [(x, y) for t, x, y in self.virtual if now - t <= VIRTUAL_TTL_S]
         path, at = Route([(fix[1], fix[2])]), (fix[1], fix[2])
         why, self._why = getattr(self, "_why", None) or "new goal", None
+        prefer, self._prefer = getattr(self, "_prefer", None), None
         asked, t0 = [(float(g[0]), float(g[1])) for g in goals], time.perf_counter()
         try:
             for g in goals:
-                leg = self.planner(at, (float(g[0]), float(g[1])), extra, **({} if origin is None else {"origin": origin}))
+                kw = {} if origin is None else {"origin": origin}
+                if prefer is not None:                        # a replan: stay near the route being walked
+                    kw["prefer"] = prefer
+                leg = self.planner(at, (float(g[0]), float(g[1])), extra, **kw)
                 path += leg[1:]
                 at = (float(g[0]), float(g[1]))
                 if getattr(leg, "partial", False):
@@ -223,6 +228,7 @@ class NavSessionAdapter:
         self.goal_path = [list(p) for p in path]
         self._pending, self._active = True, True
         self._blocked_since, self._planned_at = None, self.clock()
+        self._map_blocked_since = self._prefer = None
         if self.gen != gen:                  # STOP (lock free) landed while loading
             self._pending, self._active = False, False
             self.s.stop()
@@ -283,6 +289,10 @@ class NavSessionAdapter:
                 return math.hypot(here[0] - ax - t * dx, here[1] - ay - t * dy)
             remaining = goal_path[min(range(len(goal_path) - 1), key=off) + 1:]
         in_map = self.route_clear is not None and not self.route_clear([here] + [tuple(p) for p in remaining], extra)
+        # the map flickers: the route counts as blocked only when it stays so (the guard stops the robot meanwhile if something is there)
+        since = getattr(self, "_map_blocked_since", None)
+        self._map_blocked_since = (now if since is None else since) if in_map else None
+        in_map = in_map and now - self._map_blocked_since >= MAP_BLOCKED_BEFORE_REPLAN_S
         if not (blocked or in_map or failed or extend or self.hold_route) or now - self._planned_at < REPLAN_GAP_S:
             return None
         self._planned_at = now
@@ -302,6 +312,8 @@ class NavSessionAdapter:
                 if self.gen == gen0:
                     self.hold_route = True
         self._why = "blocked" if blocked else "map" if in_map else "extend" if extend else "follower failed" if failed else "waiting for a way"
+        if goals == list(self.goals):
+            self._prefer = [here] + [tuple(p) for p in remaining]
         try:
             route = self.plan_goal(goals, origin=self.origin)
         except ValueError as e:

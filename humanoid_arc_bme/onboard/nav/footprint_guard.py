@@ -69,6 +69,9 @@ class FootprintConfig:
     memory_confirm: int = 1          # updates that must see a new cell before it is remembered (1 = at once); robot yaml: 3, so a noisy
                                      # depth frame cannot leave a phantom. What is seen NOW counts at once whatever this is.
     forget_m: float = 4.0             # cells this far from the robot are dropped
+    live_confirm: int = 1            # updates (of the last 3) that must see a cell, within live_match_m, before it counts; 1 = at once.
+    live_match_m: float = 0.10       # robot yaml: 2, so a one-frame speck neither stops the robot nor is remembered
+    pose_jump_settle_s: float = 0.0  # > 0: after a pose jump forget the memory and read again after this long; 0 = stop until CLEAR MEMORY
     pose_jump_m: float = 0.2          # a larger step between two updates: localisation jumped
     pose_jump_rad: float = 0.25       # the same for the heading
 
@@ -129,6 +132,9 @@ def obstacle_cells(levelled: np.ndarray, floor_z: float, cfg: FootprintConfig) -
     return np.c_[centres, top[keep]]
 
 
+TURN_HALF_WIDTH_M = 0.50          # cells this far to a side still count for a turn in place
+
+
 def corridor_distance(cells: np.ndarray, direction: int, cfg: FootprintConfig) -> tuple[float, np.ndarray | None]:
     """Horizontal distance along the travel direction to the nearest obstacle cell in the corridor (math.inf = none), and that cell."""
     if len(cells) == 0:
@@ -182,6 +188,8 @@ class FootprintGuard:
     clock = staticmethod(time.monotonic)
     _last_hit: dict = {}                   # (replaced, never changed in place)
     _candidate: dict = {}                  # the same
+    _recent: tuple = ()                    # raw cell centres of the last two updates (live_confirm)
+    _settle_until: float = -math.inf       # after a pose jump
 
     def __init__(self, lidar, depth=None, joints_fn=None, attitude_fn=None, pose_fn=None, cfg: FootprintConfig = FootprintConfig(),
                  clock=time.monotonic, body: OwnBody | None = None):
@@ -212,7 +220,7 @@ class FootprintGuard:
         with self._lock:
             self.generation += 1
             self._mem, self._pose, self._jumped, self._key = np.zeros((0, 4)), None, False, None
-            self._last_hit = {}
+            self._last_hit, self._recent, self._candidate, self._settle_until = {}, (), {}, -math.inf
             self._stamp, self._cells = None, np.zeros((0, 3))          # no reading until the next update
             self.info = {"reason": "memory cleared"}
 
@@ -251,6 +259,13 @@ class FootprintGuard:
                 turned = abs(math.remainder(pose[2] - self._pose[2], 2.0 * math.pi))
                 if math.hypot(pose[0] - self._pose[0], pose[1] - self._pose[1]) > c.pose_jump_m or turned > c.pose_jump_rad:
                     self._jumped = True
+            if self._jumped and c.pose_jump_settle_s > 0:
+                # the remembered points sit in the old frame: forget them and look again (operator 2026-12-14). Not ready until then.
+                self._mem, self._last_hit, self._recent, self._candidate = np.zeros((0, 4)), {}, (), {}
+                self._jumped, self._settle_until = False, self.clock() + c.pose_jump_settle_s
+            self._pose = pose if self.clock() < self._settle_until else self._pose
+            if self.clock() < self._settle_until:
+                return self._fail("pose jumped: forgot the memory, looking again")
             if self._jumped:
                 return self._fail("pose jumped: check around the robot, then clear the memory")
         key = tuple(f.stamp for _n, f in frames)
@@ -291,6 +306,7 @@ class FootprintGuard:
         p = np.vstack(clouds)
         cells = obstacle_cells(p, 0.0, c)
         cells = cells[np.hypot(cells[:, 0], cells[:, 1]) >= c.body_inside_m]      # the robot itself (own-body mask leaks, its rope)
+        cells = self._steady(cells)
         if c.memory:
             cells = self._remember(cells, np.vstack(seen_floor), pose, views)
             self._pose = pose
@@ -301,6 +317,22 @@ class FootprintGuard:
         self.info = {"reason": "ok", "floor_z": floors, "own_returns": int(len(self._own)), "cells": int(len(cells)),
                      "remembered": int(len(self._mem))}
         self.info.update(input_age_ms=ages, update_ms=round(1000 * (time.perf_counter() - t_work)))
+
+    def _steady(self, cells: np.ndarray) -> np.ndarray:
+        """Anti-flicker: a cell counts only when live_confirm of the last three updates (this one included) saw something within
+        live_match_m of it. The first update after a start or a clear has no history and passes everything."""
+        c, history = self.cfg, self._recent
+        if c.live_confirm <= 1:
+            return cells
+        self._recent = (history + (cells[:, :2].copy(),))[-2:]
+        if not history or not len(cells):
+            return cells
+        seen = np.ones(len(cells), dtype=int)
+        for old in history:
+            if len(old):
+                d = cells[:, None, :2] - old[None, :, :]
+                seen += (np.einsum("ijk,ijk->ij", d, d) <= c.live_match_m ** 2 + 1e-9).any(axis=1)
+        return cells[seen >= min(c.live_confirm, 1 + len(history))]
 
     def _explain(self, names: list, clouds: list, cells: np.ndarray) -> None:
         """At most every 2 s, when something is closer than a turn needs (0.45 m) ahead or behind: write which cell and which sensor
@@ -389,6 +421,17 @@ class FootprintGuard:
         self._last_hit = {k: s for k, s, ok in zip(keys, last, keep) if ok}
         return mem[keep]
 
+    def turn_sides(self) -> tuple:
+        """(left, right): HORIZONTAL radial distance from the body axis to the nearest obstacle cell ahead on each side (inf = none).
+        For turns in place: a thing beside the robot reads centimetres "ahead" in the forward corridor although it is far to the side."""
+        cells = self._cells
+        if len(cells) == 0:
+            return math.inf, math.inf
+        x, y = cells[:, 0], cells[:, 1]
+        r = np.maximum(0.0, np.hypot(x, y) - 0.5 * self.cfg.cell_m)
+        ahead = (x > 0.0) & (np.abs(y) <= TURN_HALF_WIDTH_M)
+        return tuple(float(r[m].min()) if m.any() else math.inf for m in (ahead & (y >= 0.0), ahead & (y < 0.0)))
+
     def snapshot(self) -> tuple:
         """(oldest input stamp or None, forward reading, rear reading)."""
         if self._stamp is None:
@@ -444,6 +487,7 @@ class GuardWorker:
             self.guard.update()
             stamp, fwd, rear = self.guard.snapshot()
             self._result = None if stamp is None else (self.guard.clock(), stamp, fwd, rear, gen)
+            self._sides = self.guard.turn_sides()
             self.error = None
         except Exception as e:  # noqa: BLE001 - any failure means no reading
             self._result, self.error = None, f"{type(e).__name__}: {e}"
@@ -471,6 +515,10 @@ class GuardWorker:
         if now - r[0] > self.max_result_age_s or now - r[1] > self.max_input_age_s:
             return None
         return r[2] if direction >= 0 else r[3]
+
+    def turn_sides(self) -> tuple | None:
+        """FootprintGuard.turn_sides of the current result, or None without a fresh reading."""
+        return None if self(1) is None else getattr(self, "_sides", None)
 
     def view3d(self, max_points: int = 12000, cell: float = 0.03) -> dict:
         return self.guard.view3d(max_points, cell)

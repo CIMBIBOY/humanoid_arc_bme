@@ -35,7 +35,30 @@ def floor_height(z: np.ndarray, near: np.ndarray, voxel: float) -> float:
     zz = z[near] if near.sum() >= 50 else z
     low = zz[zz <= np.percentile(zz, 5) + 2.5 * voxel]
     layers, n = np.unique(np.round(low / voxel * 2).astype(np.int64), return_counts=True)
-    return float(layers[np.argmax(n)] * voxel / 2)
+    # (2026-12-14: the floor sits ON a boundary; "the fuller layer" swapped every few scans and the obstacle band jumped with it)
+    best = int(np.argmax(n))
+    above = np.count_nonzero(np.round(zz / voxel * 2) == layers[best] + 2)         # (counted over all points: `low` may cut it off)
+    return float((layers[best] + (2 if above >= 0.5 * n[best] else 0)) * voxel / 2)
+
+
+def supported(idx: np.ndarray, band: np.ndarray) -> np.ndarray:
+    """`band` without its lone voxels: one counts only when another obstacle voxel touches it (26 neighbours). Lone returns came and
+    went and painted the costmap red (robot, 2026-12-14). A single thin return is left to the depth guard."""
+    at = np.flatnonzero(band)
+    if len(at) == 0:
+        return band
+    v = idx[at, :3].astype(np.int64) + (1 << 20)
+    key = lambda a: (a[:, 0] << 42) | (a[:, 1] << 21) | a[:, 2]
+    keys = np.sort(key(v))
+    has = np.zeros(len(v), dtype=bool)
+    for d in np.ndindex(3, 3, 3):
+        if d == (1, 1, 1):
+            continue
+        k = key(v + (np.array(d) - 1))
+        has |= keys[np.minimum(np.searchsorted(keys, k), len(keys) - 1)] == k
+    out = np.zeros_like(band)
+    out[at[has]] = True
+    return out
 
 
 def grid_from_voxels(idx: np.ndarray, voxel: float, start, goal, stamps=None, now=None, recent_s: float = float("inf"), z_min: float = 0.15,
@@ -56,7 +79,7 @@ def grid_from_voxels(idx: np.ndarray, voxel: float, start, goal, stamps=None, no
     seen = np.zeros(shape, dtype=bool)
     ground = np.abs(z - floor) < z_min
     seen[ij[ground, 0], ij[ground, 1]] = True
-    band = (z - floor >= z_min) & (z - floor <= z_max)
+    band = supported(idx[inside], (z - floor >= z_min) & (z - floor <= z_max))
     if stamps is not None:
         band &= now - np.asarray(stamps)[inside] <= recent_s
     occ[ij[band, 0], ij[band, 1]] = True
@@ -124,6 +147,9 @@ def _onward(occ: np.ndarray, g: tuple, f: int = 2) -> np.ndarray:
                 heapq.heappush(q, (d + step, c + off))
     out = np.array(dist).reshape(h, w).repeat(f, axis=0).repeat(f, axis=1) * f
     return np.pad(out, ((0, n - out.shape[0]), (0, m - out.shape[1])), mode="edge")
+
+
+PREFER_COST, PREFER_WIDTH_M = 1.5, 0.3
 
 
 def _astar(blocked: np.ndarray, cost: np.ndarray, s: tuple, g: tuple, edge: np.ndarray | None = None, onward: np.ndarray | None = None, min_cells: float = 10.0,
@@ -195,7 +221,8 @@ def _blind_patch(known: np.ndarray, at: tuple, radius_cells: float) -> np.ndarra
 
 
 def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, max_goal_m: float = 30.0, stamps=None, now=None,
-         extra_xy=None, blind_m: float = 1.2, partial: bool = False, origin=None, edge_m: float = 0.45) -> list:
+         extra_xy=None, blind_m: float = 1.2, partial: bool = False, origin=None, edge_m: float = 0.45,
+          prefer=None) -> list:
     """[(x, y), ...] from start to goal (odom metres)."""
     start, goal = np.asarray(start, float), np.asarray(goal, float)
     dist = float(np.linalg.norm(goal - start))
@@ -229,6 +256,17 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.35, m
     blocked &= ~(from_start <= 0.25) | _grow(occ, 0.25 / voxel)
     blocked[s] = False
     cost = np.ones(occ.shape)
+    if prefer is not None and len(prefer) > 1:
+        # a replan stays near the route being walked unless another is clearly shorter: it swapped sides and the robot turned back and
+        # forth (robot, 2026-12-14). Cells away from the old route cost PREFER_COST.
+        pts = np.asarray(prefer, float)
+        dense = np.vstack([a + (b - a) * np.linspace(0.0, 1.0, int(np.linalg.norm(b - a) / (voxel / 2)) + 2)[:, None]
+                           for a, b in zip(pts[:-1], pts[1:])])
+        c = (np.floor(dense / voxel) - lo).astype(np.int64)
+        c = c[np.all((c >= 0) & (c < occ.shape), axis=1)]
+        old = np.zeros_like(occ)
+        old[c[:, 0], c[:, 1]] = True
+        cost[~_grow(old, PREFER_WIDTH_M / voxel)] = PREFER_COST
     edge = onward = None
     if partial:
         # a part route only when a way MAY exist through unseen space: known walls that seal the goal off still refuse it
@@ -287,9 +325,11 @@ def plan(idx, voxel, start, goal, wide_m: float = None, **kw) -> list:
 
 def connect(nav, mapview, stage, min_walk_speed: float, clock) -> None:
     """Give the follower adapter its planner, route check and "what is stopping me" from the map and the obstacle stage."""
-    def planner(a, b, extra=(), origin=None):
+    def planner(a, b, extra=(), origin=None, prefer=None):
         # the 30 m limit is for the operator's goal; a replan may be a little farther than that from it
         kw = {"extra_xy": list(extra), "partial": True, "origin": origin, "max_goal_m": 30.0 if origin is None else 60.0}
+        if prefer is not None:
+            kw["prefer"] = list(prefer)
         if hasattr(mapview, "plan"):            # map_process.RemoteMapView: planned in its own process
             return mapview.plan(a, b, **kw)
         idx, stamps, _pose = mapview.arrays()
