@@ -41,21 +41,6 @@ def test_message_format():
     assert len(ss.command_message(True, False, True)) == len(b"command") + 1280 + 3
 
 
-def test_message_bytes_match_repo_builders():
-    import sys
-    from pathlib import Path
-    p = Path("/var/lib/sim-cache/work/robot_tree")
-    if not (p / "humanoid_arc_bme/onboard/runtime/groot_controller.py").exists():
-        pytest.skip("repo not present")
-    sys.path.insert(0, str(p))
-    try:
-        from humanoid_arc_bme.onboard.runtime.groot_controller import MODE_IDLE, build_command_message, build_planner_message
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"repo module not importable: {e!r}")
-    assert ss.command_message(True, False, True) == build_command_message(True, False, True)
-    assert ss.planner_idle_message() == build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), -1.0, -1.0)
-
-
 def test_schedule_idle_then_start_for_1s_never_stop():
     clk, tr = Clock(), FakeTransport()
     s = ss.SonicStarter(tr, clock=clk)

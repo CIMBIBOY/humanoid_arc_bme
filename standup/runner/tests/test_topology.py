@@ -147,9 +147,10 @@ def test_wait_for_deploy_timeout_names_the_topology(lay, tmp_path):
 RUNNER_FILES = ["getup_runner.py", "getup_scripted.py", "sonic_start.py", "gate_spec.py", "reposition.py"]
 SCRIPTED_FILES = ["player_core.py", "balance.py"]
 # What the demo path may import on the Jetson (JetPack 6: Python 3.10.12 aarch64, observed 2026-11-13): the standard library, numpy,
-# pyyaml (layout), pyzmq (start sender, gate mode), unitree_sdk2py (DDS, `run`/`dry-run`/`record`), onnxruntime (RL policy runner only, lazy).
-ALLOWED = {"numpy", "yaml", "zmq", "unitree_sdk2py", "onnxruntime", "onnx", "pytest"}
-LOCAL = {"getup_runner", "getup_scripted", "sonic_start", "gate_spec", "reposition", "player_core", "balance", "sim_closed_loop"}
+# pyyaml (layout), pyzmq (start sender, gate mode), unitree_sdk2py (DDS, `run`/`dry-run`/`record`).
+ALLOWED = {"numpy", "yaml", "zmq", "unitree_sdk2py", "pytest"}
+LOCAL = {"getup_runner", "getup_scripted", "sonic_start", "gate_spec", "reposition", "player_core", "balance",
+         "humanoid_arc_bme"}   # this repo's package: only onboard/runtime/sonic_wire.py (stdlib only), checked below
 
 
 def _files():
@@ -170,6 +171,14 @@ def test_runner_files_parse_as_python_3_10_and_import_only_what_the_jetson_has(p
             assert n in stdlib or n in ALLOWED or n in LOCAL or n == "__future__", f"{path.name} imports {n}: not on the Jetson's list"
     # stdlib modules added after 3.10 would not exist there
     assert not {n for n in ("tomllib",) if f"import {n}" in path.read_text()}
+
+
+def test_the_package_modules_the_runner_imports_are_stdlib_only():
+    import subprocess
+    code = ("import sys; b = set(sys.modules); import humanoid_arc_bme.onboard.runtime.sonic_wire; "
+            "print(' '.join(sorted({m.split('.')[0] for m in set(sys.modules) - b})))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=RUNNER_DIR.parents[1], capture_output=True, text=True, check=True).stdout.split()
+    assert set(out) - set(sys.stdlib_module_names) == {"humanoid_arc_bme"}
 
 
 def test_tick_compute_time_leaves_a_wide_margin_for_a_slower_cpu():

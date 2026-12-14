@@ -68,6 +68,11 @@ import gate_spec as GS
 import reposition as RP
 from gate_spec import SONIC_DEFAULT  # the one copy of SONIC's default pose
 
+_SCRIPTED = Path(__file__).resolve().parent.parent / "scripted"
+if str(_SCRIPTED) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTED))
+from balance import _LEG, _SOLE, _SOLE_R, _axis_rot, quat_to_rot, sole_points  # noqa: E402,F401  (shared kinematics; re-exported)
+
 # ----------------------------------------------------------------------------------------------------------- robot constants
 MOTOR_JOINTS = (
     "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint", "left_knee_joint", "left_ankle_pitch_joint",
@@ -105,34 +110,7 @@ SONIC_KD = np.array([4.0 * _ARM[m] * _W * k for m, k in _MOTOR])
 DAMPING_KD = 8.0  # the deploy's CreateDampingCommand and the vendor damping (kp 0, kd 8)
 
 # ----------------------------------------------------------------------------------------------------------- kinematics
-# Leg chain (g1_29dof.xml): per body (pos in parent, quat wxyz or None, joint axis). Pelvis origin is the free-joint frame.
-_LEG = {
-    "left": [((0, 0.064452, -0.1027), None, (0, 1, 0)), ((0, 0.052, -0.030465), (0.996179, 0, -0.0873386, 0), (1, 0, 0)),
-             ((0.025001, 0, -0.12412), None, (0, 0, 1)), ((-0.078273, 0.0021489, -0.17734), (0.996179, 0, 0.0873386, 0), (0, 1, 0)),
-             ((0, -9.4445e-05, -0.30001), None, (0, 1, 0)), ((0, 0, -0.017558), None, (1, 0, 0))],
-    "right": [((0, -0.064452, -0.1027), None, (0, 1, 0)), ((0, -0.052, -0.030465), (0.996179, 0, -0.0873386, 0), (1, 0, 0)),
-              ((0.025001, 0, -0.12412), None, (0, 0, 1)), ((-0.078273, -0.0021489, -0.17734), (0.996179, 0, 0.0873386, 0), (0, 1, 0)),
-              ((0, 9.4445e-05, -0.30001), None, (0, 1, 0)), ((0, 0, -0.017558), None, (1, 0, 0))],
-}
-_SOLE = np.array([(-0.05, 0.025, -0.03), (-0.05, -0.025, -0.03), (0.12, 0.03, -0.03), (0.12, -0.03, -0.03)])  # sphere centres
-_SOLE_R = 0.005
-
-
-def quat_to_rot(q) -> np.ndarray:
-    w, x, y, z = (float(v) for v in q)
-    n = math.sqrt(w * w + x * x + y * y + z * z)
-    if not n > 0:
-        raise ValueError("zero quaternion")
-    w, x, y, z = w / n, x / n, y / n, z / n
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
-
-
-def _axis_rot(axis, a) -> np.ndarray:
-    ax = np.asarray(axis, float)
-    k = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
-    return np.eye(3) + math.sin(a) * k + (1 - math.cos(a)) * (k @ k)
+# quat_to_rot (convention: wxyz, body -> world), the leg chain and sole_points: ONE copy, scripted/balance.py.
 
 
 def projected_gravity(quat) -> np.ndarray:
@@ -151,18 +129,6 @@ def tilt_deg(quat) -> float:
 def imu_valid(quat) -> bool:
     qa = np.asarray(quat, float)
     return bool(qa.shape == (4,) and np.isfinite(qa).all() and 0.5 < float(np.linalg.norm(qa)) < 1.5)
-
-
-def sole_points(q29, side: str) -> np.ndarray:
-    """The 4 sole sphere centres of one foot in the pelvis frame."""
-    off = 0 if side == "left" else 6
-    R, p = np.eye(3), np.zeros(3)
-    for k, (pos, bq, axis) in enumerate(_LEG[side]):
-        p = p + R @ np.asarray(pos, float)
-        if bq is not None:
-            R = R @ quat_to_rot(bq)
-        R = R @ _axis_rot(axis, float(q29[off + k]))
-    return p + _SOLE @ R.T
 
 
 def estimate_height(q29, quat) -> tuple[float, float]:

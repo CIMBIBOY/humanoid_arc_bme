@@ -1,7 +1,7 @@
 """GR00T / GEAR-SONIC planner-mode adapter: S1-clamped (vx, vy, wz) -> the deploy's ZMQ `planner` topic.
 
 Sources (OPENED 2026-11-06, see docs/plan/groot-behind-s1.md for the quotes):
-- gear_sonic/utils/teleop/zmq/zmq_planner_sender.py: wire format `[topic bytes][1280-byte JSON header, NUL padded]
+- gear_sonic/utils/teleop/zmq/zmq_planner_sender.py (encoded in sonic_wire.py): wire format `[topic bytes][1280-byte JSON header, NUL padded]
   [little-endian payload]`; header `{"v":1,"endian":"le","count":1,"fields":[{"name","dtype","shape"},...]}`;
   topic `command` = u8 start / u8 stop / u8 planner (+ optional f32 delta_heading); topic `planner` = i32 mode,
   f32[3] movement, f32[3] facing, f32 speed (-1 = mode default), f32 height (-1 = off).
@@ -30,7 +30,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import struct
 import threading
 import time
 
@@ -39,10 +38,10 @@ from ..api.safety import Limits, clamp_joint_targets
 from ..g1_layout import LEFT_HAND_JOINTS, RIGHT_HAND_JOINTS, UPPER_BODY_JOINTS
 from .controllers import Controller
 from .sonic_modes import BY_ID
+# The wire format: ONE codec, sonic_wire.py (re-exported here; every importer of these names keeps working).
+from .sonic_wire import (HEADER_SIZE, MODE_IDLE, OPTIONAL_PLANNER_FIELDS, _header, build_command_message,  # noqa: F401
+                         build_planner_message, decode_message)
 
-HEADER_SIZE = 1280  # zmq_planner_sender.py HEADER_SIZE; the deploy's ZMQPackedMessageSubscriber::HEADER_SIZE agrees
-
-MODE_IDLE = 0  # planner ONNX reference / VR teleop doc: 0 idle, 1 slowWalk, 2 walk, 3 run
 MODE_SLOW_WALK = 1
 MODE_WALK = 2
 # SONIC planner speed ranges (gear_sonic_deploy localmotion_kplanner.hpp l.80-82): mode 1 SLOW_WALK 0.1-0.8 m/s, mode 2 WALK 0.8-2.5,
@@ -51,23 +50,7 @@ MODE_SPEED_RANGE = {1: (0.1, 0.8), 2: (0.8, 2.5), 3: (2.5, 7.5)}
 AUTO_UP_MPS, AUTO_DOWN_MPS, AUTO_DWELL_S = 0.85, 0.75, 1.0      # walk_mode "auto": 1 <-> 2 with hysteresis and a minimum dwell (never 3)
 
 
-def _header(fields: list) -> bytes:
-    raw = json.dumps({"v": 1, "endian": "le", "count": 1, "fields": fields}, separators=(",", ":")).encode()
-    if len(raw) > HEADER_SIZE:
-        raise ValueError("header too large")
-    return raw.ljust(HEADER_SIZE, b"\x00")
-
-
-def build_command_message(start: bool, stop: bool, planner: bool, delta_heading: float | None = None) -> bytes:
-    fields = [{"name": n, "dtype": "u8", "shape": [1]} for n in ("start", "stop", "planner")]
-    payload = struct.pack("BBB", int(bool(start)), int(bool(stop)), int(bool(planner)))
-    if delta_heading is not None:
-        fields.append({"name": "delta_heading", "dtype": "f32", "shape": [1]})
-        payload += struct.pack("<f", float(delta_heading))
-    return b"command" + _header(fields) + payload
-
-
-# Optional planner fields of the deploy (zmq_manager.hpp): name -> number of f32 values. Present only while the arms are
+# Optional planner fields of the deploy (OPTIONAL_PLANNER_FIELDS, sonic_wire.py). Present only while the arms are
 # commanded; a message without them leaves the upper body to the planner (and the deploy clears them after 1 s of silence).
 # The robot path sends only joint targets that went through the S1 clamp (`_advance_upper_body`). The deploy's task-space fields
 # (vr_position / vr_orientation / vr_compliance) and the local trajectory patch (upper_body_trajectory) bypass that clamp: they are NOT
@@ -105,52 +88,6 @@ def from_deploy_order(slots, order: str = "sonic") -> list:
     for i, m in enumerate(SONIC_UB_ORDER_MOTOR):
         out[m - 12] = s[i]
     return out
-
-
-OPTIONAL_PLANNER_FIELDS = {"upper_body_position": 17, "upper_body_velocity": 17, "left_hand_joints": 7, "right_hand_joints": 7}
-
-
-def build_planner_message(mode: int, movement, facing, speed: float = -1.0, height: float = -1.0, **optional) -> bytes:
-    """`optional` takes the OPTIONAL_PLANNER_FIELDS by name (sequences of finite floats of the stated length)."""
-    if len(movement) != 3 or len(facing) != 3:
-        raise ValueError("movement and facing need 3 components")
-    fields = [{"name": "mode", "dtype": "i32", "shape": [1]},
-              {"name": "movement", "dtype": "f32", "shape": [3]},
-              {"name": "facing", "dtype": "f32", "shape": [3]},
-              {"name": "speed", "dtype": "f32", "shape": [1]},
-              {"name": "height", "dtype": "f32", "shape": [1]}]
-    payload = (struct.pack("<i", int(mode)) + struct.pack("<3f", *map(float, movement))
-               + struct.pack("<3f", *map(float, facing)) + struct.pack("<f", float(speed)) + struct.pack("<f", float(height)))
-    for name, values in optional.items():
-        if name not in OPTIONAL_PLANNER_FIELDS:
-            raise ValueError(f"unknown planner field {name!r}")
-        if values is None:
-            continue
-        n = OPTIONAL_PLANNER_FIELDS[name]
-        vals = [float(v) for v in values]
-        if len(vals) != n or not all(math.isfinite(v) for v in vals):
-            raise ValueError(f"{name}: expected {n} finite values")
-        fields.append({"name": name, "dtype": "f32", "shape": [n]})
-        payload += struct.pack(f"<{n}f", *vals)
-    return b"planner" + _header(fields) + payload
-
-
-def decode_message(msg: bytes) -> tuple[str, dict]:
-    """Inverse of the builders (tests and logs): (topic, {field: value})."""
-    topic = "command" if msg.startswith(b"command") else "planner" if msg.startswith(b"planner") else None
-    if topic is None:
-        raise ValueError("unknown topic")
-    body = msg[len(topic):]
-    hdr = json.loads(body[:HEADER_SIZE].rstrip(b"\x00"))
-    off, out = HEADER_SIZE, {}
-    sizes = {"u8": ("B", 1), "i32": ("i", 4), "f32": ("f", 4)}
-    for f in hdr["fields"]:
-        code, n = sizes[f["dtype"]]
-        cnt = math.prod(f["shape"])
-        vals = struct.unpack_from("<" + str(cnt) + code, body, off)
-        off += n * cnt
-        out[f["name"]] = vals[0] if cnt == 1 else tuple(vals)
-    return topic, out
 
 
 class FakeTransport:
