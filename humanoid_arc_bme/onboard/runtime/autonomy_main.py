@@ -172,8 +172,13 @@ def build_stack(cfg: dict, semantics=None, arm=None, door=None) -> RobotStack:
 
         q = Path(ex["walk_profile"]).expanduser()
         walk = load_limits(q if q.is_absolute() else CONFIG_DIR / q)
+    reporter = None
+    if (cfg.get("behaviour") or {}).get("endpoint"):          # the behaviour supervisor runs: report grab / walk (docs/behaviour_chain.md 4)
+        from humanoid_arc_bme.behaviour.client import BehaviourClient, SubModeReporter
+
+        reporter = SubModeReporter(BehaviourClient(str(cfg["behaviour"]["endpoint"])))
     stack = RobotStack(semantics=semantics, arm=arm if arm is not None else build_arm(), runner=runner, executor_cfg=exec_cfg,
-                      door=door if door is not None else build_door(cfg), walk_profile=walk)
+                      door=door if door is not None else build_door(cfg), walk_profile=walk, behaviour=reporter)
     if (cfg.get("language") or {}).get("classifier") == "minilm":    # the grammar first; the MiniLM intent classifier only for what it rejects
         from humanoid_arc_bme.onboard.command.composite import CompositeParser
         from humanoid_arc_bme.onboard.command.embed_intent import load_classifier

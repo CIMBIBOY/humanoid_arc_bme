@@ -23,7 +23,7 @@ switch, default OFF.
 | state | writer of rt/lowcmd | SONIC process |
 |---|---|---|
 | LYING / SETTLE | nobody (motors damped by the last writer's final damping command) | not running |
-| GETUP | supervisor (ScriptedRunner, existing standup/runner code) | spawned behind the START gate while the plan runs |
+| GETUP | supervisor (ScriptedRunner, existing standup/runner code) | spawned behind the START gate when the get-up is accepted; the plan starts after its `[start-gate] loaded` line (its model load starves the CPU; the robot lies, nobody writes meanwhile) |
 | HANDOVER | runner until SONIC's first command (v4: SONIC holds the runner's last command, shadow 0.3 s, fade 1 s) | gate touched |
 | SONIC | SONIC deploy | running |
 | FALL_REFLEX | supervisor (fall guard) after touching SONIC's STOP gate (patched SONIC publishes nothing more, latched) | stop-gated, then terminated |
@@ -41,8 +41,9 @@ max-performance step every time. The max-performance step is done once per boot 
 
 Today both the runner's SonicStarter and the runtime's GrootController BIND tcp://127.0.0.1:5556: they cannot both live in a loop.
 New: the supervisor owns 5556 (PUB, the deploy connects to it). The runtime's GrootController publishes to the supervisor's input port
-(config `sonic_input_endpoint`, default tcp://127.0.0.1:5557; the runtime CONNECTS) and the supervisor forwards those messages to 5556
-only in state SONIC. In HANDOVER the supervisor sends the start + IDLE planner stream itself (the existing SonicStarter logic).
+(config `sonic_input_endpoint`, default tcp://127.0.0.1:5572; the runtime CONNECTS; not 5557: the deploy itself binds 5557, its
+`--zmq-out-port` default with `--output-type all`) and the supervisor forwards those messages to 5556
+only in state SONIC (never a command with stop=1: the runtime's stop goes to the supervisor's control socket). In HANDOVER the supervisor sends the start + IDLE planner stream itself (the existing SonicStarter logic).
 Without the supervisor (old setups) the runtime keeps binding 5556 (config switch), so nothing breaks for a deploy without it.
 
 ## 4. Supervisor <-> runtime/UI contract (local only, 127.0.0.1)
@@ -52,7 +53,8 @@ Supervisor serves ZMQ REP on tcp://127.0.0.1:5571, JSON in/out:
    "sub_mode": "walk|grab|null", "pose": "supine|prone|side_L|side_R|upright|unknown", "plan": name|null, "plan_progress": 0..1|null,
    "fall_guard": "armed|disarmed|falling|landed|done", "sonic": {"running": bool, "pid": int|null, "gate": "waiting|open|stopped|null"},
    "auto_getup": bool, "last_event": str, "events": [[t, str], ...last 20], "faults": [...], "t": unix}
-- {"op":"getup","confirm_clear":true} -> start the chosen plan from LYING/SETTLE (refused otherwise, with the reason)
+- {"op":"getup","confirm_clear":true} -> start the chosen plan from LYING/SETTLE (refused otherwise, with the reason):
+  {"ok": true, "plan": name} | {"ok": false, "error": reason}; the other ops reply {"ok": bool, ...} | {"ok": false, "error": reason}
 - {"op":"stop"} -> operator stop (decide_estop rules); {"op":"damp"}; {"op":"sub_mode","value":"walk|grab"} (sent by the runtime when
   TaskExecutor.grabbing() changes); {"op":"auto_getup","value":bool}
 The runtime's web server proxies these under /api/behaviour/* with its existing token rules (STOP without token, as today).
@@ -69,7 +71,9 @@ runtime's web server and by the Isaac UI server. Security model unchanged (token
 
 ## 6. Package layout after the restructure
 
-- humanoid_arc_bme/behaviour/   supervisor, sonic_process, sonic_gateway (ZMQ), fall guard process, pose classifier, plan registry
+- humanoid_arc_bme/behaviour/   supervisor (state machine + the fall guard as a step of its loop), sonic_process, gateway (ZMQ), dds_io,
+  plans (pose classifier + plan registry), control (REP socket), cli (`python -m humanoid_arc_bme.behaviour check|run`), standup_core
+  (the one sys.path shim to the get-up engine); config/behaviour.yaml; runbook docs/behaviour_runbook.md
 - standup/runner, standup/scripted core (player_core, balance, fall_guard, getup_scripted, getup_runner, gate_spec, sonic_start): kept as the
   get-up engine (imported by behaviour/); experiment trees (standup/scripted/night, dev, hf_*, spec_v*, policy, sonic_ref, bc, handover
   harness experiments) are removed from main at the end, after the audit, when nothing in the product path imports them (git history keeps them).

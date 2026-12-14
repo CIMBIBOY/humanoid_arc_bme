@@ -1,0 +1,21 @@
+# Behaviour supervisor (humanoid_arc_bme/behaviour, docs/behaviour_chain.md, runbook docs/behaviour_runbook.md). Robot values.
+iface: null                          # REQUIRED: the robot's DDS interface (the 192.168.123.x one, `ip -br a`); the runner docs say eth0, deploy/go.sh enP8p1s0
+domain: 0
+run_dir: ~/g1_runs/behaviour         # one sub-folder per start: events.log, sonic_N.log, getup_N_<plan>.npz, gate files (local disk only)
+control_endpoint: tcp://127.0.0.1:5571
+sonic_input_endpoint: tcp://127.0.0.1:5572   # the runtime connects here (robot_runtime.yaml groot.sonic_input_endpoint); NOT 5557 (the deploy's own output port)
+sonic:
+  deploy_dir: ~/GR00T-WholeBodyControl/gear_sonic_deploy_chain   # the SEPARATE copy with the three patches (runbook); never the original tree
+  zmq_port: 5556                     # the gateway binds it; the deploy connects (--zmq-host 127.0.0.1 --zmq-port 5556 are set by the supervisor)
+  ld_library_path: null              # null = inherit; on the Jetson: what scripts/setup_env.sh exports (TensorRT lib + /usr/lib/aarch64-linux-gnu/nvidia)
+  ramp_s: 0.5                        # SONIC_STANDING_START_RAMP_S
+  extra_args: []
+  env: {}                            # e.g. SONIC_HANDOVER_SHADOW_S: 0.3, SONIC_HANDOVER_FADE_S: 1.0 (patch v4 defaults)
+supervisor:
+  auto_getup: false                  # true = no operator confirmation before a get-up (default OFF, docs section 1)
+  fall_guard: true                   # false = EXPLICIT override for a deploy without the stop-gate patch: no fall reflex at all
+  handover_hold: true                # false = EXPLICIT override for a deploy without the v4 hand-over patch
+  vendor_mode_check: true
+fall_guard:
+  spec: standup/scripted/fall_guard_spec_v3.json   # = standup/scripted/night/fall/final_spec_v3.json (Isaac-tuned reflex poses / gains)
+  cfg: {tilt_step: 15}                              # 'ts15', the recommended detector setting of the Isaac pipeline (PIPELINE.md)
