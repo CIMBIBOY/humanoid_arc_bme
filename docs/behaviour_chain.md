@@ -67,6 +67,13 @@ plan + progress, fall guard, SONIC, events; buttons: Get up (with "area is clear
 One page, one JS API layer; GET /api/capabilities tells the page which panels the backend supports (robot vs sim). Served by the robot
 runtime's web server and by the Isaac UI server. Security model unchanged (token; STOP without token; loopback/tailscale bind).
 
+Where it lives: humanoid_arc_bme/ui/static/ (index.html, style.css, app.js; view3d.js = sim 3D view, loaded only on the sim; map2d.js =
+robot 2D/3D lidar map, loaded only on the robot; hbworker.js = sim heartbeat clock) and humanoid_arc_bme/ui/backend.py (panel lists,
+capabilities, BehaviourProxy over behaviour/client.py, endpoint G1_BEHAVIOUR_ENDPOINT, loopback only). The old pages
+(isaac/ui/static/index.html, onboard/runtime/web/static/) are deleted. Both servers: GET /api/capabilities and /api/behaviour/status
+(token); POST /api/behaviour/{getup,damp,auto_getup} (token; getup needs confirm_clear: true); POST /api/behaviour/stop without token;
+the page's main STOP (/api/stop) also forwards a stop to the supervisor. No supervisor: the panel says so, nothing else changes.
+
 ## 6. Package layout after the restructure
 
 - humanoid_arc_bme/behaviour/   supervisor, sonic_process, sonic_gateway (ZMQ), fall guard process, pose classifier, plan registry
