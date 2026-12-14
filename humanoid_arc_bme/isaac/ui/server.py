@@ -1,7 +1,8 @@
-"""HTTP side of the live view: one page, a small JSON / JPEG API over `LiveSim`, and the stack's own command gateway under /gw.
+"""HTTP side of the live view: the shared operator page (humanoid_arc_bme/ui/static, also served by the robot runtime's web server), a small
+JSON / JPEG API over `LiveSim`, the stack's own command gateway under /gw and the behaviour supervisor under /api/behaviour/*.
 
-Everything except the page itself, its three.js files and STOP needs the bearer token. Bind it to loopback or a Tailscale address only
-(`command_gateway.check_bind_host` is applied by `serve`).
+Everything except the page itself, its three.js files and STOP (/api/stop, /api/behaviour/stop) needs the bearer token. Bind it to loopback
+or a Tailscale address only (`command_gateway.check_bind_host` is applied by `serve`).
 """
 
 
@@ -9,11 +10,8 @@ Everything except the page itself, its three.js files and STOP needs the bearer 
 # and with string annotations the nested handlers lose them and every request fails with 422.
 import hmac
 import threading
-from pathlib import Path
 
-STATIC = Path(__file__).resolve().parent / "static"
-THREE_DIR = Path(__file__).resolve().parents[3] / "assets" / "web" / "three-0.170.0"      # filled by ./setup.sh
-THREE_FILES = ("build/three.module.js", "examples/jsm/controls/OrbitControls.js")
+from humanoid_arc_bme.ui.backend import IMPORTMAP, PAGE_FILES, STATIC, THREE_DIR, THREE_FILES, BehaviourProxy, capabilities  # noqa: F401 - THREE_DIR: patched by tests
 
 
 class ClientTracker:
@@ -33,10 +31,15 @@ class ClientTracker:
             return len(self._seen)
 
 
-def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 0.0, 0.0)):
+def page_html() -> str:
+    """The shared page with the import map of the 3D view's three.js (only this server serves three.js; the robot page has no 3D view)."""
+    return (STATIC / "index.html").read_text().replace("</head>", IMPORTMAP + "</head>", 1)
+
+
+def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 0.0, 0.0), behaviour: "BehaviourProxy | None" = None):
     from fastapi import Depends, FastAPI, HTTPException, Request
     from fastapi.responses import HTMLResponse, JSONResponse, Response
-    from pydantic import BaseModel
+    from pydantic import BaseModel, StrictBool
 
     from humanoid_arc_bme.onboard.runtime.command_gateway import StackCommandService, create_app
 
@@ -44,6 +47,7 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
         raise ValueError("a token is required")
     app = FastAPI(title="G1 simulation view", docs_url=None, redoc_url=None, openapi_url=None)
     ses = live.ses
+    behaviour = behaviour if behaviour is not None else BehaviourProxy()     # the sim supervisor; lazy, no socket until asked
 
     def auth(request: Request) -> None:
         got = request.headers.get("authorization", "")
@@ -80,9 +84,25 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
         name: str
         on: bool
 
+    class AutoGetup(BaseModel):
+        value: StrictBool
+
+    class Getup(BaseModel):
+        confirm_clear: StrictBool = False                           # strict: only a JSON true confirms the area is clear
+
     @app.get("/", response_class=HTMLResponse)
+    @app.get("/index.html", response_class=HTMLResponse)
     def index() -> str:
-        return (STATIC / "index.html").read_text()
+        return page_html()
+
+    def page_file(name: str):
+        def serve_file() -> Response:
+            return Response(content=(STATIC / name).read_bytes(), media_type=PAGE_FILES[name], headers={"Cache-Control": "no-store"})
+        return serve_file
+
+    for name in PAGE_FILES:                                         # the page's own files: no token, like the page
+        if name != "index.html":
+            app.add_api_route("/" + name, page_file(name), methods=["GET"])
 
     # no token: a module import cannot send one, and these are public library files
     if not all((THREE_DIR / f).is_file() for f in THREE_FILES):
@@ -94,17 +114,33 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
             raise HTTPException(status_code=404, detail="not found (run ./setup.sh)")
         return Response(content=(THREE_DIR / name).read_bytes(), media_type="application/javascript; charset=utf-8")
 
-    # the shared operator UI (same files the robot server serves): /ui/ talks to this server's heartbeat, cloud, plan and fault routes
-    ui_dir = Path(__file__).resolve().parents[2] / "onboard" / "runtime" / "web" / "static"
-    ui_files = {"": ("index.html", "text/html; charset=utf-8"), "index.html": ("index.html", "text/html; charset=utf-8"),
-                "app.js": ("app.js", "application/javascript; charset=utf-8"), "style.css": ("style.css", "text/css; charset=utf-8")}
+    @app.get("/api/capabilities", dependencies=[Depends(auth)])
+    def caps() -> dict:
+        return capabilities("sim", add=["navmap"] if nav_planner is not None else [], behaviour_endpoint=behaviour.endpoint)
 
-    @app.get("/ui/{name:path}")
-    def shared_ui(name: str) -> Response:
-        if name not in ui_files:
-            raise HTTPException(status_code=404, detail="not found")
-        f, ctype = ui_files[name]
-        return Response(content=(ui_dir / f).read_bytes(), media_type=ctype, headers={"Cache-Control": "no-store"})
+    @app.get("/api/behaviour/status", dependencies=[Depends(auth)])
+    def behaviour_status() -> dict:
+        return behaviour.status()
+
+    def behaviour_answer(op: str, body: dict) -> JSONResponse:
+        code, r = behaviour.command(op, body)
+        return JSONResponse(r, status_code=code)
+
+    @app.post("/api/behaviour/stop")
+    def behaviour_stop() -> JSONResponse:                            # no token: STOP must always work
+        return behaviour_answer("stop", {})
+
+    @app.post("/api/behaviour/getup", dependencies=[Depends(auth)])
+    def behaviour_getup(g: Getup) -> JSONResponse:
+        return behaviour_answer("getup", g.model_dump())
+
+    @app.post("/api/behaviour/damp", dependencies=[Depends(auth)])
+    def behaviour_damp() -> JSONResponse:
+        return behaviour_answer("damp", {})
+
+    @app.post("/api/behaviour/auto_getup", dependencies=[Depends(auth)])
+    def behaviour_auto_getup(a: AutoGetup) -> JSONResponse:
+        return behaviour_answer("auto_getup", a.model_dump())
 
     @app.get("/api/plan", dependencies=[Depends(auth)])
     def plan() -> dict:
@@ -168,7 +204,8 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
 
     @app.post("/api/stop")
     def stop() -> dict:                                              # no token: STOP must always work
-        return live.call("stop", timeout=1.0)
+        behaviour.stop_async()                                       # the supervisor too; queued, the sim's STOP does not wait for it
+        return {**live.call("stop", timeout=1.0), "behaviour": "forwarded"}
 
     @app.post("/api/arm", dependencies=[Depends(auth)])
     def arm(request: Request) -> dict:

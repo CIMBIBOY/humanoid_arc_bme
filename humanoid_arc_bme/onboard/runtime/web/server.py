@@ -1,5 +1,8 @@
 """Operator web UI server: standard library only (http.server + JSON polling, no websockets, no CDN).
 
+The page is the shared operator page (humanoid_arc_bme/ui/static, also served by the Isaac UI server); GET /api/capabilities tells it which
+panels this backend supports. /api/behaviour/* is the behaviour supervisor (docs/behaviour_chain.md section 4) through ui.backend.BehaviourProxy.
+
 Security model:
 - Binds 127.0.0.1. The DEFAULT and recommended access is an SSH tunnel from the laptop
   (`ssh -L 8080:127.0.0.1:8080 <user>@<jetson>`). `--lan` (0.0.0.0) is refused by the CLI unless
@@ -8,7 +11,8 @@ Security model:
   camera images and log downloads may pass ?token=). The page reads it from the URL fragment (#token=...), which the
   browser never sends to the server.
 - Exception: POST /api/stop works WITHOUT the token. Anyone who can reach the page can stop the robot; nobody without
-  the token can move it.
+  the token can move it. It also forwards an operator STOP to the behaviour supervisor (queued, the answer does not wait for it).
+  POST /api/behaviour/stop (the supervisor alone) needs no token either; the other /api/behaviour/* calls do.
 - While armed, only the client id that armed may send heartbeats (others can only STOP).
 - UI-07: at most MAX_CONCURRENT requests are handled at once and each client IP at most RATE_PER_S requests per second
   (failed-auth requests AUTH_FAIL_PER_S); beyond that 503 / 429. STOP is exempt from both. status/plots never take the
@@ -30,11 +34,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from humanoid_arc_bme.ui.backend import PAGE_FILES, STATIC, BehaviourProxy, capabilities
+
 from ..costmap2d import costmap
 
-STATIC = Path(__file__).resolve().parent / "static"
-STATIC_FILES = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/style.css": "style.css"}
-CTYPES = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
+STATIC_FILES = {"/": "index.html", **{"/" + name: name for name in PAGE_FILES}}
 MAX_BODY = 16 * 1024
 MAX_CONCURRENT = 8  # request threads handled at once (STOP exempt)
 SAFETY_SLOTS = 4    # extra slots only for /api/heartbeat: a slow poll (map, plots, resources) must never make the deadman heartbeat 503
@@ -81,10 +85,11 @@ def png_from_frame(fr, max_width: int = 320) -> bytes:
 
 
 class WebApp:
-    def __init__(self, runtime, token: str, host: str = "127.0.0.1", port: int = 8080, clock=time.monotonic):
+    def __init__(self, runtime, token: str, host: str = "127.0.0.1", port: int = 8080, clock=time.monotonic, behaviour: BehaviourProxy | None = None):
         if not token or len(token) < 16:
             raise ValueError("token must be at least 16 characters")
         self.rt, self.token, self.host, self.port, self.clock = runtime, token, host, port, clock
+        self.behaviour = behaviour if behaviour is not None else BehaviourProxy()   # lazy: no socket until the first request
         self._auth_fail_log = 0.0
         self._rate: dict[str, collections.deque] = {}
         self._fail: dict[str, collections.deque] = {}
@@ -122,14 +127,18 @@ class WebApp:
         """Returns (status, content type, body)."""
         if method == "POST" and path == "/api/stop":  # deliberately without the token, before any limit
             confirmed = self.rt.stop("ui" if self.authorized(headers, {}) else f"ui_noauth:{client_ip}")
+            self.behaviour.stop_async()                   # after the runtime STOP, never in its way: queued, not awaited
             st = self.rt.sup.state
             return self._json({"ok": True, "confirmed": bool(confirmed) and st != "armed", "state": st,
-                               "stop_latched": self.rt.sup.stop_latched})
+                               "stop_latched": self.rt.sup.stop_latched, "behaviour": "forwarded"})
         if self._over(self._rate, client_ip, RATE_PER_S):
             return 429, "application/json", b'{"error": "rate limit"}'
         if method == "GET" and path in STATIC_FILES:
-            f = STATIC / STATIC_FILES[path]
-            return 200, CTYPES[f.suffix], f.read_bytes()
+            name = STATIC_FILES[path]
+            return 200, PAGE_FILES[name], (STATIC / name).read_bytes()
+        if method == "POST" and path == "/api/behaviour/stop":  # the supervisor's STOP: without the token, like every STOP
+            code, r = self.behaviour.command("stop")
+            return self._json(r, code)
         if not path.startswith("/api/"):
             return 404, "text/plain", b"not found"
         if path == "/api/ping":
@@ -166,6 +175,10 @@ class WebApp:
         if method == "GET":
             if path == "/api/status":
                 return self._json(rt.status())
+            if path == "/api/capabilities":
+                return self._json(self.capabilities())
+            if path == "/api/behaviour/status":
+                return self._json(self.behaviour.status())
             if path == "/api/plots":
                 return self._json(rt.plots(float((query.get("since") or ["0"])[0])))
             if path.startswith("/api/camera/") and path.endswith(".png"):
@@ -218,6 +231,9 @@ class WebApp:
                     return 404, "text/plain", b"no such log"
                 return 200, "application/octet-stream", (rt.runlog.dir / name).read_bytes()
             return 404, "text/plain", b"not found"
+        if path in ("/api/behaviour/getup", "/api/behaviour/damp", "/api/behaviour/auto_getup"):
+            code, r = self.behaviour.command(path.rsplit("/", 1)[1], p)
+            return self._json(r, code)
         if path == "/api/walk":
             return self._json(rt.set_walk_settings(p, client=client))
         if path == "/api/say":
@@ -305,6 +321,18 @@ class WebApp:
             return self._json({"ok": True, "info": info})
         return 404, "text/plain", b"not found"
 
+    def capabilities(self) -> dict:
+        """GET /api/capabilities: the robot's panels, without the ones this run has no source for."""
+        rt, drop = self.rt, []
+        dist = getattr(getattr(rt, "obstacle", None), "distance", None)
+        if dist is None or not hasattr(dist, "view3d"):
+            drop.append("lidar3d")
+        if getattr(rt, "mapview", None) is None:
+            drop += ["lidar_map", "costmap", "map_clear"]
+        if getattr(rt, "resources", None) is None:
+            drop.append("resources")
+        return capabilities("robot", drop=drop, behaviour_endpoint=self.behaviour.endpoint)
+
     # ---------------------------------------------------------------- http.server glue
     def make_server(self) -> ThreadingHTTPServer:
         app = self
@@ -375,3 +403,4 @@ class WebApp:
         if self.httpd is not None:
             self.httpd.shutdown()
             self.httpd.server_close()
+        self.behaviour.close()

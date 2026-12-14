@@ -15,9 +15,10 @@ def test_setup_server_and_page_agree():
     assert f'THREE_VERSION="{server.THREE_DIR.name.removeprefix("three-")}"' in setup
     for name in server.THREE_FILES:
         assert f" {name}\n" in setup
-    page = (server.STATIC / "index.html").read_text()
+    page = server.page_html()                                        # the shared page plus the import map only this server adds
     assert '"three": "/vendor/three/build/three.module.js"' in page
-    assert "cdn.jsdelivr.net" not in page
+    assert "cdn.jsdelivr.net" not in page and "cdn.jsdelivr.net" not in (server.STATIC / "view3d.js").read_text()
+    assert "importmap" not in (server.STATIC / "index.html").read_text()  # the robot's CSP (script-src 'self') would refuse an inline map
 
 
 def test_server_serves_only_the_listed_files(tmp_path, monkeypatch):
