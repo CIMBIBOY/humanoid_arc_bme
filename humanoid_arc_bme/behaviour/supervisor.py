@@ -366,9 +366,9 @@ class Supervisor:
                 self.set_state("FAULT")
         elif ph == "DAMP":
             self.set_state("DAMP", f"runner fault {r.fault}: damping")
-            if self.lying and self.still_for(t) >= self.cfg.still_s:
+            if self.fresh and self.still_for(t) >= self.cfg.still_s:      # lying, or sitting / propped: damped and still either way
                 self._drop_runner()
-                self._damp_out(t, f"get-up ended ({r.fault}); lying still")
+                self._damp_out(t, f"get-up ended ({r.fault}); robot still, pose {self.pose}")
         elif ph == "FINISHED":
             self._drop_runner()
             self.writer = None
@@ -489,7 +489,7 @@ class Supervisor:
             self.kill_at = None
             self.sonic.terminate()
         self._publish(self._damping())
-        if t >= self.damp_until and ((self.fresh and self.lying and self.still_for(t) >= self.cfg.still_s) or self.after_damp == "FAULT"):
+        if t >= self.damp_until and ((self.fresh and self.still_for(t) >= self.cfg.still_s) or self.after_damp == "FAULT"):
             self.writer = None
             self.idle_state = "SETTLE" if self.after_damp == "SETTLE" else self.idle_state
             self.set_state(self.after_damp, f"damped and still; pose {self.pose}"
@@ -633,12 +633,21 @@ def guard_factory(spec: dict, back_traj: dict):
     return make
 
 
-def runner_factory(run_dir, verbose: bool = True):
-    """ScriptedRunner of a plan on the supervisor's link, with the gate, the deploy log and the start sender of this get-up."""
+def runner_factory(run_dir, verbose: bool = True, layout_overrides: dict | None = None):
+    """ScriptedRunner of a plan on the supervisor's link, with the gate, the deploy log and the start sender of this get-up.
+    layout_overrides {section: {field: value}} (config `getup_layout_overrides`): ISAAC ON A LOADED SHARED PC ONLY (e.g. safety.overrun_factor
+    when other users' jobs stall the loop); the robot config never sets it, the robot runs the layouts exactly as pinned."""
     import os
 
     def make(plan, link, gate, slog, starter, n):
-        r = plan.runner_class()(plan.layout(), None, link, live=True, handover=True, log_path=os.path.join(str(run_dir), f"getup_{n}_{plan.name}.npz"),
+        lay = plan.layout()
+        for sec, kv in (layout_overrides or {}).items():
+            obj = getattr(lay, sec)
+            for k, v in kv.items():
+                if not hasattr(obj, k):
+                    raise ValueError(f"getup_layout_overrides: {sec}.{k} is not a layout field")
+                setattr(obj, k, type(getattr(obj, k))(v))
+        r = plan.runner_class()(lay, None, link, live=True, handover=True, log_path=os.path.join(str(run_dir), f"getup_{n}_{plan.name}.npz"),
                                 verbose=verbose, gate_file=gate, sonic_log=slog, starter=starter, reposition="off")
         r._log_off, r._log_ino = 0, None          # the deploy's log is fresh per spawn: its first lines count (config, mode, loaded)
         return r

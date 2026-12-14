@@ -267,3 +267,18 @@ def test_real_runner_exception_on_lying_robot_damps(tmp_path):
     run(sup, ns, 0.06)
     last = ns.link.published[-1][1]
     assert np.all(last.kp == 0) and np.all(last.kd == 8.0) and sup.runner.phase == "DAMP"
+
+
+def test_layout_overrides_sim_only_knob(tmp_path):
+    from humanoid_arc_bme.behaviour.supervisor import runner_factory as rf
+    plan = P.load_all()["getup_back_i2w"]
+    link = FakeLinkForRunner()
+    r = rf(tmp_path, verbose=False, layout_overrides={"safety": {"overrun_factor": 4}})(plan, link, "/tmp/g", "/tmp/l", None, 1)
+    assert r.lay.safety.overrun_factor == 4.0 and plan.layout().safety.overrun_factor == 2.0
+    with pytest.raises(ValueError):
+        rf(tmp_path, verbose=False, layout_overrides={"safety": {"nope": 1}})(plan, link, "/tmp/g", "/tmp/l", None, 1)
+
+
+def FakeLinkForRunner():
+    from fakes import Clock, FakeLink
+    return FakeLink(Clock())

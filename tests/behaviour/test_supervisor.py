@@ -365,3 +365,19 @@ def test_stale_lowstate_in_sonic_blinds_guard_noted():
     ns.guards[-1].fire_at = ns.clock.t
     run(sup, ns, 0.2)
     assert sup.state == "SONIC" and any("blind" in e[1] for e in sup.status()["events"])
+
+
+def test_runner_damp_ends_when_still_even_if_not_lying():
+    """A get-up that damps a half-risen robot (sitting, tilt < 60 deg) ends once the robot is still: DAMP -> STOPPED (not lying, no plan)."""
+    from fakes import quat_pitch
+    sup, ns = make()
+    to_lying(sup, ns)
+    sup.handle({"op": "getup", "confirm_clear": True})
+    ns.sonic.flags["loaded"] = 1.0
+    run(sup, ns, 0.1)
+    ns.runners[-1].phase = "DAMP"
+    ns.link.quat = quat_pitch(-50)
+    run(sup, ns, 2.2)
+    run(sup, ns, 1.2)
+    st = sup.status()
+    assert st["state"] == "STOPPED" and sup.writer is None and st["plan"] is None

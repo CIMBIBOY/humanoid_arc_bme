@@ -159,7 +159,7 @@ def run(cfg: dict) -> int:
         logf.write(f"{time.time():.3f} {line}\n")
         logf.flush()
 
-    sup = Supervisor(sup_cfg, link, sonic, gateway, plans, guard_factory(spec, plans[P.BACK_PLAN].traj), runner_factory(run_dir),
+    sup = Supervisor(sup_cfg, link, sonic, gateway, plans, guard_factory(spec, plans[P.BACK_PLAN].traj), runner_factory(run_dir, layout_overrides=cfg.get("getup_layout_overrides")),
                      starter_factory(), log=log)
     stop_req = {"n": 0}
 
@@ -168,6 +168,8 @@ def run(cfg: dict) -> int:
     for sg in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sg, on_signal)
     (run_dir / "pid").write_text(str(os.getpid()))
+    if cfg.get("getup_layout_overrides"):
+        log(f"WARNING: get-up layout overrides {cfg['getup_layout_overrides']} (Isaac on a loaded PC only; never on the robot)")
     log(f"supervisor up: run dir {run_dir}, control {server.endpoint}, SONIC port {sc.zmq_port}, gateway input "
         f"{cfg.get('sonic_input_endpoint', DEFAULT_INPUT)}, facts {json.dumps(facts)}")
     dt, handled = sup_cfg.dt, 0

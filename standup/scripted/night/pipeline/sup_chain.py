@@ -54,6 +54,8 @@ ap.add_argument("--getup-timeout", type=float, default=420.0, help="wall s from 
 ap.add_argument("--floor-thick", type=float, default=1.0)
 ap.add_argument("--stream", type=int, default=0)
 ap.add_argument("--max-wall", type=float, default=3600.0)
+ap.add_argument("--overrun-factor", type=float, default=0.0, help="SIM ONLY on a loaded shared PC: the get-up runner's loop-overrun factor "
+                "(layout 2.0: one period > 3 dt or 3 > 2 dt = fault); 0 = layout as pinned")
 args = ap.parse_args()
 for _p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep)):
     sys.path.insert(0, _p)
@@ -211,6 +213,8 @@ def main(out: dict) -> None:
            "sonic": {"deploy_dir": args.deploy_dir, "zmq_port": ports["sonic"], "ld_library_path": args.deploy_ld, "exclusive_host": False,
                      "extra_args": ["--disable-crc-check", "--zmq-out-port", str(ports["deploy_out"])]},
            "supervisor": {"auto_getup": False}, "fall_guard": {"cfg": {"tilt_step": 15}}}
+    if args.overrun_factor:
+        cfg["getup_layout_overrides"] = {"safety": {"overrun_factor": args.overrun_factor}}
     (run_dir / "behaviour_sim.yaml").write_text(json.dumps(cfg, indent=1))       # JSON is YAML
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join([str(ARC / ".deps"), str(REPO), *filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep))])
@@ -301,7 +305,7 @@ def main(out: dict) -> None:
         if not rep.get("ok"):
             c["notes"].append("getup refused")
             break
-        wait(lambda: state() in ("SONIC", "SETTLE", "LYING", "FAULT"), args.getup_timeout)
+        wait(lambda: state() in ("SONIC", "SETTLE", "LYING", "FAULT", "STOPPED"), args.getup_timeout)
         c["state_after_getup"] = state()
         msgs = W["msgs"][n0:]
         t_plan = next((t for t, w, _ in msgs if w == "sup"), None)
@@ -314,7 +318,7 @@ def main(out: dict) -> None:
             out["getup_failures"] = out.get("getup_failures", 0) + 1
             if state() == "FAULT" or out["getup_failures"] > 2:
                 break
-            wait(lambda: state() in ("SETTLE", "LYING"), 60)
+            wait(lambda: state() in ("SETTLE", "LYING", "STOPPED"), 60)
             continue
         sim.advance(3.0)
         win = [x for x in TR if t_son <= x[0] <= t_son + 3.0]
