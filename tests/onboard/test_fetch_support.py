@@ -202,3 +202,47 @@ def test_the_grab_step_runs_from_the_executor(tmp_path):
         obs = SimpleNamespace(stamp=1.0 + 0.1 * i, pose=(0.0, 0.0, 0.0), joints=q, roll=0.0, pitch=0.0, safe=True, base_speed=0.0, held=True, depth=None)
         ex._p_grasp_obj(obs, 0.1)
     assert ex._obj_skill is not None and ex._obj_skill.cfg.table_z_m is not None and ex._obj_skill.status == "running"
+
+
+def test_a_disarm_leaves_the_arms_where_they_are_until_arms_down():
+    import threading
+
+    from humanoid_arc_bme.onboard.runtime.groot_controller import GrootPlannerController
+
+    limits = load_limits(ROOT / "config" / "g1_limits.yaml")
+    sent = []
+    c = GrootPlannerController(SimpleNamespace(send=sent.append), enabled=True, limits=limits, threaded=False, stand_on_disarm="burst")
+    c._synced = True
+    arm = {"body": [0.1] * 17}
+    c._ub = c._ub_goal = arm
+    c._message_builder = None
+    import humanoid_arc_bme.onboard.runtime.groot_controller as G
+    built = []
+    real, G.build_planner_message = G.build_planner_message, lambda *a, **k: built.append(k) or b"m"
+    try:
+        c.on_disarm(1.0, "state_stale")
+        c.release_upper_body()                                   # the task loop letting go must not drop them
+        c.pump(100.0)                                            # far past the burst: still sending
+        assert c._ub == arm and "upper_body_position" in built[-1]
+        c.lower_arms()
+        c.pump(200.0)
+        assert c._ub is None and built[-1] == {}
+    finally:
+        G.build_planner_message = real
+
+
+def test_an_arm_a_task_left_out_stops_pushing_when_blocked():
+    from humanoid_arc_bme.onboard.g1_layout import UPPER_BODY_JOINTS
+    from humanoid_arc_bme.onboard.runtime.groot_controller import GrootPlannerController
+
+    c = GrootPlannerController(SimpleNamespace(send=lambda m: None), enabled=True, limits=load_limits(ROOT / "config" / "g1_limits.yaml"),
+                               threaded=False)
+    c._ub, c._hold_arms = {"body": [0.0] * 17}, True
+    held = [0.0] * 16 + [0.8]                                              # the right wrist resting on a table
+    state = SimpleNamespace(joint_names=UPPER_BODY_JOINTS, joint_pos=held)
+    for i in range(25):
+        c._yield_arms(state, 0.1 * i)
+    assert c._ub["body"][16] == 0.0                                        # under 3 s
+    for i in range(25, 40):
+        c._yield_arms(state, 0.1 * i)
+    assert c._ub["body"][16] == 0.8                                        # then it rests where it is

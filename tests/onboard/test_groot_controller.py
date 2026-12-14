@@ -213,6 +213,7 @@ def test_release_and_disarm_stop_sending_arm_fields():
     assert "upper_body_position" not in planners(tx)[-1] and len(tx.sent) > n
     c.set_upper_body([0.2] * 17, [0.0] * 7, [0.0] * 7)
     c.step(0.15, 0.05, rstate(0.0), (0.0, 0.0, 0.0))
-    c.on_disarm(0.2, "operator")
-    assert "upper_body_position" not in planners(tx)[-1]
+    c.on_disarm(0.2, "operator")                                      # operator 2026-12-15: arms stay where they are
+    assert "upper_body_position" in planners(tx)[-1] and c.status()["upper_body"] is True
+    c.lower_arms()
     assert c.status()["upper_body"] is False

@@ -328,6 +328,8 @@ class GrootPlannerController(Controller):
         self.limits = limits                       # S1 joint limits for the arm/hand targets; without them the arms are refused
         self._ub: dict[str, list[float]] | None = None   # last applied arm/hand targets, streamed until released
         self._ub_goal: dict[str, list[float]] | None = None
+        self._hold_arms = False                       # arms left out at a disarm, still being sent
+        self._ub_blocked_s, self._ub_yield, self._ub_seen_t = 0.0, None, None   # a task's arm held off its target (_yield_arms)
         self._ub_dt = 1.0 / send_hz
         self._lock = threading.Lock()
         self.yaw = 0.0  # facing angle in the deploy's heading-reference frame, integrated from wz (open loop)
@@ -491,14 +493,20 @@ class GrootPlannerController(Controller):
         held = self.hold.release()                        # STOP / disarm / fault while walking: keep the facing last sent
         if held is not None:
             self.yaw = held
-        self.tx.send(build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0))
+        self.tx.send(build_planner_message(MODE_IDLE, (0.0, 0.0, 0.0), self._facing(), -1.0, -1.0,
+                                           **(self._optional() if self._hold_arms else {})))
 
     def _enter_stand_hold(self, now: float) -> None:
         """Lock held by the caller. Zero command, arm/hand control released at once, posture back to standing, IDLE sent now and then streamed
         (stream) or repeated for idle_burst_s (burst). Never sends the deploy's stop control or anything but the IDLE planner message."""
         self._streaming = False
         self._cmd = (0.0, 0.0, 0.0)
-        self._ub = self._ub_goal = self._steady = None
+        # Arms a task had out STAY there (operator 2026-12-15: a disarm or STOP never brings them down): the last targets keep being
+        # sent with the IDLE messages (the deploy drops them after 1 s of silence) until "arms down" or a new task takes them.
+        self._hold_arms = self._ub is not None
+        self._ub_goal = self._steady = None
+        if not self._hold_arms:
+            self._ub = None
         self._posture = None
         self._walking = False                             # LOW-1: walk hysteresis starts from standing again
         self.walk_mode = self.default_mode                # disarm / STOP / fault: IDLE now, the base mode next time
@@ -509,7 +517,7 @@ class GrootPlannerController(Controller):
         if self.enabled:
             self._send_idle()
             self._last_send = now
-            self._idle_until = math.inf if self.stand_on_disarm == "stream" else now + self.idle_burst_s
+            self._idle_until = math.inf if self.stand_on_disarm == "stream" or self._hold_arms else now + self.idle_burst_s
             self._stand_hold = self.stand_on_disarm == "stream"
 
     def brake_now(self, now: float) -> None:
@@ -583,13 +591,20 @@ class GrootPlannerController(Controller):
         with self._lock:
             if self._stand_hold:
                 return                          # STAND HOLD: no arm / hand control until the operator arms again (ignored, not queued)
-            self._ub_goal = goal
+            self._ub_goal, self._hold_arms = goal, False
 
     def release_upper_body(self) -> None:
-        """Stop sending arm/hand fields: the planner's own upper-body motion resumes."""
+        """Stop sending arm/hand fields: the planner's own upper-body motion resumes. Not for arms held since a disarm (lower_arms)."""
         with self._lock:
             self._ub_goal = None
-            self._ub = None
+            if not self._hold_arms:
+                self._ub = None
+
+    def lower_arms(self) -> None:
+        """The operator's "arms down": let go of arms held since a disarm; they go back to the planner's own pose."""
+        with self._lock:
+            self._hold_arms = False
+            self._ub = self._ub_goal = self._ub_yield = None
 
     def _advance_steady(self, state, dt: float) -> None:
         """Ease the upper body towards STEADY_BODY while walking modes are on and nothing else commands the arms. Joints that are
@@ -627,6 +642,26 @@ class GrootPlannerController(Controller):
         self._steady = self._yield = q
         return True
 
+    def _yield_arms(self, state, now: float) -> None:
+        """The same for arms a task has out (working, holding, or kept at a disarm): held BLOCKED_RAD off the target for BLOCKED_S
+        (something is in the way), the target becomes where the arm is, so it stops pushing. A new, different goal takes over."""
+        dt = 0.0 if self._ub_seen_t is None else max(0.0, min(0.2, now - self._ub_seen_t))
+        self._ub_seen_t = now
+        if self._ub is None or state is None:
+            self._ub_blocked_s = 0.0
+            return
+        measured = dict(zip(state.joint_names, state.joint_pos))
+        q = [measured.get(n) for n in UPPER_BODY_JOINTS]
+        if any(v is None for v in q):
+            return
+        body = self._ub["body"]
+        off = max(abs(a - b) for a, b in zip(q[3:], body[3:]))
+        self._ub_blocked_s = self._ub_blocked_s + dt if off > self.BLOCKED_RAD else 0.0
+        if self._ub_blocked_s >= self.BLOCKED_S:
+            self._ub_yield = list((self._ub_goal or self._ub)["body"])        # the goal that pushed: not resumed
+            self._ub = {**self._ub, "body": list(body[:3]) + q[3:]}
+            self._ub_blocked_s = 0.0
+
     def _advance_upper_body(self, state, dt: float) -> None:
         """Rate-limit and clamp the arm/hand goal against the last applied targets (the measured pose on the first tick)."""
         goal = self._ub_goal
@@ -642,6 +677,11 @@ class GrootPlannerController(Controller):
             if any(p is None for p in prev):
                 raise ValueError(f"state does not report every {key} joint; refusing to move it")
             out[key], _events = clamp_joint_targets(jn, goal[key], prev, max(dt, 1e-3), self.limits)
+        if self._ub_yield is not None:
+            if "body" in goal and self._ub is not None and max(abs(a - b) for a, b in zip(goal["body"], self._ub_yield)) < 0.1:
+                out["body"] = self._ub["body"]                 # still the goal that was blocked: stay where the arm is
+            else:
+                self._ub_yield = None
         self._ub = out
 
     # ---- Controller interface
@@ -862,6 +902,7 @@ class GrootPlannerController(Controller):
                         self._facing_resync_step(now, dt, state, cmd, meas)
                 else:
                     self._resync_t = None
+                self._yield_arms(state, now)
                 self._advance_upper_body(state, dt)
                 self._advance_steady(state, dt)
         if self._thread is None:
@@ -904,6 +945,9 @@ class GrootPlannerController(Controller):
 
     def idle(self, now, state):
         """Every tick while disarmed: drives the post-STOP IDLE burst when there is no sender thread."""
+        if self._hold_arms:
+            with self._lock:
+                self._yield_arms(state, now)
         if self._thread is None:
             self.pump(now)
 
