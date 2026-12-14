@@ -192,7 +192,8 @@ def test_robot_behaviour_stop_is_exempt_from_rate_and_slot_limits(robot):
         app._over(app._rate, "127.0.0.1", RATE_PER_S)                                 # this IP's budget is spent
     assert req(base + "/api/status")[0] == 429
     for _ in range(MAX_CONCURRENT):
-        assert app._busy.acquire(blocking=False)                                      # and every request slot is taken
+        assert app._busy.acquire(timeout=2.0)                                         # and every request slot is taken (the 429's
+                                                                                      # handler frees its slot just AFTER its reply)
     try:
         assert req(base + "/api/status")[0] == 503
         for path in ("/api/behaviour/stop", "/api/stop"):
