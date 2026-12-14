@@ -24,8 +24,8 @@ Everything below is PREPARED, NOT RUN ON THE ROBOT. Robot on the gantry, rope ta
 cd /work && .venv/bin/python -m humanoid_arc_bme.onboard.runtime serve --io unitree --iface enP8p1s0 \
     --camera none --groot --autonomy config/autonomy.yaml --limits g1_limits_firstwalk.yaml --bind tailscale
 ```
-Open the printed URL from your PC over Tailscale (`http://100.73.43.37:8080/#token=...`). The token is printed once.
-(`--bind tailscale` binds only the Tailscale address; without it the UI is loopback-only: `ssh -L 8080:127.0.0.1:8080 unitree@100.73.43.37`.)
+Open the printed URL from your PC over Tailscale (`http://<robot-tailscale-ip>:8080/#token=...`). The token is printed once.
+(`--bind tailscale` binds only the Tailscale address; without it the UI is loopback-only: `ssh -L 8080:127.0.0.1:8080 unitree@$ROBOT_HOST`.)
 
 ## 4. Order of tests in the client (stop at the first surprise)
 1. Observe only, DISARMED: Resources card (clocks locked, temps), Map card (pose appears, voxels accumulate), `fixes` > 0.

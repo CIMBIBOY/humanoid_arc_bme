@@ -1,7 +1,7 @@
 """Joint-space standing balance for the end of the scripted get-up (numpy only; runs on the robot PC as well).
 
 The robot has no height or COM sensor, so the centre of mass is estimated from the joint angles and the IMU: leg forward
-kinematics (copied from runner/getup_runner.py, SONIC's g1_29dof.xml chain) give both feet in the pelvis frame, the IMU
+kinematics (SONIC's g1_29dof.xml chain, defined here for the whole engine) give both feet in the pelvis frame, the IMU
 rotates them into a gravity-aligned heading frame, and the COM is taken as a fixed point in the pelvis frame (measured in
 MuJoCo at SONIC's default pose, COM_PELVIS). The controller shifts the ankle (and hip) pitch/roll targets:
 
@@ -18,6 +18,9 @@ import math
 
 import numpy as np
 
+# ----------------------------------------------------------------------------------------------- shared kinematics
+# The ONE copy of the leg kinematics of the get-up engine: getup_runner.py, fall_guard.py and player_core.py import it from here.
+# Leg chain (SONIC's g1_29dof.xml): per body (pos in parent, quat wxyz or None, joint axis). Pelvis origin is the free-joint frame.
 _LEG = {
     "left": [((0, 0.064452, -0.1027), None, (0, 1, 0)), ((0, 0.052, -0.030465), (0.996179, 0, -0.0873386, 0), (1, 0, 0)),
              ((0.025001, 0, -0.12412), None, (0, 0, 1)), ((-0.078273, 0.0021489, -0.17734), (0.996179, 0, 0.0873386, 0), (0, 1, 0)),
@@ -26,25 +29,35 @@ _LEG = {
               ((0.025001, 0, -0.12412), None, (0, 0, 1)), ((-0.078273, -0.0021489, -0.17734), (0.996179, 0, 0.0873386, 0), (0, 1, 0)),
               ((0, 9.4445e-05, -0.30001), None, (0, 1, 0)), ((0, 0, -0.017558), None, (1, 0, 0))],
 }
-_SOLE = np.array([(-0.05, 0.025, -0.03), (-0.05, -0.025, -0.03), (0.12, 0.03, -0.03), (0.12, -0.03, -0.03)])
+_SOLE = np.array([(-0.05, 0.025, -0.03), (-0.05, -0.025, -0.03), (0.12, 0.03, -0.03), (0.12, -0.03, -0.03)])  # sphere centres
+_SOLE_R = 0.005
 
 
-def quat_to_rot(q):
+def quat_to_rot(q) -> np.ndarray:
+    """Rotation matrix of a quaternion.
+
+    Convention: q = (w, x, y, z), scalar FIRST (unitree_hg rt/lowstate imu_state.quaternion, MuJoCo, Isaac); Hamilton product;
+    the matrix maps body-frame vectors into the world frame (v_world = R @ v_body), so R[2, :] is world-up in body coordinates and
+    R[2, 2] = cos(tilt). The input is normalised; a zero or non-finite norm raises ValueError (callers check imu_valid first)."""
     w, x, y, z = (float(v) for v in q)
     n = math.sqrt(w * w + x * x + y * y + z * z)
+    if not n > 0:
+        raise ValueError("zero quaternion")
     w, x, y, z = w / n, x / n, y / n, z / n
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
                      [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
                      [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
 
 
-def _axis_rot(axis, a):
+def _axis_rot(axis, a) -> np.ndarray:
+    """Rotation by angle a (rad, right-handed) about a unit axis (Rodrigues)."""
     ax = np.asarray(axis, float)
     k = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
     return np.eye(3) + math.sin(a) * k + (1 - math.cos(a)) * (k @ k)
 
 
-def sole_points(q29, side):
+def sole_points(q29, side: str) -> np.ndarray:
+    """The 4 sole sphere centres of one foot in the pelvis frame (q29 in unitree motor order: legs 0-5 left, 6-11 right)."""
     off = 0 if side == "left" else 6
     R, p = np.eye(3), np.zeros(3)
     for k, (pos, bq, axis) in enumerate(_LEG[side]):
@@ -55,7 +68,7 @@ def sole_points(q29, side):
     return p + _SOLE @ R.T
 
 
-# COM of the whole robot in the pelvis frame at SONIC's default pose (MuJoCo model, measured by balance_calib in sim_rise.py)
+# COM of the whole robot in the pelvis frame at SONIC's default pose (MuJoCo model, measured 2026-12-10)
 COM_PELVIS = np.array([0.0, 0.0, 0.0])
 E_REF = np.array([0.0, 0.0])
 

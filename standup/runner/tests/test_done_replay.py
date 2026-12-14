@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import getup_runner as g
-from conftest import RUNNER_DIR, UPRIGHT, concat, lying, make_tiny_onnx, quat_pitch, run, segment, standing
+from getup_helpers import concat, LAYOUT_FILE, lying, quat_pitch, run, RUNNER_DIR, segment, standing, UPRIGHT
 
 
 def det(lay):
@@ -56,7 +56,7 @@ def test_done_just_inside(lay, kw):
 
 
 def test_joint_speed_is_low_passed(lay):
-    """One 20 ms spike of 1 rad/s does not reset the check (a raw limit never passed in agent 2's sim: jitter); a steady
+    """One 20 ms spike of 1 rad/s does not reset the check (a raw limit never passed in the Isaac hand-overs: jitter); a steady
     0.4 rad/s does block it."""
     d = det(lay)
     feed(d, 0.0, 0.3, 0.75, 2.0)
@@ -92,7 +92,7 @@ def test_full_flow_handover(lay, tmp_path):
     tr = full_trace(foreign=[8.5])
     log = tmp_path / "log.npz"
     link = g.ReplayLink(tr, can_command=True)
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     r = g.Runner(lay, ZeroPolicy(), link, live=True, verbose=False, log_path=log)
     code = r.run()
     phases = [m.split()[1] for _t, m in r.events if m.startswith("-> ")]
@@ -120,7 +120,7 @@ def test_full_flow_handover(lay, tmp_path):
 
 
 def test_no_handover_keeps_policy_at_done(lay):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     pol = ZeroPolicy()
     link = g.ReplayLink(full_trace(), keys=[(9.0, "x")], can_command=True)
     r = g.Runner(lay, pol, link, live=True, verbose=False, handover=False)
@@ -143,35 +143,18 @@ def test_foreign_writer_in_policy_hold_releases(lay):
     assert not [t for t, _c in link.published if t > 8.0 + 1e-9]
 
 
-def test_tiny_onnx_and_cli_replay(lay, tmp_path):
-    pytest.importorskip("onnxruntime")
-    onnx_path = tmp_path / "standup.onnx"
-    make_tiny_onnx(onnx_path, lay.obs_dim(), lay.n_act)
-    pol = g.OnnxPolicy(onnx_path, lay.obs_dim(), lay.n_act)
-    assert pol(np.zeros(lay.obs_dim(), np.float32)).shape == (29,)
-    with pytest.raises(g.LayoutError, match="input width"):
-        g.OnnxPolicy(onnx_path, lay.obs_dim() + 1, lay.n_act)
-    tm = g.time_policy(pol, lay.obs_dim(), n=50)
-    assert tm["p99_ms"] < 6.0
-    # CLI end to end: layout copy pointing at the tiny model, replay file, scheduled key
-    import yaml
-    d = yaml.safe_load(open(RUNNER_DIR / "layout_standup_g1.yaml"))
-    d["policy"] = str(onnx_path)
-    lp = tmp_path / "layout.yaml"
-    lp.write_text(yaml.safe_dump(d))
+def test_base_cli_has_no_controller_of_its_own(tmp_path):
+    """check / dry-run / replay / run need a controller: the base CLI points at getup_scripted.py instead of running anything."""
     rp = tmp_path / "trace.npz"
-    np.savez(rp, **full_trace(foreign=[8.5]))
-    out = subprocess.run([sys.executable, str(RUNNER_DIR / "getup_runner.py"), "replay", "--layout", str(lp), "--replay", str(rp),
+    np.savez(rp, **full_trace())
+    out = subprocess.run([sys.executable, str(RUNNER_DIR / "getup_runner.py"), "replay", "--layout", str(LAYOUT_FILE), "--replay", str(rp),
                           "--log", str(tmp_path / "cli.npz")], capture_output=True, text=True, timeout=120)
-    assert out.returncode == 0, out.stdout + out.stderr
-    assert "HOLD_FOR_SONIC" in out.stdout and "RELEASED" in out.stdout and "BLEND" not in out.stdout
-    out = subprocess.run([sys.executable, str(RUNNER_DIR / "getup_runner.py"), "replay", "--layout", str(lp), "--replay", str(rp),
-                          "--keys", "1.0:x", "--log", str(tmp_path / "cli2.npz")], capture_output=True, text=True, timeout=120)
-    assert out.returncode == 2 and "-> DAMP" in out.stdout
+    assert out.returncode == 2 and "getup_scripted.py" in out.stderr, out.stdout + out.stderr
+    assert not (tmp_path / "cli.npz").exists()
 
 
 def test_precheck(lay):
-    from conftest import PRONE, ZeroPolicy
+    from getup_helpers import PRONE, ZeroPolicy
     tr = concat(lying(0, 1.0))
     link = g.ReplayLink(tr)
     r = g.Runner(lay, ZeroPolicy(), link, live=False, verbose=False)
@@ -193,7 +176,7 @@ def test_precheck(lay):
 def test_gate_protocol_order_stop_then_touch(lay, tmp_path):
     """PROTOCOL.md: gate check 0.5 s -> stop publishing -> touch -> SONIC's first rt/lowcmd -> released; nothing sent after
     the touch (never two writers)."""
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     gate = tmp_path / "gate"
     link = g.ReplayLink(full_trace(foreign=[5.55]), can_command=True)   # SONIC writes 30 ms after the touch
     r = g.Runner(lay, ZeroPolicy(), link, live=True, verbose=False, gate_file=str(gate))
@@ -206,7 +189,7 @@ def test_gate_protocol_order_stop_then_touch(lay, tmp_path):
 
 
 def test_gate_no_sonic_takes_back_over(lay, tmp_path):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     gate = tmp_path / "gate"
     link = g.ReplayLink(full_trace(), can_command=True)
     r = g.Runner(lay, ZeroPolicy(), link, live=True, verbose=False, gate_file=str(gate))
@@ -220,7 +203,7 @@ def test_gate_no_sonic_takes_back_over(lay, tmp_path):
 
 
 def test_gate_check_thresholds_block(lay, tmp_path):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     tr = full_trace()
     tr["q"][tr["t"] >= 5.0, 3] += 0.2          # knees 0.2 rad off SONIC's default: leg_err > 0.15
     link = g.ReplayLink(tr, can_command=True)
@@ -235,7 +218,7 @@ LOADED = "[start-gate] loaded; NO rt/lowcmd until /tmp/g is touched AFTER this l
 
 
 def gated_runner(lay, tmp_path, trace, name="gate", **kw):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     link = g.ReplayLink(trace, can_command=True)
     log = tmp_path / f"{name}.log"
     log.write_text("loading models...\n")
@@ -244,7 +227,7 @@ def gated_runner(lay, tmp_path, trace, name="gate", **kw):
 
 
 def test_gate_waits_for_sonic_loaded_line(lay, tmp_path):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     log = tmp_path / "sonic.log"
     log.write_text("loading models...\n")
     link = g.ReplayLink(full_trace(), can_command=True)
@@ -335,7 +318,7 @@ def test_fake_deploy_exits_3_right_after_gate_get_up_resumes_at_once(lay, tmp_pa
 
 def test_gate_never_in_dry_run_and_status_file(lay, tmp_path):
     import json as _json
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     st = tmp_path / "status.json"
     link = g.ReplayLink(full_trace(), can_command=False)
     r = g.Runner(lay, ZeroPolicy(), link, live=False, verbose=False, gate_file=str(tmp_path / "gate"), status_file=str(st))
@@ -353,7 +336,7 @@ def test_gate_never_in_dry_run_and_status_file(lay, tmp_path):
 
 
 def test_ramp_only_freezes_start_pose(lay):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     link = g.ReplayLink(concat(lying(0, 5.0)), keys=[(4.0, "d")], can_command=True)
     pol = ZeroPolicy()
     r = g.Runner(lay, pol, link, live=True, verbose=False, ramp_only=True)
@@ -365,7 +348,7 @@ def test_ramp_only_freezes_start_pose(lay):
 
 
 def test_summary(lay, tmp_path):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     log = tmp_path / "s.npz"
     link = g.ReplayLink(full_trace(foreign=[8.5]), can_command=True)
     g.Runner(lay, ZeroPolicy(), link, live=True, verbose=False, log_path=log).run()
@@ -374,7 +357,7 @@ def test_summary(lay, tmp_path):
 
 
 def test_fault_in_gate_window_is_held_back(lay, tmp_path):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     # key 10 ms after the touch, SONIC writes 40 ms after: nothing is sent, SONIC takes over (exit 0)
     link = g.ReplayLink(full_trace(foreign=[5.58]), can_command=True, keys=[(5.55, "x")])
     r = g.Runner(lay, ZeroPolicy(), link, live=True, verbose=False, gate_file=str(tmp_path / "g"))
@@ -389,7 +372,7 @@ def test_fault_in_gate_window_is_held_back(lay, tmp_path):
 
 
 def test_gate_touch_failure_keeps_balancing(lay, tmp_path):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     link = g.ReplayLink(full_trace(), can_command=True)
     r = g.Runner(lay, ZeroPolicy(), link, live=True, verbose=False, gate_file=str(tmp_path / "missing_dir" / "gate"))
     r.run()
@@ -426,7 +409,7 @@ def test_exit3_seen_only_in_log(lay, tmp_path):
 
 
 def test_exit3_with_held_back_key_never_damps(lay, tmp_path):
-    from conftest import ZeroPolicy
+    from getup_helpers import ZeroPolicy
     tr = full_trace()
     link = g.ReplayLink(tr, can_command=True, keys=[(5.55, "x")])          # key inside the gate window
     log = tmp_path / "gate.log"

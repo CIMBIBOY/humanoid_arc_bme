@@ -1,13 +1,19 @@
 #!/bin/bash
-# usage: pick_plan_run.sh NAME "pick_plan_sim args"      ONE trial of scripts/isaac/pick_plan_sim.py under guarded_run --kit (one Kit job at a time).
+# usage: pick_plan_run.sh NAME "pick_plan_sim args"      ONE trial of scripts/isaac/pick_plan_sim.py under the guard (one Kit job at a time).
 #   e.g.  pick_plan_run.sh pp_s2_cup_0 "--mode pickplace --case cup_table --controller standin --seed 0"
-# Same environment as /var/lib/sim-cache/work/pick_run.sh; the tree is the PICK COPY (humanoid_arc_pick), the guard tool the original's (read-only use).
-# NOT RUN YET: a human coordinator runs it. Result JSON: $ARC_DATA_DIR/pipeline_test/gates/NAME.json (one per trial), log: $W/logs/NAME.guard.txt
-W=/var/lib/sim-cache/work
-cd $W/humanoid_arc_pick/humanoid_arc_bme || exit 1
-source $W/kit_env.sh
-DEPLOY=$W/GR00T-WholeBodyControl/gear_sonic_deploy; LDP=$W/TensorRT/lib:$W/cuda-12.9/lib64:$W/onnxruntime/lib
-export HUMANOID_ARC_DDS_LIB=$W/cyclonedds_010x/lib/libddsc.so.0 HUMANOID_ARC_ARM_OVERRIDE=${ARM_OVERRIDE:-0}
+# env (required): ARC_ISAAC_PY (Isaac's python.sh), ARC_DATA_DIR (scenes and results), DEPLOY and LDP (the sim SONIC deploy and its
+#   library path), ARC_GUARD (guarded_run.py of the guard tool). Optional: KIT_ENV (a file sourced first), HUMANOID_ARC_DDS_LIB,
+#   ARM_OVERRIDE (default 0), KIT_EXTRA.
+# NOT RUN YET: a human coordinator runs it. Result JSON: $ARC_DATA_DIR/pipeline_test/gates/NAME.json, log: $ARC_DATA_DIR/pipeline_test/logs/NAME.guard.txt
+set -u
+: "${ARC_ISAAC_PY:?set ARC_ISAAC_PY to Isaac's python.sh}" "${ARC_DATA_DIR:?set ARC_DATA_DIR}" "${DEPLOY:?set DEPLOY to the sim deploy dir}"
+: "${LDP:?set LDP to the deploy's LD_LIBRARY_PATH}" "${ARC_GUARD:?set ARC_GUARD to guarded_run.py}"
+cd "$(dirname "$0")/../.." || exit 1
+[ -n "${KIT_ENV:-}" ] && source "$KIT_ENV"
+export HUMANOID_ARC_ARM_OVERRIDE=${ARM_OVERRIDE:-0}
+LOG=$ARC_DATA_DIR/pipeline_test/logs; mkdir -p "$LOG" "$ARC_DATA_DIR/pipeline_test/gates"
 while [ "$(awk '{print int($1)}' /proc/loadavg)" -ge 8 ]; do sleep 20; done
-python3 $W/humanoid_arc/tools/guard/guarded_run.py run --name $1 --cores 4 --mem 16 --timeout 600 --wait 900 --kit -- $ARC_ISAAC_PY scripts/isaac/pick_plan_sim.py --scene $ARC_DATA_DIR/scratch_scenes/wg0.2.0-house3-001208 --deploy-dir $DEPLOY --deploy-ld $LDP $2 --out $ARC_DATA_DIR/pipeline_test/gates/$1.json $KIT_EXTRA > $W/logs/$1.guard.txt 2>&1
-grep -q 'event pause' $W/logs/$1.guard.txt && echo "PAUSED $1" || echo "DONE $1"
+python3 "$ARC_GUARD" run --name "$1" --cores 4 --mem 16 --timeout 600 --wait 900 --kit -- "$ARC_ISAAC_PY" scripts/isaac/pick_plan_sim.py \
+  --scene "$ARC_DATA_DIR/scratch_scenes/wg0.2.0-house3-001208" --deploy-dir "$DEPLOY" --deploy-ld "$LDP" $2 \
+  --out "$ARC_DATA_DIR/pipeline_test/gates/$1.json" ${KIT_EXTRA:-} > "$LOG/$1.guard.txt" 2>&1
+grep -q 'event pause' "$LOG/$1.guard.txt" && echo "PAUSED $1" || echo "DONE $1"

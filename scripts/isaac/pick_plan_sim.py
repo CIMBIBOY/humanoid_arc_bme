@@ -1,8 +1,8 @@
-"""[pick_plan_sim.py = pick_skill_sim.py + trial modes; setup code copied, loop and metrics new. NOT RUN YET]
+"""[pick_plan_sim.py: the pick skill in Isaac with trial modes (from the removed pick_skill_sim). NOT RUN YET]
 
 Run the ONBOARD pick-and-place skill (onboard/skills/pick_object.py, PickObjectSkill) in Isaac under the real SONIC deploy (physics only).
 
-    python.sh scripts/isaac/pick_skill_sim.py --scene <scene> --deploy-dir <..> --deploy-ld <..> --case cup_table|box_table|box_floor|glasses_floor
+    python.sh scripts/isaac/pick_plan_sim.py --scene <scene> --deploy-dir <..> --deploy-ld <..> --case cup_table|box_table|box_floor|glasses_floor
         [--seed S] [--dist 0.40] --out r.json
 
 The scene (house3) has no pickable objects, so this script adds SCRATCH objects in room r0 in front of the spawn pose before the physics starts:

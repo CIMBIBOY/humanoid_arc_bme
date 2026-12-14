@@ -1,7 +1,0 @@
-classes ['s', 'b'] fall items 168
-init cost 4.751 post-fire hand-free 143 / 168
-gen 0 best 4.689 ok 143/168 mean 5.899 overall 4.689 (167s)
-gen 1 best 5.014 ok 140/168 mean 5.831 overall 4.689 (180s)
-gen 2 best 4.450 ok 145/168 mean 5.509 overall 4.450 (173s)
-gen 3 best 4.359 ok 145/168 mean 5.438 overall 4.359 (170s)
-gen 4 best 4.549 ok 144/168 mean 5.291 overall 4.359 (173s)

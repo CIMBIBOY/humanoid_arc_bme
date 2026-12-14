@@ -361,7 +361,7 @@ copy the block into robot_runtime.yaml; unknown keys or bad values stop the star
   logs the `obstacle_stage_config` event. The ramp mode's status dict is unchanged.
 - The memory (blind zone, walk-dead-band travel, turn_memory slow turn, CLEAR MEMORY) works the same way in both modes.
 
-**Example values (config/obstacle_stopdist_example.yaml, Isaac numbers from obstacle_measured_sim.md, confirm on the real robot Monday):**
+**Example values (config/obstacle_stopdist_example.yaml, Isaac numbers, confirm on the real robot Monday):**
 stop_table 0.30 -> 0.162, 0.40 -> 0.196, 0.50 -> 0.337 m. These are the worst of 5 stops per speed, taking the worse of IDLE and the
 guard-style ramp stop, because the runtime ramps the command down before SONIC goes IDLE. With reaction_s 0.4, stop_margin_m 0.15 and
 turn_clearance_m 0.50, **d_stop is 0.432 m at 0.3 m/s, 0.506 m at 0.4 m/s and 0.687 m at 0.5 m/s.** The ramp rule stops these speeds at

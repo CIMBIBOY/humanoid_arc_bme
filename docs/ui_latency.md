@@ -16,7 +16,7 @@ is requested from the server side (`work/requests_for_robot_code.md`, section UI
 | 5 | server accel ramp (operator accel vx 0.5 m/s^2, move_eps 0.02) | 60 ms to cross move_eps from rest; 140 ms to fall back below it on release (stop_factor 3) | requested: 20 ms up (accel 1.5), 0 ms down (release = brake) | model + probe |
 | 6 | supervisor | deadman 0.3 s, `need_neutral`, `held` required; not a latency except that a missing heartbeat zeroes the command | unchanged | operator.py |
 | 7 | controller sender | 20 Hz, uniform phase: 0-50 ms (mean 25) plus the 50 Hz control tick 0-20 ms (mean 10) | unchanged (request: wake the sender on a brake) | model |
-| 8 | SONIC itself | from rest 10 cm in ~0.8 s, 90 % speed in 0.8-1.0 s, IDLE stops in 0.5-0.6 s / 8-19 cm, speed 0 keeps walking 1.2-1.4 s / 22-42 cm; a command <= 0.15 m/s only steps in place (notes_sim.md "SONIC gait test") | cannot be changed here | notes |
+| 8 | SONIC itself | from rest 10 cm in ~0.8 s, 90 % speed in 0.8-1.0 s, IDLE stops in 0.5-0.6 s / 8-19 cm, speed 0 keeps walking 1.2-1.4 s / 22-42 cm; a command <= 0.15 m/s only steps in place (Isaac SONIC gait test) | cannot be changed here | notes |
 
 Measured on the fake stack (`tests/onboard/ui_latency_probe.py`, firstwalk limits, vx 0.2, 10 trials, requests sent like the new UI sends them):
 

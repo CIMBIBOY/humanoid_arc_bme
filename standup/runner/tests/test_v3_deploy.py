@@ -8,7 +8,7 @@ import time
 import pytest
 
 import getup_runner as g
-from conftest import ZeroPolicy, concat, lying
+from getup_helpers import ZeroPolicy, concat, lying
 
 FAKE = r'''
 import os, sys, time

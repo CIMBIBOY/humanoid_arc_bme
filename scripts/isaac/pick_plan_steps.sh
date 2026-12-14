@@ -7,7 +7,7 @@
 # Controller: CONTROLLER=standin (default; the audit says stand-in first, SONIC after) | sonic. Results: gates/pp_s<STEP>_*.json, summary:
 #   python3 scripts/isaac/pick_plan_summary.py "$ARC_DATA_DIR/pipeline_test/gates/pp_s<STEP>_*.json"
 # NOT RUN YET. ~100 s per trial.
-W=/var/lib/sim-cache/work; HERE=$W/humanoid_arc_pick/humanoid_arc_bme/scripts/isaac
+HERE=$(cd "$(dirname "$0")" && pwd)    # env: as pick_plan_run.sh
 STEP=${1:?step 1|2|3|5}; N=${2:-}; C=${CONTROLLER:-standin}; TAG=${TAG:-$(date +%m%d)}
 run() { bash $HERE/pick_plan_run.sh "$1" "$2 --controller $C"; }
 case $STEP in

@@ -10,6 +10,8 @@ import numpy as np
 
 
 def quat_to_rot(q) -> np.ndarray:
+    """Rotation matrix (body -> world) of q = (x, y, z, w): scalar LAST (ROS geometry_msgs / DLIO odometry order). NOT the
+    (w, x, y, z) order of onboard/geometry.py and the get-up engine (standup/scripted/balance.py). Normalised; zero raises."""
     x, y, z, w = (float(v) for v in q)
     n = math.sqrt(x * x + y * y + z * z + w * w)
     if n < 1e-9:

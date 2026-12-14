@@ -45,8 +45,8 @@ import numpy as np
 from humanoid_arc_bme.isaac.lowlevel import LowCmd, LowState, SimState
 from humanoid_arc_bme.onboard.g1_layout import UPPER_BODY_MOTOR_OFFSET
 
-WBC_DIR = Path(os.environ.get("HUMANOID_ARC_WBC_DIR", "/var/lib/sim-cache/work/GR00T-WholeBodyControl/decoupled_wbc"))
-ORT_PATH = os.environ.get("HUMANOID_ARC_ORT_PATH", "/var/lib/sim-cache/work/pydeps312_ort")   # a dir holding ONLY the onnxruntime package
+WBC_DIR = Path(os.environ.get("HUMANOID_ARC_WBC_DIR", "~/GR00T-WholeBodyControl/decoupled_wbc")).expanduser()   # NVIDIA GR00T-WholeBodyControl checkout
+ORT_PATH = os.environ.get("HUMANOID_ARC_ORT_PATH", "")   # optional: a dir holding ONLY the onnxruntime package (for a python without it)
 POLICY_FILES = ("sim2mujoco/resources/robots/g1/policy/GR00T-WholeBodyControl-Balance.onnx",
                 "sim2mujoco/resources/robots/g1/policy/GR00T-WholeBodyControl-Walk.onnx")
 

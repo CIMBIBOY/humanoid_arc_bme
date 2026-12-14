@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Get-up runner for the Unitree G1 (29 DoF): runs an ONNX get-up policy over rt/lowstate -> rt/lowcmd, then hands over to SONIC.
+"""Get-up runner engine for the Unitree G1 (29 DoF): the safety state machine over rt/lowstate -> rt/lowcmd and the hand-over to
+SONIC. The controller ("policy" below: the callable that maps a sample to joint targets) comes from a subclass: getup_scripted.py
+(the scripted keyframe player), which the behaviour supervisor (humanoid_arc_bme/behaviour) drives. This module's own CLI:
 
-    getup_runner.py check   --layout L.yaml                                  # parse the layout, load the policy, time inference; no robot
-    getup_runner.py dry-run --layout L.yaml --iface eth0 [--seconds 20]      # robot: READ ONLY, computes actions, never creates a publisher
     getup_runner.py record  --iface eth0 --seconds 10 --out ls.npz           # robot: READ ONLY, saves lowstate for replay
-    getup_runner.py replay  --layout L.yaml --replay ls.npz [--keys 3.0:x]   # no robot: open-loop replay of a recorded lowstate file
-    getup_runner.py run     --layout L.yaml --iface eth0 --allow-lowcmd      # robot: COMMANDS the motors (typed confirmation)
+    getup_runner.py summary --log getup_run_X.npz                            # no robot: summary of a run log
+The controller modes (check, dry-run, replay, run) are getup_scripted.py's (same options plus --traj).
 
-NOTHING HERE HAS RUN ON A ROBOT. Written 2026-12-11 for the 2026-12-12 tests; see ROBOT_TEST_PLAN.md for the order.
+Robot runs of the scripted get-up: standup/robot_logs/.
 
 Phases (one state machine, the same code in every mode):
   PRECHECK -> RAMP (gains from damping to the policy gains, targets = pose at start, ramp_s) -> POLICY -> (done)
@@ -15,7 +15,7 @@ Phases (one state machine, the same code in every mode):
   at once, keep logging lowstate for post_log_s) -> exit.
   Other ends: DAMP (kp 0, kd 8 on every motor, the SONIC deploy's 'O' command), POLICY_HOLD (standing, sequence stopped, the
   policy keeps balancing), ESTOP_HOLD (freeze the last command; only the planned --ramp-only stop of a lying robot).
-  No stiff "statue" hold of a standing robot anywhere: agent 2 measured in Isaac (2026-12-11) that a PD hold at the default
+  No stiff "statue" hold of a standing robot anywhere: measured in Isaac (2026-12-11) that a PD hold at the default
   pose with SONIC's gains lets a free G1 fall in about 1.4 s.
 
 E-stop decision (decide_estop):
@@ -43,7 +43,7 @@ kd are sent; dq target and tau are always 0) -> joint range again -> finite chec
 
 Pelvis height (the robot has no height sensor): forward kinematics of both legs from the joint angles (SONIC's g1_29dof.xml chain),
 rotated by the IMU roll/pitch (yaw does not change height); height = pelvis origin above the lowest of the 8 sole points. Valid only
-with a foot on the floor; a robot held up in the air by a person reads as standing (see ROBOT_TEST_PLAN.md).
+with a foot on the floor; a robot held up in the air by a person reads as standing.
 """
 from __future__ import annotations
 
@@ -67,6 +67,11 @@ import numpy as np
 import gate_spec as GS
 import reposition as RP
 from gate_spec import SONIC_DEFAULT  # the one copy of SONIC's default pose
+
+_SCRIPTED = Path(__file__).resolve().parent.parent / "scripted"
+if str(_SCRIPTED) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTED))
+from balance import _LEG, _SOLE, _SOLE_R, _axis_rot, quat_to_rot, sole_points  # noqa: E402,F401  (shared kinematics; re-exported)
 
 # ----------------------------------------------------------------------------------------------------------- robot constants
 MOTOR_JOINTS = (
@@ -105,34 +110,7 @@ SONIC_KD = np.array([4.0 * _ARM[m] * _W * k for m, k in _MOTOR])
 DAMPING_KD = 8.0  # the deploy's CreateDampingCommand and the vendor damping (kp 0, kd 8)
 
 # ----------------------------------------------------------------------------------------------------------- kinematics
-# Leg chain (g1_29dof.xml): per body (pos in parent, quat wxyz or None, joint axis). Pelvis origin is the free-joint frame.
-_LEG = {
-    "left": [((0, 0.064452, -0.1027), None, (0, 1, 0)), ((0, 0.052, -0.030465), (0.996179, 0, -0.0873386, 0), (1, 0, 0)),
-             ((0.025001, 0, -0.12412), None, (0, 0, 1)), ((-0.078273, 0.0021489, -0.17734), (0.996179, 0, 0.0873386, 0), (0, 1, 0)),
-             ((0, -9.4445e-05, -0.30001), None, (0, 1, 0)), ((0, 0, -0.017558), None, (1, 0, 0))],
-    "right": [((0, -0.064452, -0.1027), None, (0, 1, 0)), ((0, -0.052, -0.030465), (0.996179, 0, -0.0873386, 0), (1, 0, 0)),
-              ((0.025001, 0, -0.12412), None, (0, 0, 1)), ((-0.078273, -0.0021489, -0.17734), (0.996179, 0, 0.0873386, 0), (0, 1, 0)),
-              ((0, 9.4445e-05, -0.30001), None, (0, 1, 0)), ((0, 0, -0.017558), None, (1, 0, 0))],
-}
-_SOLE = np.array([(-0.05, 0.025, -0.03), (-0.05, -0.025, -0.03), (0.12, 0.03, -0.03), (0.12, -0.03, -0.03)])  # sphere centres
-_SOLE_R = 0.005
-
-
-def quat_to_rot(q) -> np.ndarray:
-    w, x, y, z = (float(v) for v in q)
-    n = math.sqrt(w * w + x * x + y * y + z * z)
-    if not n > 0:
-        raise ValueError("zero quaternion")
-    w, x, y, z = w / n, x / n, y / n, z / n
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
-
-
-def _axis_rot(axis, a) -> np.ndarray:
-    ax = np.asarray(axis, float)
-    k = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
-    return np.eye(3) + math.sin(a) * k + (1 - math.cos(a)) * (k @ k)
+# quat_to_rot (convention: wxyz, body -> world), the leg chain and sole_points: ONE copy, scripted/balance.py.
 
 
 def projected_gravity(quat) -> np.ndarray:
@@ -144,25 +122,13 @@ def tilt_deg(quat) -> float:
     """Angle between the pelvis z axis and world up (0 = upright, 90 = lying)."""
     c = float(quat_to_rot(quat)[2, 2])
     if not math.isfinite(c):
-        return float("nan")             # never min(1, nan) = 1 = "upright" (Opus review)
+        return float("nan")             # never min(1, nan) = 1 = "upright"
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
 def imu_valid(quat) -> bool:
     qa = np.asarray(quat, float)
     return bool(qa.shape == (4,) and np.isfinite(qa).all() and 0.5 < float(np.linalg.norm(qa)) < 1.5)
-
-
-def sole_points(q29, side: str) -> np.ndarray:
-    """The 4 sole sphere centres of one foot in the pelvis frame."""
-    off = 0 if side == "left" else 6
-    R, p = np.eye(3), np.zeros(3)
-    for k, (pos, bq, axis) in enumerate(_LEG[side]):
-        p = p + R @ np.asarray(pos, float)
-        if bq is not None:
-            R = R @ quat_to_rot(bq)
-        R = R @ _axis_rot(axis, float(q29[off + k]))
-    return p + _SOLE @ R.T
 
 
 def estimate_height(q29, quat) -> tuple[float, float]:
@@ -235,7 +201,6 @@ class HandoverCfg:
 @dataclasses.dataclass
 class Layout:
     name: str
-    policy_path: Path | None
     control_hz: float
     policy_joints: list[int]           # motor index of each policy joint, policy order
     default: np.ndarray                # 29, motor order (action offset for policy joints, fixed target for the others)
@@ -256,8 +221,6 @@ class Layout:
     safety: SafetyCfg
     done: DoneCfg
     handover: HandoverCfg
-    onnx_input: str | None = None
-    policy_sha256: str | None = None    # `run` (except --ramp-only) refuses a layout without it and any other policy file
     scripted: dict | None = None        # getup_scripted.py: trajectory pin and floor envelope (checked there)
 
     @property
@@ -300,11 +263,11 @@ def _per_joint(val, names, what, n_expected=None, allow_scalar=True):
     raise LayoutError(f"{what}: need a number, a list or a dict")
 
 
-def layout_from_dict(d: dict, base_dir: Path | None = None) -> Layout:
+def layout_from_dict(d: dict) -> Layout:
     if not isinstance(d, dict):
         raise LayoutError("layout must be a mapping")
-    known = {"name", "policy", "control_hz", "joint_order", "default_pose", "kp", "kd", "action_scale", "action_clip", "action_ema",
-             "obs", "fixed_joints", "start", "ramp_s", "limits", "safety", "done", "handover", "onnx_input", "policy_sha256", "scripted"}
+    known = {"name", "control_hz", "joint_order", "default_pose", "kp", "kd", "action_scale", "action_clip", "action_ema",
+             "obs", "fixed_joints", "start", "ramp_s", "limits", "safety", "done", "handover", "scripted"}
     unknown = set(d) - known
     if unknown:
         raise LayoutError(f"unknown layout keys {sorted(unknown)} (typo?)")
@@ -389,22 +352,15 @@ def layout_from_dict(d: dict, base_dir: Path | None = None) -> Layout:
     start = (d.get("start") or {}).get("orientation", "supine")
     if start not in ("supine", "prone", "any"):
         raise LayoutError("start.orientation: supine | prone | any")
-    pol = d.get("policy")
-    ppath = None
-    if pol:
-        ppath = Path(pol)
-        if not ppath.is_absolute() and base_dir is not None:
-            ppath = base_dir / ppath
     ema = float(d.get("action_ema", 1.0))
     if not 0 < ema <= 1:
         raise LayoutError("action_ema in (0, 1]")
-    lay = Layout(name=str(d.get("name", "unnamed")), policy_path=ppath, control_hz=hz, policy_joints=pj, default=default, kp=kp,
+    lay = Layout(name=str(d.get("name", "unnamed")), control_hz=hz, policy_joints=pj, default=default, kp=kp,
                  kd=kd, action_scale=_per_joint(d["action_scale"], order, "action_scale"),
                  action_clip=float(d.get("action_clip", 100.0)), action_ema=ema, obs_terms=norm_terms, history=history,
                  history_order=horder, obs_clip=(float(obs["clip"]) if obs.get("clip") is not None else None),
                  start_orientation=start, ramp_s=float(d.get("ramp_s", 2.0)), joint_range=rng, effort=eff, velocity=vel,
-                 safety=safety, done=done, handover=ho, onnx_input=d.get("onnx_input"),
-                 policy_sha256=(str(d["policy_sha256"]).lower() if d.get("policy_sha256") else None),
+                 safety=safety, done=done, handover=ho,
                  scripted=(dict(d["scripted"]) if d.get("scripted") else None))
     out = [MOTOR_JOINTS[i] for i in range(N) if not (rng[i, 0] - 1e-9 <= default[i] <= rng[i, 1] + 1e-9)]
     if out:
@@ -419,7 +375,7 @@ def load_layout(path) -> Layout:
     p = Path(path)
     with open(p) as f:
         d = yaml.safe_load(f)
-    return layout_from_dict(d, p.parent)
+    return layout_from_dict(d)
 
 
 # ----------------------------------------------------------------------------------------------------------- state / commands
@@ -529,45 +485,6 @@ class ObsBuilder:
         return o.astype(np.float32)
 
 
-# ----------------------------------------------------------------------------------------------------------- policy
-class OnnxPolicy:
-    def __init__(self, path, obs_dim: int, n_act: int, input_name: str | None = None):
-        import onnxruntime as ort
-        so = ort.SessionOptions()
-        so.intra_op_num_threads = 1
-        self.sess = ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
-        ins = self.sess.get_inputs()
-        if input_name is None:
-            if len(ins) != 1:
-                raise LayoutError(f"ONNX has {len(ins)} inputs {[i.name for i in ins]}: set onnx_input in the layout")
-            input_name = ins[0].name
-        self.inp = input_name
-        shp = [i.shape for i in ins if i.name == input_name]
-        if not shp:
-            raise LayoutError(f"ONNX has no input {input_name}")
-        if isinstance(shp[0][-1], int) and shp[0][-1] != obs_dim:
-            raise LayoutError(f"ONNX input width {shp[0][-1]} != layout obs dim {obs_dim}")
-        self.n_act = n_act
-        a = self(np.zeros(obs_dim, np.float32))
-        if a.shape != (n_act,):
-            raise LayoutError(f"ONNX output {a.shape} != ({n_act},)")
-
-    def __call__(self, obs: np.ndarray) -> np.ndarray:
-        out = self.sess.run(None, {self.inp: obs.reshape(1, -1).astype(np.float32)})[0]
-        return np.asarray(out, float).reshape(-1)
-
-
-def time_policy(policy, obs_dim: int, n: int = 200) -> dict:
-    x = np.zeros(obs_dim, np.float32)
-    ts = []
-    for _ in range(n):
-        t0 = time.perf_counter()
-        policy(x)
-        ts.append(time.perf_counter() - t0)
-    ts = np.array(ts) * 1e3
-    return {"median_ms": float(np.median(ts)), "p99_ms": float(np.percentile(ts, 99)), "max_ms": float(ts.max())}
-
-
 # ----------------------------------------------------------------------------------------------------------- safety
 CLAMP_KINDS = ("action_clip", "range", "rate", "torque")
 
@@ -627,7 +544,7 @@ FLOOR_SOFT_WINDOW_S = 3.0
 def decide_estop(reason: str, posture: str, phase: str = "POLICY") -> str:
     """'release' (stop publishing), 'damp', 'policy_hold' (the policy keeps balancing, sequence stopped) or 'hold' (freeze
     the last command). `posture` is 'upright' for a robot that stands, or has stood and is not down; else lying/rising.
-    Rules (README table): never damp an upright robot by itself - damping drops it like a plank (agent 2, Isaac hf4) and a
+    Rules (README table): never damp an upright robot by itself - damping drops it like a plank (Isaac hf4) and a
     freeze cannot hold it either (falls in ~1.4 s, hf1) - so keep the balancing policy whenever it can run; freeze only
     when it cannot run; damp only on the operator's explicit 'd' / L2+B, or (in the hold phases) once it is down."""
     if reason == "foreign_lowcmd":
@@ -1112,7 +1029,7 @@ class Runner:
             return "joint_range"
         if not np.isfinite(s.dq).all():
             return "joint_velocity"
-        # two ticks in a row above the limit: one raw encoder sample must not drop a half-risen robot (Opus review risk 7)
+        # two ticks in a row above the limit: one raw encoder sample must not drop a half-risen robot
         self.vel_bad = self.vel_bad + 1 if np.any(np.abs(s.dq) > sc.vel_frac * lay.velocity) else 0
         if self.vel_bad >= 2:
             return "joint_velocity"
@@ -1537,7 +1454,7 @@ class Runner:
             self.say(t, f"EXCEPTION {e!r}")
             self.estop(t, "nonfinite" if isinstance(e, FloatingPointError) else "exception")
 
-    # ------------------------------------------------------------------ after the release: read only (SWITCH_REVIEW S2, S3)
+    # ------------------------------------------------------------------ after the release: read only (switch review S2, S3)
     POST_RELEASE_SLACK_S = 0.10   # on top of the deploy's INIT ramp, see ctrl_budget_s
     FALL_TILT_DEG, FALL_HEIGHT_M = 20.0, 0.60        # PROTOCOL section 4: "tilt > 20 deg or FK height < 0.6 m"
     WRITER_STALL_S = 0.5          # the deploy's own lowstate watchdog is 500 ms; SONIC writes at 500 Hz
@@ -1546,7 +1463,7 @@ class Runner:
         """How long after SONIC's first rt/lowcmd its log must show 'transitioning to CONTROL state'. Derived: the deploy's INIT ramp
         (ramp_s, from its own 'mode:' line, 0.5 s) + the CONTROL transition on the next 20 ms tick, + the thread phase (20 ms) + one
         runner tick to see the writer + one to read the log + margin = ramp_s + 0.10 s (0.60 s). A policy-less robot (ramp + PD hold)
-        falls 0.72-1.06 s after the gate (SWITCH_REVIEW section 2), so an alarm at 0.6 s still comes before the fall."""
+        falls 0.72-1.06 s after the gate (Isaac, 2026-12-11), so an alarm at 0.6 s still comes before the fall."""
         return self.sonic_ramp_s + self.POST_RELEASE_SLACK_S
 
     def alarm(self, t, kind: str, msg: str):
@@ -1560,7 +1477,7 @@ class Runner:
         self.write_status(t)
 
     def watch_released(self, t, s, height, tilt):
-        """READ ONLY (`send` is blocked in RELEASED). Decision (SWITCH_REVIEW S2): SONIC has written at least once, so the runner may
+        """READ ONLY (`send` is blocked in RELEASED). Decision (switch review S2): SONIC has written at least once, so the runner may
         never command again (a second writer would fight a live SONIC, and 'SONIC provably never sent' is false by definition here).
         What it does: (1) SONIC must reach CONTROL within ctrl_budget_s of its first command; (2) tilt < 20 deg and FK height > 0.6 m;
         (3) SONIC must keep writing; (4) the deploy must not report its safety stop; (5) the writer must be the gated deploy (S3).
@@ -1830,7 +1747,7 @@ class Runner:
             except Exception as e:  # noqa: BLE001
                 self.on_loop_exception(t, e)
                 # give up after 1 s of failing ticks (damping), or 2 s when an upright robot is frozen: a frozen G1 falls in
-                # about 1.4 s (agent 2, Isaac), so it is down by then; it then gets 1 s of damping, the motors' last command
+                # about 1.4 s (Isaac), so it is down by then; it then gets 1 s of damping, the motors' last command
                 if self.exc_count >= (GIVE_UP_TICKS_FROZEN if self.phase == "ESTOP_HOLD" else GIVE_UP_TICKS):
                     if self.live and self.phase == "ESTOP_HOLD" and self.link.foreign_lowcmd() <= self.foreign0:
                         self.set_phase(t, "DAMP", "(the loop keeps failing: damping for 1 s, then the runner exits)")
@@ -1888,55 +1805,6 @@ def summarize_log(path) -> str:
     return "\n".join(out)
 
 
-def policy_clearance(path) -> dict:
-    """sha256 of the ONNX and whether it may go on the robot as far as its exporter's <stem>_meta.json says (agent 1's
-    format). A missing, unreadable or non-object meta file, a truthy 'provisional' key, or the words provisional / not
-    robust / do not use in its notes all count as provisional."""
-    import hashlib
-    p = Path(path)
-    sha = hashlib.sha256(p.read_bytes()).hexdigest()
-    meta = p.with_name(p.stem + "_meta.json")
-    if not meta.exists():
-        return {"sha256": sha, "provisional": True, "note": f"no {meta.name} next to the policy"}
-    try:
-        m = json.loads(meta.read_text())
-    except (OSError, ValueError):
-        return {"sha256": sha, "provisional": True, "note": f"{meta.name} unreadable"}
-    if not isinstance(m, dict):
-        return {"sha256": sha, "provisional": True, "note": f"{meta.name} is not a JSON object"}
-    note = " ".join(str(m.get(k, "")) for k in ("checkpoint_note", "status", "note")).strip()
-    low = note.lower()
-    provisional = bool(m.get("provisional")) or any(w in low for w in ("provisional", "not robust", "do not use"))
-    return {"sha256": sha, "provisional": provisional, "note": note}
-
-
-def policy_refusal(lay: Layout) -> str | None:
-    """Why `run` (other than --ramp-only) must not use this policy, or None. S3 and later need a policy cleared for the
-    robot (ROBOT_TEST_PLAN.md S0): its meta file must not mark it provisional, and the layout must pin its sha256."""
-    cl = policy_clearance(lay.policy_path)
-    print(f"policy sha256 {cl['sha256']}" + (f"; meta: {cl['note']}" if cl["note"] else ""))
-    if cl["provisional"]:
-        return (f"this policy is not cleared by its exporter ({cl['note'] or 'marked provisional'}): it failed or has not "
-                "passed the sim-to-sim / hand-over checks; only --ramp-only may run with it")
-    if not lay.policy_sha256:
-        return "the layout has no policy_sha256: write the hash of the policy cleared in ROBOT_TEST_PLAN.md S0 into it"
-    if cl["sha256"] != lay.policy_sha256:
-        return f"the policy file's sha256 is not the one the layout pins ({lay.policy_sha256})"
-    return None
-
-
-def _load_policy(lay: Layout):
-    if lay.policy_path is None:
-        raise LayoutError("layout has no policy")
-    pol = OnnxPolicy(lay.policy_path, lay.obs_dim(), lay.n_act, lay.onnx_input)
-    tm = time_policy(pol, lay.obs_dim())
-    print(f"policy {lay.policy_path}: obs {lay.obs_dim()}, actions {lay.n_act}, inference median {tm['median_ms']:.2f} ms, "
-          f"p99 {tm['p99_ms']:.2f} ms")
-    if tm["p99_ms"] > 0.3 * lay.dt * 1e3:
-        raise LayoutError(f"inference p99 {tm['p99_ms']:.2f} ms > 30% of the {lay.dt * 1e3:.0f} ms tick")
-    return pol
-
-
 def _wait_state(link, seconds=1.0):
     c0 = link.count
     time.sleep(seconds)
@@ -1966,7 +1834,7 @@ def install_signal_handlers(r, keys):
 def sonic_running() -> bool | None:
     """True / False: does anything that looks like a SONIC deploy run on THIS host; None = could not find out (callers refuse).
     Broad on purpose (any command line with g1_deploy or gear_sonic, fail closed) but never counts this process or its ancestors
-    (the shell / sudo / tmux that carry our own --sonic-log path): by pid, not by name (SWITCH_REVIEW S7)."""
+    (the shell / sudo / tmux that carry our own --sonic-log path): by pid, not by name (switch review S7)."""
     import subprocess
 
     import sonic_start as SS
@@ -2052,10 +1920,8 @@ def wait_for_deploy(r: "Runner", gate_file: str, starter, timeout_s: float = 600
 
 
 def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=None) -> int:
-    """runner_cls / policy_loader / refusal: hooks for getup_scripted.py (Runner subclass, no ONNX, its own clearance)."""
-    runner_cls = runner_cls or Runner
-    policy_loader = policy_loader or _load_policy
-    refusal = refusal or policy_refusal
+    """runner_cls / policy_loader / refusal: the controller hooks of getup_scripted.py (Runner subclass, its controller, its own
+    clearance). Without them only record and summary run: the base Runner has no controller of its own."""
     ap = argparse.ArgumentParser(description=banner or __doc__.split("\n")[0])
     ap.add_argument("mode", choices=["check", "dry-run", "record", "replay", "run", "summary"])
     ap.add_argument("--layout")
@@ -2072,7 +1938,7 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
     ap.add_argument("--reposition-only", action="store_true", help="scripted get-up (S2b): ramp, move every joint to the plan's row 0, hold; 'd' ends")
     ap.add_argument("--no-handover", action="store_true", help="at done: the policy keeps balancing, no hand-over (S3)")
     ap.add_argument("--sonic-gate-file", help="run: touch this file when the default-pose hold is steady (SONIC deploy with "
-                    "agent 2's start-gate patch, SONIC_START_GATE_FILE); omit = the operator starts SONIC by hand")
+                    "the start-gate patch, SONIC_START_GATE_FILE); omit = the operator starts SONIC by hand")
     ap.add_argument("--sonic-log", help="run: the SONIC deploy's output file; the gate is touched only after its '[start-gate] loaded' line")
     ap.add_argument("--status-file", help="JSON status (phase, publishing, done, fault) rewritten on every phase change")
     ap.add_argument("--sonic-zmq-start", action="store_true", help="run without the gate (stock deploy, robot held): send "
@@ -2110,6 +1976,8 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
         print(f"saved {len(ss)} samples to {a.out}; foreign rt/lowcmd messages seen: {link.foreign_lowcmd()}")
         return 0
 
+    if runner_cls is None or policy_loader is None or refusal is None:
+        ap.error(f"{a.mode} needs a controller: run it through getup_scripted.py --traj PLAN.npz")
     if (a.no_reposition or a.reposition or a.reposition_only) and not runner_cls.supports_reposition:
         ap.error("--reposition / --no-reposition / --reposition-only exist only in the scripted runner (getup_scripted.py)")
     if sum(map(bool, (a.no_reposition, a.reposition, a.reposition_only))) > 1:
@@ -2181,10 +2049,10 @@ def main(argv=None, runner_cls=None, policy_loader=None, refusal=None, banner=No
             print("REFUSED:", why_topo)
             return 1
         if sonic_running() is not False:
-            # start order (Opus review): runner FIRST, then the deploy. Only a 'loaded' line written after the runner
+            # start order: runner FIRST, then the deploy. Only a 'loaded' line written after the runner
             # started counts, so a deploy started earlier could never get the gate.
             print("REFUSED: a SONIC deploy already runs (or pgrep failed). Order: start this runner first; it then waits "
-                  "for you to start the gated deploy before the get-up (ROBOT_TEST_PLAN.md S4).")
+                  "for you to start the gated deploy before the get-up.")
             return 1
         try:
             import zmq  # noqa: F401

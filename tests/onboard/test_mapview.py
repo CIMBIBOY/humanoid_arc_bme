@@ -128,7 +128,7 @@ class A:
 def test_bind_defaults_to_loopback_and_accepts_only_tailscale_addresses():
     assert resolve_bind(A()) == "127.0.0.1"
     assert resolve_bind(A(lan=True)) == "0.0.0.0"
-    assert resolve_bind(A(bind="100.73.43.37")) == "100.73.43.37"
+    assert resolve_bind(A(bind="100.100.7.8")) == "100.100.7.8"
     for bad in ("192.168.1.5", "0.0.0.0", "10.0.0.1", "not-an-ip"):
         with pytest.raises(LanRefused):
             resolve_bind(A(bind=bad))

@@ -1,0 +1,74 @@
+Proposal (NOT applied to the robot, NOT in the repo deploy tree): SONIC stop gate, mirror of the standing-start gate (2026-12-14).
+Made against the sim deploy copy (gear_sonic_deploy/src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp with standing-start v3 already applied).
+
+What: env SONIC_STOP_GATE_FILE=<path>. Once that file is touched (mtime >= the first rt/lowcmd tick of this process minus 10 ms) the command writer
+publishes NOTHING more: no rt/lowcmd and no Dex3 command, within one writer tick (2 ms at 500 Hz). The state is LATCHED for the process lifetime:
+no resume, no stale replay (unlike SIGSTOP/SIGCONT). The control loop and planner keep running; the process is killed afterwards. Stop() (which
+would write a damping command via LowCommandWriter) is blocked by the latch as well. Cost: one stat() per 500 Hz tick.
+Why: the fall guard (a second writer on rt/lowcmd and rt/dex3/*/cmd) must own the motors after it fires, with no second writer overlapping.
+Unset = no change in behaviour (verified: same binary used for all other runs).
+Apply (on the deploy source dir): patch -p1 < sonic_stop_gate.patch   (paths are a/g1_deploy_onnx_ref.cpp)
+Robot use: guard process touches the file, then publishes its LowCmd; keep it at >= 50 Hz with valid CRC; kill the deploy afterwards; start a NEW gated deploy for the next get-up.
+Sim measurement: the Isaac chain runs in docs/behaviour_runbook.md (standup/sim/sup_chain.py).
+
+--- a/g1_deploy_onnx_ref.cpp
++++ b/g1_deploy_onnx_ref.cpp
+@@ -80,6 +80,7 @@
+ 
+ // IDL
+ #include <unitree/idl/hg/IMUState_.hpp>
++#include <atomic>
+ #include <unitree/idl/hg/LowCmd_.hpp>
+ #include <unitree/idl/hg/LowState_.hpp>
+ #include <unitree/robot/b2/motion_switcher/motion_switcher_client.hpp>
+@@ -191,6 +192,14 @@
+     bool init_q_captured_ = false;
+     std::array<double, G1_NUM_MOTOR> init_q_{};
+     std::string ss_gate_;              // SONIC_START_GATE_FILE ("" = no gate)
++    // [stop-gate patch] SONIC_STOP_GATE_FILE: once this file is touched (mtime after the first rt/lowcmd of this process) the
++    // command writer publishes NOTHING more (neither rt/lowcmd nor the Dex3 commands), for the rest of the process lifetime (latched,
++    // no resume). The control loop keeps running; the process is meant to be killed afterwards. Another writer (the fall guard)
++    // then owns the topics. The check is one stat() per 500 Hz writer tick.
++    std::string stop_gate_;
++    bool stop_t0_set_ = false;
++    struct timespec stop_t0_{};
++    std::atomic<bool> stop_latched_{false};
+     double ss_gate_timeout_ = 0.0;     // SONIC_START_GATE_TIMEOUT_S (0 = none)
+     static constexpr std::chrono::milliseconds SS_FRESH{50};
+     void SsStatus(const std::string& line) {
+@@ -2260,6 +2269,11 @@
+         const char* ramp = std::getenv("SONIC_STANDING_START_RAMP_S");
+         const char* gt = std::getenv("SONIC_START_GATE_TIMEOUT_S");
+         if (gate) ss_gate_ = gate;
++        if (const char* sg = std::getenv("SONIC_STOP_GATE_FILE")) {
++          if (*sg == '\0') SsFail(2, "SONIC_STOP_GATE_FILE is empty");
++          stop_gate_ = sg;
++          std::cout << "[stop-gate] armed: " << stop_gate_ << " (touch it to stop ALL rt/lowcmd + Dex3 output within one writer tick)" << std::endl;
++        }
+         std::cout << "[standing-start] config: SONIC_START_GATE_FILE=" << (gate ? gate : "(unset)")
+                   << " SONIC_STANDING_START_RAMP_S=" << (ramp ? ramp : "(unset)")
+                   << " SONIC_START_GATE_TIMEOUT_S=" << (gt ? gt : "(unset)") << std::endl;
+@@ -2848,6 +2862,23 @@
+      * Also publishes Dex3 hand commands at the same cadence.
+      */
+     void LowCommandWriter() {
++      // [stop-gate patch]
++      if (stop_latched_.load()) return;
++      if (!stop_gate_.empty()) {
++        if (!stop_t0_set_) {
++          clock_gettime(CLOCK_REALTIME, &stop_t0_);
++          stop_t0_.tv_nsec -= 10000000;  // coarse file mtime clock: accept a touch up to 10 ms before the first publish
++          if (stop_t0_.tv_nsec < 0) { stop_t0_.tv_nsec += 1000000000; stop_t0_.tv_sec -= 1; }
++          stop_t0_set_ = true;
++        }
++        struct stat sst;
++        if (stat(stop_gate_.c_str(), &sst) == 0 &&
++            (sst.st_mtim.tv_sec > stop_t0_.tv_sec || (sst.st_mtim.tv_sec == stop_t0_.tv_sec && sst.st_mtim.tv_nsec >= stop_t0_.tv_nsec))) {
++          stop_latched_.store(true);
++          std::cout << "[stop-gate] TRIPPED: no more rt/lowcmd or Dex3 output from this process" << std::endl;
++          return;
++        }
++      }
+       LowCmd_ dds_low_command;
+       dds_low_command.mode_pr() = static_cast<uint8_t>(mode_pr_);
+       dds_low_command.mode_machine() = mode_machine_;

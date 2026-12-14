@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 import getup_runner as g
-from conftest import UPRIGHT
+from getup_helpers import UPRIGHT
 
 
 def sample(q=None, dq=None):
@@ -82,7 +82,7 @@ def test_non_finite_target_raises(lay):
 
 
 def test_policy_step_clip_and_ema(lay):
-    from conftest import ConstPolicy
+    from getup_helpers import ConstPolicy
     r = g.Runner(lay, ConstPolicy(100.0), link=None, live=False, verbose=False)
     s = sample(np.zeros(29))
     q, a = r.policy_step(s)

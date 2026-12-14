@@ -12,7 +12,7 @@ import pytest
 
 import getup_runner as g
 import sonic_start as ss
-from conftest import RUNNER_DIR, ZeroPolicy, concat, lying, standing
+from getup_helpers import concat, LAYOUT_FILE, lying, RUNNER_DIR, SCR_LAYOUT_FILE, standing, ZeroPolicy
 
 
 def _fake_proc(tmp_path, procs):
@@ -44,7 +44,7 @@ def test_deploy_topology_check(tmp_path, extra, ok, why):
 
 
 def test_deploy_pids_by_binary_name_not_by_any_word_and_not_ancestors(tmp_path, monkeypatch):
-    """S7 / SWITCH_REVIEW a1: the runner whose --sonic-log path contains g1_deploy is not a deploy; its parent shell neither."""
+    """S7 / switch review a1: the runner whose --sonic-log path contains g1_deploy is not a deploy; its parent shell neither."""
     me = os.getpid()
     proc = _fake_proc(tmp_path, {
         me: (["python3", "getup_scripted.py", "run", "--sonic-log", "/x/gear_sonic_deploy/g1_deploy_onnx_ref.log"], me - 1),
@@ -78,9 +78,9 @@ def test_topology_refuses_a_gate_on_a_network_filesystem(tmp_path):
 
 def test_cli_refuses_a_remote_bind_before_anything_else(tmp_path, monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
-    code = g.main(["run", "--layout", str(RUNNER_DIR / "layout_standup_g1.yaml"), "--iface", "lo", "--allow-lowcmd", "--sonic-gate-file",
+    code = g.main(["run", "--layout", str(LAYOUT_FILE), "--iface", "lo", "--allow-lowcmd", "--sonic-gate-file",
                    str(tmp_path / "gate"), "--sonic-log", str(tmp_path / "s.log"), "--sonic-zmq-bind", "0.0.0.0"],
-                  policy_loader=lambda lay: None, refusal=lambda lay: None)
+                  runner_cls=g.Runner, policy_loader=lambda lay: None, refusal=lambda lay: None)
     assert code == 1
 
 
@@ -147,9 +147,10 @@ def test_wait_for_deploy_timeout_names_the_topology(lay, tmp_path):
 RUNNER_FILES = ["getup_runner.py", "getup_scripted.py", "sonic_start.py", "gate_spec.py", "reposition.py"]
 SCRIPTED_FILES = ["player_core.py", "balance.py"]
 # What the demo path may import on the Jetson (JetPack 6: Python 3.10.12 aarch64, observed 2026-11-13): the standard library, numpy,
-# pyyaml (layout), pyzmq (start sender, gate mode), unitree_sdk2py (DDS, `run`/`dry-run`/`record`), onnxruntime (RL policy runner only, lazy).
-ALLOWED = {"numpy", "yaml", "zmq", "unitree_sdk2py", "onnxruntime", "onnx", "pytest"}
-LOCAL = {"getup_runner", "getup_scripted", "sonic_start", "gate_spec", "reposition", "player_core", "balance", "sim_closed_loop"}
+# pyyaml (layout), pyzmq (start sender, gate mode), unitree_sdk2py (DDS, `run`/`dry-run`/`record`).
+ALLOWED = {"numpy", "yaml", "zmq", "unitree_sdk2py", "pytest"}
+LOCAL = {"getup_runner", "getup_scripted", "sonic_start", "gate_spec", "reposition", "player_core", "balance",
+         "humanoid_arc_bme"}   # this repo's package: only onboard/runtime/sonic_wire.py (stdlib only), checked below
 
 
 def _files():
@@ -172,14 +173,22 @@ def test_runner_files_parse_as_python_3_10_and_import_only_what_the_jetson_has(p
     assert not {n for n in ("tomllib",) if f"import {n}" in path.read_text()}
 
 
+def test_the_package_modules_the_runner_imports_are_stdlib_only():
+    import subprocess
+    code = ("import sys; b = set(sys.modules); import humanoid_arc_bme.onboard.runtime.sonic_wire; "
+            "print(' '.join(sorted({m.split('.')[0] for m in set(sys.modules) - b})))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=RUNNER_DIR.parents[1], capture_output=True, text=True, check=True).stdout.split()
+    assert set(out) - set(sys.stdlib_module_names) == {"humanoid_arc_bme"}
+
+
 def test_tick_compute_time_leaves_a_wide_margin_for_a_slower_cpu():
     """The runner faults at a tick compute time > 2 x dt = 40 ms (overrun_compute). Measured here for the scripted runner's whole tick
     (FK, gate check, balancer, clamps, logging); the Jetson's Orin NX cores are slower than this machine by a factor we do not know
-    (S1 prints compute_ms: ROBOT_TEST_PLAN says go if < 5 ms). The test demands that an 8x slower CPU still passes."""
+    (S1 prints compute_ms: go if < 5 ms). The test demands that an 8x slower CPU still passes."""
     import getup_scripted as gs
     from test_scripted import make_traj
     gs.ScriptedRunner.traj = make_traj(T=400)
-    lay = g.load_layout(RUNNER_DIR / "layout_scripted_g1.yaml")
+    lay = g.load_layout(SCR_LAYOUT_FILE)
     link = g.ReplayLink(concat(standing(0, 6.0)), can_command=True)
     r = gs.ScriptedRunner(lay, None, link, live=True, handover=False, verbose=False)
     r.run()

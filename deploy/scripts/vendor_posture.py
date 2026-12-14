@@ -11,9 +11,13 @@
 Without --go it only prints what it would do. With --go (and --from-fsm = the id `read` showed, which must still be what the robot reports) it asks you to type the command's name, then sends
 that one FSM id, waits, and prints the FSM id before and after. A timeout (3104) is reported as "published, outcome unknown", not as not sent. It refuses to send while the SONIC deploy runs on this machine (the vendor service is released then and the id does nothing or
 worse). Not imported by the runtime; no model, planner or navigation can call it. Nothing here has been run on the robot: the FSM ids differ between
-the C++ and the Python SDK (Start 500 vs 200) and what each does on this firmware is unverified: run `read` first, with the robot standing, then see
-docs/STAND_UP_PLAN.md for the test order. Needs unitree_sdk2py (the robot's Python SDK).
-Opus review 2026-12-10: for a stand-up from the floor use the vendor REMOTE procedure instead (docs/STAND_UP_PLAN.md section 6); this script has no Damp step, no orientation check, only checks SONIC on this machine, and the Python client's service name (`loco`) may differ from the C++ one (`sport`). The Dex3 hands add a damage risk in lying/squat starts.
+the C++ and the Python SDK (Start 500 vs 200) and what each does on this firmware is unverified: run `read` first, with the robot standing.
+Needs unitree_sdk2py (the robot's Python SDK).
+Review 2026-12-10: for a stand-up from the floor use the vendor REMOTE procedure instead: robot FACE UP on a hard flat floor, power on,
+wait ~1 min (zero torque), L2+B (damping), L2+X (lie-to-stand); other firmware versions use other combinations (L1+A, L1+UP, ...), so
+find the working set with the robot hanging first. The manual says to avoid lying / squatting starts with the Dex3 hands fitted (risk of
+damage: the vendor get-up props the robot on its hands). This script has no Damp step, no orientation check, only checks SONIC on this
+machine, and the Python client's service name (`loco`) may differ from the C++ one (`sport`).
 Have the vendor remote in your hand with its damping combination known; keep people 2 m away.
 """
 from __future__ import annotations

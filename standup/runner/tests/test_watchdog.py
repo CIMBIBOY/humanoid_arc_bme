@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 import getup_runner as g
-from conftest import SUPINE, UPRIGHT, ConstPolicy, concat, lying, quat_pitch, run, segment, standing
+from getup_helpers import SUPINE, UPRIGHT, ConstPolicy, concat, lying, quat_pitch, run, segment, standing
 
 
 def first_fault_phase(r):

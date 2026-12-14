@@ -24,9 +24,9 @@ Detector (all from base orientation + gyro + joint kinematics, no height / conta
   - stance awareness: while a foot is lifted by the joints (sole height difference along the pelvis z > step_dz) or the feet move
     apart faster than step_v (a step / scripted step / trip recovery), the capture-point test is off (a one-leg stance is not
     an unavoidable fall); only a tilt above tilt_step can fire then. (Without this the first version induced 13 extra falls in
-    the step/trip loop of night/trip.)
+    the step/trip experiments.)
   - optional alert stage (cfg alert_roll > 0, off by default): early partial takeover of the two shoulder rolls only.
-Reflex poses/gains: TUNED_POSES / DEFAULT_CLASS_GAINS (CMA-ES in night/fall/fg_opt.py, self-collision on); 8 direction classes
+Reflex poses/gains: TUNED_POSES / DEFAULT_CLASS_GAINS (CMA-ES in MuJoCo, 2026-12-13, self-collision on); 8 direction classes
 blended with a von Mises kernel; the diagonals still use the hand-guessed poses.
 Arming: arm() / disarm() (call disarm() while a get-up plan runs; the guard only looks again after arm()).
 """
@@ -125,7 +125,7 @@ def mirror_pose(q):
     return o
 
 
-# start pose of the hands-free back get-up (getup_v9 row 0): lying on the back, arms straight, shoulder roll +-0.25 (hands clear)
+# start pose of the hands-free back get-up (row 0 of the earlier plan v9): lying on the back, arms straight, shoulder roll +-0.25 (hands clear)
 REST_POSE = [0.0] * 16 + [0.25] + [0.0] * 6 + [-0.25] + [0.0] * 5
 
 
@@ -148,7 +148,7 @@ def default_cfg():
         "tilt_step": 30.0,                  # while stepping only a large tilt counts as a fall
         "calib_ticks": 25, "quiet_tilt": 4.0, "quiet_gyro": 0.25,
         "e_nom": [0.017, 0.0],                # COM - sole-centre at the quiet stand (sim; the auto-zero maps the robot onto it)
-        "com_b": [0.0338222, 0.0000714, -0.0714703],   # COM in the pelvis frame (getup_v9 last row = the standing pose)
+        "com_b": [0.0338222, 0.0000714, -0.0714703],   # COM in the pelvis frame (standing pose, last row of the earlier plan v9)
         # reflex timing / gains
         "rate": 0.20,                       # max joint target change per tick (10 rad/s)
         "dir_refine_max": 40.0,            # the direction is refined only while the tilt is below this (heading frame degenerates when lying)
@@ -188,7 +188,7 @@ def hand_poses():
 
 
 def default_poses():
-    """tuned poses (night/fall/fg_opt.py, CMA-ES on pelvis pushes, self-collision on) for the classes forward, backward, left, right;
+    """tuned poses (CMA-ES on pelvis pushes, self-collision on) for the classes forward, backward, left, right;
     the diagonals keep the hand-guessed poses (the CMA-ES diagonal poses made the forward class worse and are not used)"""
     return [np.array(p, float) for p in TUNED_POSES]
 
@@ -208,12 +208,12 @@ DEFAULT_CLASS_GAINS = [[0.999, 0.145, 1.075, 74.91], [0.99, 0.203, 1.117, 74.979
 
 
 # roll from lying on the LEFT side to supine (waist yaw twist, then back): [duration s, 29-vector]; the mirror image is used for the right side.
-# Kinematically verified in sim (19/19 passive side landings end supine); the hands are NOT clear of the floor during the roll (see night/fall/REPORT.md)
+# Kinematically verified in sim (19/19 passive side landings end supine); the hands are NOT clear of the floor during the roll
 DEFAULT_ROLL_STAGES = [[1.2, [0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 1.5, 0.0, 0.0, -1.5, 0.3, 0.0, 1.4, 0.0, 0.0, 0.0, -1.5, -0.3, -0.0, 1.4, -0.0, 0.0, -0.0]], [1.5, [0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, -1.5, 0.3, 0.0, 1.4, 0.0, 0.0, 0.0, -1.5, -0.3, -0.0, 1.4, -0.0, 0.0, -0.0]]]
 
 
 # compact fist, model order: left [thumb_0, thumb_1, thumb_2, middle_0, middle_1, index_0, index_1], right [thumb_0, thumb_1, thumb_2, index_0, index_1,
-# middle_0, middle_1] (right = sign-flipped image). Measured with MuJoCo kinematics (night/fall REPORT round 3): palm-frame reach 0.265 -> 0.168 m
+# middle_0, middle_1] (right = sign-flipped image). Measured with MuJoCo kinematics (round 3): palm-frame reach 0.265 -> 0.168 m
 DEFAULT_HAND_FIST = [0.0, -0.7, 2.0, -1.5, -1.7, -1.5, -1.7] + [0.0, 0.7, -2.0, 1.5, 1.7, 1.5, 1.7]
 
 CLASS_DIR = np.radians([0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0])

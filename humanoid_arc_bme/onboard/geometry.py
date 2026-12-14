@@ -6,7 +6,8 @@ import numpy as np
 
 
 def quat_to_matrix(q) -> np.ndarray:
-    """(w, x, y, z) unit quaternion -> 3x3 rotation matrix (float64)."""
+    """(w, x, y, z) unit quaternion (scalar FIRST, as unitree rt/lowstate and Isaac) -> 3x3 rotation matrix body -> world (float64).
+    Not normalised. ROS-ordered (x, y, z, w) quaternions go through navmap/levelling.quat_to_rot instead."""
     w, x, y, z = q
     return np.array([
         [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],

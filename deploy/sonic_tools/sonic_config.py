@@ -86,7 +86,7 @@ def exports(cfg: dict) -> str:
         "G1_NO_MAP": "0" if ui["mapping"] else "1",
         "SONIC_EXTRA": " ".join(shlex.quote(str(a)) for a in ui.get("extra_args", [])),
         "SONIC_VENDOR_MODE": off["vendor_mode"],
-        "SONIC_SEND_TARGET": cfg["send"]["target"],
+        "SONIC_SEND_TARGET": os.environ.get("SONIC_SEND_TARGET") or cfg["send"]["target"],   # env: keep a real address out of the repo
         "SONIC_OFF_CONFIRM": "1" if off["confirm"] else "0",
     }
     return "\n".join(f"export {k}={shlex.quote(v)}" for k, v in env.items())

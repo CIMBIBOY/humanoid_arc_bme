@@ -41,7 +41,7 @@ def sonic_planner_controller_class():
     from humanoid_arc_bme.onboard.runtime.groot_controller import GrootPlannerController
 
     class SonicPlannerController(GrootPlannerController):
-        _message_builder = staticmethod(build_planner_message_extras)    # SIMULATION ONLY: also accepts vr_* / upper_body_trajectory (scripts/isaac/door_wrist.py etc.)
+        _message_builder = staticmethod(build_planner_message_extras)    # SIMULATION ONLY: also accepts vr_* / upper_body_trajectory (arm-target experiments)
         # The upper-body reorder now lives in the onboard GrootPlannerController (upper_body_order="sonic", its default; robot-code change
         # 2026-11-26): this subclass no longer reorders (it would reorder twice). Same motor targets as before.
 

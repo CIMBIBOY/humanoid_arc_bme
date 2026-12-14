@@ -31,7 +31,7 @@ ui:
 logging: always
 
 send:
-  target: arc@100.82.236.125:/var/lib/sim-cache/work/from_robot/   # where `sonic --send` copies run folders (scp); the newegyetemarc agent's PC
+  target: user@workstation:/path/to/from_robot/   # where `sonic --send` copies run folders (scp): your PC; env SONIC_SEND_TARGET overrides it
 
 vendor:
   vendor_mode: ai                # the vendor mode `sonic --off` selects

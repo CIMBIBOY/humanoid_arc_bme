@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-PATCH = Path(__file__).resolve().parents[1] / "sonic_standing_start_v3.patch"
+PATCH = Path(__file__).resolve().parents[3] / "deploy" / "sonic_patches" / "sonic_standing_start_v3.patch"
 pytestmark = pytest.mark.skipif(shutil.which("g++") is None, reason="no g++")
 
 

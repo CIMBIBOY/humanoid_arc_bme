@@ -16,37 +16,25 @@ Never import this module from humanoid_arc_bme/onboard (tests/onboard/test_door_
 from __future__ import annotations
 
 import math
-import struct
 
-from humanoid_arc_bme.onboard.runtime.groot_controller import OPTIONAL_PLANNER_FIELDS, _header
+from humanoid_arc_bme.onboard.runtime.sonic_wire import OPTIONAL_PLANNER_FIELDS, finite_values, planner_message
 
 EXTRA_FIELDS = {"vr_position": 9, "vr_orientation": 12, "vr_compliance": 3, "upper_body_trajectory": 170}
 ALL_FIELDS = {**OPTIONAL_PLANNER_FIELDS, **EXTRA_FIELDS}
 
 
 def build_planner_message_extras(mode: int, movement, facing, speed: float = -1.0, height: float = -1.0, **optional) -> bytes:
-    if len(movement) != 3 or len(facing) != 3:
-        raise ValueError("movement and facing need 3 components")
-    fields = [{"name": "mode", "dtype": "i32", "shape": [1]},
-              {"name": "movement", "dtype": "f32", "shape": [3]},
-              {"name": "facing", "dtype": "f32", "shape": [3]},
-              {"name": "speed", "dtype": "f32", "shape": [1]},
-              {"name": "height", "dtype": "f32", "shape": [1]}]
-    payload = (struct.pack("<i", int(mode)) + struct.pack("<3f", *map(float, movement))
-               + struct.pack("<3f", *map(float, facing)) + struct.pack("<f", float(speed)) + struct.pack("<f", float(height)))
+    extra = []
     for name, values in optional.items():
         if name not in ALL_FIELDS:
             raise ValueError(f"unknown planner field {name!r}")
         if values is None:
             continue
-        n = ALL_FIELDS[name]
-        vals = [float(v) for v in values]
         if name == "upper_body_trajectory":
-            if len(vals) % 17 != 0 or not (34 <= len(vals) <= 170) or not all(math.isfinite(v) for v in vals):
+            vals = [float(v) for v in values]
+            if len(vals) % 17 != 0 or not (34 <= len(vals) <= 170) or not all(map(math.isfinite, vals)):
                 raise ValueError("upper_body_trajectory: expected 2..10 entries of 17 finite values")
-            n = len(vals)
-        elif len(vals) != n or not all(math.isfinite(v) for v in vals):
-            raise ValueError(f"{name}: expected {n} finite values")
-        fields.append({"name": name, "dtype": "f32", "shape": [len(vals) // 17, 17] if name == "upper_body_trajectory" else [n]})
-        payload += struct.pack(f"<{n}f", *vals)
-    return b"planner" + _header(fields) + payload
+            extra.append((name, [len(vals) // 17, 17], vals))
+        else:
+            extra.append((name, [ALL_FIELDS[name]], finite_values(name, values, ALL_FIELDS[name])))
+    return planner_message(mode, movement, facing, speed, height, extra)

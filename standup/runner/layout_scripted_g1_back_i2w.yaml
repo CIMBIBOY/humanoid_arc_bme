@@ -1,10 +1,9 @@
-# SCRIPTED get-up layout for runner/getup_scripted.py (copied from scripted/layout_scripted_g1.yaml 2026-12-11 09:40).
-# kp/kd here are only placeholders: the runner replaces them by the trajectory's first-row gains (RAMP target) and then
-# sends the trajectory's per-row gains. Original header follows.
-# Layout for agent 1's get-up policy. Copied from their training code (policy/standup: robot_params.py, env_cfg.py, mdp.py,
-# read 01:00) and checked against their interface doc policy/README.md (read 01:45): every value agrees.
+# Get-up layout for runner/getup_scripted.py (plan registry: humanoid_arc_bme/behaviour/plans.py). The runner's safety
+# limits, the finished check and the hand-over for this plan. kp/kd here are only placeholders: the runner replaces them by the
+# trajectory's first-row gains (RAMP target) and then sends the trajectory's per-row gains. The action / obs keys are the base
+# runner's layout schema (the scripted controller does not use them).
 name: scripted_getup_g1_29dof
-control_hz: 50                           # robot_params.CONTROL_DT 0.02
+control_hz: 50
 joint_order: [left_hip_pitch_joint, left_hip_roll_joint, left_hip_yaw_joint, left_knee_joint, left_ankle_pitch_joint,
   left_ankle_roll_joint, right_hip_pitch_joint, right_hip_roll_joint, right_hip_yaw_joint, right_knee_joint,
   right_ankle_pitch_joint, right_ankle_roll_joint, waist_yaw_joint, waist_roll_joint, waist_pitch_joint,
@@ -13,7 +12,7 @@ joint_order: [left_hip_pitch_joint, left_hip_roll_joint, left_hip_yaw_joint, lef
   right_shoulder_yaw_joint, right_elbow_joint, right_wrist_roll_joint, right_wrist_pitch_joint, right_wrist_yaw_joint]
 default_pose: [-0.312, 0.0, 0.0, 0.669, -0.363, 0.0, -0.312, 0.0, 0.0, 0.669, -0.363, 0.0, 0.0, 0.0, 0.0,
   0.2, 0.2, 0.0, 0.6, 0.0, 0.0, 0.0, 0.2, -0.2, 0.0, 0.6, 0.0, 0.0, 0.0]
-# SONIC deploy gains (robot_params.KP / KD = policy_parameters.hpp)
+# SONIC deploy gains (= gear_sonic_deploy policy_parameters.hpp)
 kp: [99.10, 99.10, 40.18, 99.10, 28.50, 28.50, 99.10, 99.10, 40.18, 99.10, 28.50, 28.50, 40.18, 28.50, 28.50,
   14.25, 14.25, 14.25, 14.25, 14.25, 16.78, 16.78, 14.25, 14.25, 14.25, 14.25, 14.25, 16.78, 16.78]
 kd: [6.309, 6.309, 2.558, 6.309, 1.814, 1.814, 6.309, 6.309, 2.558, 6.309, 1.814, 1.814, 2.558, 1.814, 1.814,
@@ -22,7 +21,7 @@ action_scale: 0.5                        # ACTION_SCALE
 action_clip: 5.0                         # ACTION_CLIP
 action_ema: 0.6                          # ACTION_EMA: q_t = q_prev + 0.6 (default + 0.5 a - q_prev), started from the measured pose
 obs:
-  history_length: 5                      # term-major, oldest -> newest, first frame fills all slots (policy/README.md)
+  history_length: 5                      # term-major, oldest -> newest, first frame fills all slots
   history_order: term_major
   terms:
     - {name: base_ang_vel, scale: 0.25}  # pelvis IMU gyro (rt/lowstate imu_state)
@@ -48,7 +47,7 @@ done:                                    # = handover/PROTOCOL.md section 2 (als
   arm_err_rad: 0.30
   hold_s: 0.5
 scripted:
-  # sha256 of scripted/traj/getup_back_i2w.npz (= getup_back_i2 + an arm-only edit: shoulder roll OUTWARD +0.25 rad in the tuck (2.3-4.3 s) and +0.40 rad in the rise (10.6-17.4 s), min-jerk ramps >= 0.4 s, back to i2 by 17.4 s; legs, waist, gains, timing identical; made by scripted/night/final_back/make_i2s.py to give >= 40 mm hand-hip / hand-hand clearance over the whole plan; NOT for Dex3: the sit-up loads the palms); `run` refuses any other file.
+  # sha256 of scripted/traj/getup_back_i2w.npz (= getup_back_i2 + an arm-only edit: shoulder roll OUTWARD +0.25 rad in the tuck (2.3-4.3 s) and +0.40 rad in the rise (10.6-17.4 s), min-jerk ramps >= 0.4 s, back to i2 by 17.4 s; legs, waist, gains, timing identical; made to give >= 40 mm hand-hip / hand-hand clearance over the whole plan; NOT for Dex3: the sit-up loads the palms); `run` refuses any other file.
   # require_ready: true (opt-in) makes DONE wait for the Player stillness flag (gyro rms < 0.1 rad/s, tilt < 2 deg for 1 s, timeout 8 s).
   traj_sha256: 78ff174763cd839f18d1133a23744625dee264219a1b4592843dc5997b25e654
   floor_tilt_max_retry_deg: 135.0         # floor rows up to the end of the retry window (row 784) while a retry is left:
@@ -57,5 +56,6 @@ scripted:
                                          # 90.5 deg at 12.5 s (MuJoCo closed loop, rc_v8b trial 0): 100 left only 9 deg margin
 handover:                                # the policy keeps balancing until SONIC's first rt/lowcmd; see handover/PROTOCOL.md
   post_log_s: 10.0
-# i2t = i2s with the sit-up 'hover' keys removed (hover cancelled the hip drive from a flat start on the real robot, 2026-12-14 22:49 run); like candA9, which sat up from flat on 12-11
-# i2w = i2t with waist pitch held at 0.20 rad over rows 470-545 (min-jerk back to the plan by row 620) and hip pitch += +1.0 x (waist_new - waist_plan); final_back/make_i2w.py
+# Lineage (generators and intermediate plans removed; git history before 2026-12-15 has them): i2s = i2 + the arm edit above;
+# i2t = i2s with the sit-up 'hover' keys removed (hover cancelled the hip drive from a flat start on the real robot, 2026-12-14 22:49 run);
+# i2w = i2t with waist pitch held at 0.20 rad over rows 470-545 (min-jerk back to the plan by row 620) and hip pitch += +1.0 x (waist_new - waist_plan).

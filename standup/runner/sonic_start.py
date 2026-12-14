@@ -1,10 +1,8 @@
 """Gate-triggered ZMQ start for the SONIC deploy (`--input-type zmq_manager`), the part of PROTOCOL.md section 1 that the
-orchestrator did in the Isaac harness (handover/handover_sim.py: start message re-sent for 1 s, planner IDLE at 20 Hz).
+orchestrator did in the Isaac hand-over harness of 2026-12-11 (start message re-sent for 1 s, planner IDLE at 20 Hz).
 
-Wire format copied from humanoid_arc_bme/onboard/runtime/groot_controller.py (which cites gear_sonic's
-zmq_planner_sender.py and the deploy's zmq_manager.hpp): `[topic][1280-byte JSON header, NUL padded][little-endian payload]`;
-topic `command` = u8 start, u8 stop, u8 planner; topic `planner` = i32 mode, f32[3] movement, f32[3] facing, f32 speed,
-f32 height. The same builders drove the real deploy binary in agent 2's Isaac hand-overs. Our side BINDS a PUB socket
+Wire format: the one codec, humanoid_arc_bme/onboard/runtime/sonic_wire.py (shared with the runtime's GrootPlannerController):
+`[topic][1280-byte JSON header, NUL padded][little-endian payload]`. The same messages drove the real deploy binary in the Isaac hand-overs. Our side BINDS a PUB socket
 (default tcp://*:5556); the deploy connects to it (`--zmq-host <this machine> --zmq-port 5556`).
 
 What it sends, and when:
@@ -21,48 +19,20 @@ NOTHING HERE HAS RUN AGAINST THE DEPLOY ON THE ROBOT.
 """
 from __future__ import annotations
 
-import json
-import struct
+import sys
 import threading
 import time
+from pathlib import Path
 
-HEADER_SIZE = 1280
-MODE_IDLE = 0
-
-
-def _header(fields: list) -> bytes:
-    raw = json.dumps({"v": 1, "endian": "le", "count": 1, "fields": fields}, separators=(",", ":")).encode()
-    return raw.ljust(HEADER_SIZE, b"\x00")
+_REPO = Path(__file__).resolve().parents[2]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+from humanoid_arc_bme.onboard.runtime.sonic_wire import (HEADER_SIZE, MODE_IDLE, build_command_message,  # noqa: E402,F401
+                                                         decode_message as decode, planner_idle_message)
 
 
 def command_message(start: bool, stop: bool, planner: bool) -> bytes:
-    fields = [{"name": n, "dtype": "u8", "shape": [1]} for n in ("start", "stop", "planner")]
-    return b"command" + _header(fields) + struct.pack("BBB", int(start), int(stop), int(planner))
-
-
-def planner_idle_message() -> bytes:
-    fields = [{"name": "mode", "dtype": "i32", "shape": [1]}, {"name": "movement", "dtype": "f32", "shape": [3]},
-              {"name": "facing", "dtype": "f32", "shape": [3]}, {"name": "speed", "dtype": "f32", "shape": [1]},
-              {"name": "height", "dtype": "f32", "shape": [1]}]
-    payload = struct.pack("<i", MODE_IDLE) + struct.pack("<3f", 0, 0, 0) + struct.pack("<3f", 1, 0, 0) + struct.pack("<2f", -1, -1)
-    return b"planner" + _header(fields) + payload
-
-
-def decode(msg: bytes) -> tuple[str, dict]:
-    import math
-    topic = "command" if msg.startswith(b"command") else "planner" if msg.startswith(b"planner") else None
-    if topic is None:
-        raise ValueError("unknown topic")
-    body = msg[len(topic):]
-    hdr = json.loads(body[:HEADER_SIZE].rstrip(b"\x00"))
-    off, out = HEADER_SIZE, {}
-    for f in hdr["fields"]:
-        code, n = {"u8": ("B", 1), "i32": ("i", 4), "f32": ("f", 4)}[f["dtype"]]
-        cnt = math.prod(f["shape"])
-        vals = struct.unpack_from("<" + str(cnt) + code, body, off)
-        off += n * cnt
-        out[f["name"]] = vals[0] if cnt == 1 else tuple(vals)
-    return topic, out
+    return build_command_message(start, stop, planner)
 
 
 class ZmqTransport:
@@ -206,7 +176,7 @@ def _ancestors(pid: int, proc="/proc") -> set[int]:
 
 def _is_deploy_argv(argv: list[str]) -> bool:
     """The deploy BINARY: argv[0], or argv[1] behind an interpreter, is named g1_deploy*. Matching the file name (not any word of the
-    command line) is what stops a runner whose --sonic-log path contains 'g1_deploy' from finding itself (SWITCH_REVIEW S7)."""
+    command line) is what stops a runner whose --sonic-log path contains 'g1_deploy' from finding itself (switch review S7)."""
     import os
     return any(os.path.basename(a).startswith("g1_deploy") for a in argv[:2])
 

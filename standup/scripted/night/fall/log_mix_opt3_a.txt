@@ -1,3 +1,0 @@
-classes ['f', 'fl', 's', 'bl', 'b'] training falls 128
-init cost 6.627 whole-event hand-free 106 / 128 mean hinge 0.00339
-gen 0 best 7.756 ok 101/128 hinge 0.00225 mean 10.092 overall 6.627 ok_best 106 (228s)

@@ -1,6 +1,6 @@
 # Robot get-up run, 2026-12-14 (G1, frame)
 
-Plan getup_back_i2 (sha256 255bf0e2…, layout layout_scripted_g1_back_i2.yaml, Isaac-tuned from candA9/v1 + standing-lean fix), SONIC release policy, gate /tmp/sonic_gate, SONIC_STANDING_START_RAMP_S=0.5.
+Plan getup_back_i2 (sha256 255bf0e2…, its layout removed in the 2026-12 cleanup, Isaac-tuned from candA9/v1 + standing-lean fix), SONIC release policy, gate /tmp/sonic_gate, SONIC_STANDING_START_RAMP_S=0.5.
 
 | run | result |
 |---|---|

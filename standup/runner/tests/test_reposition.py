@@ -1,4 +1,4 @@
-"""Reposition phase (reposition.py + ScriptedRunner): invariants R1-R5 of the module doc. MuJoCo evidence: handover/reposition_eval.py."""
+"""Reposition phase (reposition.py + ScriptedRunner): invariants R1-R5 of the module doc. (MuJoCo evidence of 2026-12-11)."""
 from pathlib import Path
 import math
 
@@ -9,7 +9,7 @@ import getup_runner as g
 import yaml
 import getup_scripted as gs
 import reposition as RP
-from conftest import SUPINE, PRONE, UPRIGHT, quat_pitch
+from getup_helpers import PRONE, quat_pitch, SCR_LAYOUT_FILE, SUPINE, UPRIGHT
 from test_scripted import make_traj
 
 LAY = RP.RepositionCfg()
@@ -17,7 +17,7 @@ LAY = RP.RepositionCfg()
 
 @pytest.fixture
 def slay():
-    return g.load_layout(g.Path(__file__).resolve().parent.parent / "layout_scripted_g1.yaml")
+    return g.load_layout(SCR_LAYOUT_FILE)
 
 
 def quat_about(axis, deg):
@@ -53,7 +53,7 @@ def test_supine_cone_and_what_is_refused():
 
 @pytest.mark.parametrize("quat, why", [(PRONE, "FRONT"), (qmul(SUPINE, quat_about([0, 0, 1], 90.0)), "SIDE")])
 def test_precheck_says_front_or_side_in_words(lay, quat, why):
-    from conftest import lying, segment
+    from getup_helpers import lying, segment
     s = g.ReplayLink({**segment(0, 1.0, np.zeros(29), quat), "tick": np.arange(500)}, can_command=True).latest()
     r = g.Runner(lay, None, g.ReplayLink({**segment(0, 1.0, np.zeros(29), quat), "tick": np.arange(500)}), live=False)
     r.link.clock = 0.5

@@ -8,7 +8,7 @@ Runs before midnight are in ../2026-12-14/.
 |---|---|---|---|
 | back get-up | **getup_back_i2w** (layout_scripted_g1_back_i2w.yaml) | 3/3 stood from flat | waist held at +0.20 rad in the squat lift, hips do the trunk-back move; no hover |
 | face-down get-up | **getup_front_f3w** (layout_scripted_g1_front_f3w.yaml, `supine_gate: true`) | 2/2 stood | f3 roll (right side, ~12 s) + i2w rows; runner must be getup_scripted.py with the supine gate (this commit) |
-| SONIC hand-over | **v4 hold+shadow+fade** (scripted/night/fable/sonic_handover_v4.patch, opt-in `SONIC_HANDOVER_HOLD=1`) | 1/1 clean | built on the Jetson only in ~/GR00T-WholeBodyControl/gear_sonic_deploy_v4; the original deploy is unchanged |
+| SONIC hand-over | **v4 hold+shadow+fade** (now deploy/sonic_patches/sonic_handover_v4.patch, opt-in `SONIC_HANDOVER_HOLD=1`) | 1/1 clean | built on the Jetson only in ~/GR00T-WholeBodyControl/gear_sonic_deploy_v4; the original deploy is unchanged |
 | NOT for Dex3 | all of the above | | the sit-up/tuck still load the palms (Isaac: 300-700 N) |
 
 Superseded: i2 (needs a propped start: hover cancels the hip drive from flat), i2s (did not sit up from flat), i2t (2 of 3 fell forward: waist pitch saturated at 50 Nm in the lift), i2u/i2v (Isaac-only guesses, never run), f3 (hover inside).

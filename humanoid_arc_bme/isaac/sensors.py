@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from humanoid_arc_bme.isaac.robot import quat_rotate_inv
+from humanoid_arc_bme.onboard.geometry import quat_to_matrix  # noqa: F401  ((w, x, y, z), body -> world; re-exported)
 from humanoid_arc_bme.onboard.pipeline.interfaces import DepthFrame
 from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame
 from humanoid_arc_bme.onboard.pipeline.perception.sensing import apply_depth_noise
@@ -34,13 +35,6 @@ from humanoid_arc_bme.onboard.sensors import mounts as MT
 
 PROFILES = Path(__file__).resolve().parent / "lidar_profiles"
 GRAVITY = 9.81
-
-
-def quat_to_matrix(q) -> np.ndarray:
-    w, x, y, z = q
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
 
 
 def spherical_to_xyz(az_deg, el_deg, dist) -> np.ndarray:

@@ -1,4 +1,4 @@
-"""getup_scripted.py: the scripted player on the current runner (Opus review 2026-12-11, section 2)."""
+"""getup_scripted.py: the scripted player on the current runner (review 2026-12-11)."""
 import json
 import signal
 import subprocess
@@ -8,16 +8,13 @@ import numpy as np
 import pytest
 
 import getup_runner as g
-from conftest import RUNNER_DIR, SUPINE, UPRIGHT, concat, lying, quat_pitch, segment, standing
+from getup_helpers import concat, lying, quat_pitch, RUNNER_DIR, SCR_LAYOUT_FILE, segment, standing, SUPINE, UPRIGHT, V8, V9
 
 SCRIPTED = RUNNER_DIR.parent / "scripted"
 if not (SCRIPTED / "player_core.py").exists():
     pytest.skip("scripted/player_core.py not present", allow_module_level=True)
 import getup_scripted as gs  # noqa: E402
 
-V8 = SCRIPTED / "traj" / "getup_v8.npz"
-V9 = SCRIPTED / "traj" / "getup_v9.npz"
-SCR_LAYOUT = RUNNER_DIR / "layout_scripted_g1.yaml"
 
 
 def make_traj(T=150, floor_rows=0, stance_lim=10.0, q_floor=None):
@@ -35,7 +32,7 @@ def make_traj(T=150, floor_rows=0, stance_lim=10.0, q_floor=None):
 
 @pytest.fixture
 def slay():
-    return g.load_layout(SCR_LAYOUT)
+    return g.load_layout(SCR_LAYOUT_FILE)
 
 
 def srun(trace, lay, traj, keys=None, handover=False, **kw):
@@ -73,7 +70,7 @@ def test_standing_plan_done_then_policy_hold(slay):
 
 @pytest.mark.parametrize("case", ["stale_016", "tick_frozen", "dq_spike", "two_keys", "tilt35_once", "plan_tilt", "nan_quat"])
 def test_upright_single_faults_never_damp(slay, case):
-    """The Opus review's list of single faults that damped an upright robot in the stale base: none may damp here."""
+    """The 2026-12-11 review's list of single faults that damped an upright robot in the stale base: none may damp here."""
     traj = make_traj(T=400)
     keys = None
     if case == "stale_016":
@@ -137,7 +134,7 @@ def test_wrist_end_stop(slay):
 
 
 def test_velocity_fault_needs_two_ticks(lay):
-    from conftest import run
+    from getup_helpers import run
     tr = concat(lying(0, 5.0))
     m = (tr["t"] >= 3.0) & (tr["t"] < 3.02)            # 20 ms: one tick
     tr["dq"][m, 3] = 40.0
@@ -192,7 +189,7 @@ def test_gate_failure_cancels_start(slay, tmp_path):
 
 def _cli(tmp_path, *args, layout_extra=None):
     import yaml
-    d = yaml.safe_load(open(SCR_LAYOUT))
+    d = yaml.safe_load(open(SCR_LAYOUT_FILE))
     if layout_extra is not None:
         d["scripted"] = layout_extra
     lp = tmp_path / "l.yaml"
@@ -221,7 +218,7 @@ def test_cli_gate_refuses_running_deploy_order(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "sonic_running", lambda: True)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     gs.ScriptedRunner.traj = gs.load_checked(V9)[0]
-    code = g.main(["run", "--layout", str(SCR_LAYOUT), "--iface", "lo", "--allow-lowcmd", "--sonic-gate-file",
+    code = g.main(["run", "--layout", str(SCR_LAYOUT_FILE), "--iface", "lo", "--allow-lowcmd", "--sonic-gate-file",
                    str(tmp_path / "gate"), "--sonic-log", str(tmp_path / "s.log")], runner_cls=gs.ScriptedRunner,
                   policy_loader=lambda lay: None, refusal=lambda lay: None)
     assert code == 1

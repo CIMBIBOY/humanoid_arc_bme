@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 
 import getup_runner as g
-from conftest import ZeroPolicy, concat, lying, run, standing
+from getup_helpers import ZeroPolicy, concat, lying, run, standing
 from test_done_replay import full_trace
 
 

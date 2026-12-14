@@ -7,12 +7,12 @@ import pytest
 
 import getup_runner as g
 import getup_scripted as gs
-from conftest import PRONE, SUPINE, UPRIGHT, RUNNER_DIR, lying, segment, concat, quat_pitch
+from getup_helpers import concat, lying, PRONE, quat_pitch, RUNNER_DIR, SCR_LAYOUT_FILE, segment, SUPINE, UPRIGHT
 from test_scripted import make_traj
 
 
 def _lay(start_pose=None):
-    lay = g.load_layout(RUNNER_DIR / "layout_scripted_g1.yaml")
+    lay = g.load_layout(SCR_LAYOUT_FILE)
     if start_pose is not None:
         lay.scripted = dict(lay.scripted or {}, start_pose=start_pose)
     return lay

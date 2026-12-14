@@ -1,28 +1,17 @@
-# Stand-up (get-up from lying + hand-over to SONIC)
+# standup: the G1 get-up engine
 
-Imported 2026-12-11 from the overnight stand-up work on Ramszesz (`~/work/standup_overnight`, not versioned there): source, docs,
-the v8/v9 get-up trajectories and the SONIC standing-start patch. Logs, frames, results, Isaac run data and Python deps were left
-behind (they stay on Ramszesz). The first commit is the import untouched; every change after it is a normal diff.
+The scripted get-up and the hand-over to SONIC that the behaviour supervisor (`humanoid_arc_bme/behaviour`, design
+`docs/behaviour_chain.md`, operation `docs/behaviour_runbook.md`) drives. The modules use flat imports;
+`humanoid_arc_bme/behaviour/standup_core.py` is the one place that puts `runner/` and `scripted/` on the path.
 
-| folder | what | state at import |
-|---|---|---|
-| `scripted/` | keyframe get-up, numpy player (balancer, retry), MuJoCo sim `gsim.py`, CMA-ES optimiser, evaluation | v9 = `traj/getup_v9.npz` (sha256 pinned in the layout): MuJoCo 184/200 randomised; Isaac randomised 18/20 (v9), 15/20 (v8) |
-| `runner/` | the ROBOT-side runner (`getup_scripted.py` on `getup_runner.py`), gate, ZMQ start sender `sonic_start.py`, tests | 200+ tests; MuJoCo closed loop v9 4/5; Isaac with this runner (v8) 8/10 |
-| `handover/` | Isaac hand-over harness, the SONIC deploy patch `sonic_standing_start_v3.patch`, PROTOCOL.md | v3 patch: 10/10 hand-overs from scripted v8 at real time |
-| `sonic_ref/` | SONIC tracking a get-up reference clip | 10/17 stood in Isaac, 5/5 kept standing after the planner took over |
-| `policy/` | RL get-up policy (Isaac Lab) | stands but twisted (hand-over gate 0/20): not used |
-| `deploy_copy/patch_work/` | the script that applies the standing-start patch to a deploy checkout | |
+| folder | what |
+|---|---|
+| `runner/` | `getup_runner.py`: the safety state machine over rt/lowstate -> rt/lowcmd (prechecks, watchdog, clamps, e-stop rules, the finished check, the SONIC start gate, the post-release watch). `getup_scripted.py`: the scripted controller on top of it (`ScriptedRunner`, `load_checked`). `gate_spec.py`: the one definition of "get-up finished". `sonic_start.py`: the ZMQ start sender and deploy process checks. `reposition.py`: the optional limb reposition before a plan (off by default). |
+| `runner/layout_scripted_g1_*.yaml` | one layout per shipped plan; each pins its plan by sha256 (`scripted.traj_sha256`). |
+| `scripted/` | `player_core.py` (keyframe player), `balance.py` (standing balancer, leg kinematics), `fall_guard.py` (fall detector and reflex) with its tuned spec `fall_guard_spec_v3.json`, and the shipped plans `traj/getup_back_i2w.npz`, `traj/getup_front_f3w.npz` (robot-proven, `robot_logs/2026-12-15/`). |
+| `handover/` | `PROTOCOL.md`: the hand-over protocol (gate, finished check, aborts); `tests/`: the deploy patch's config validation compiled with g++. The patches themselves are in `deploy/sonic_patches/`. |
+| `sim/` | the Isaac full-chain harness: `run_instance.sh` -> `py.sh` -> `sup_chain.py` (physics + world; the supervisor runs as on the robot), `colliders.py` (the arm/thigh colliders `g1.usd` lacks). |
+| `robot_logs/` | real-robot runs (runner logs, SONIC logs, a README per session). Evidence: paths inside name the tree of that day. |
 
-Read first: `OPUS_REVIEW.md` (independent review, GO/NO-GO per robot stage), `scripted/STATUS.md`, `handover/STATUS.md`,
-`runner/STATUS.md`, `runner/ROBOT_TEST_PLAN.md`. Paths inside the imported files are Ramszesz paths; they are replaced as the
-files are touched.
-
-## Demo path, as changed on branch `standup-demo` (2026-12-11)
-
-* The robot is placed on its back; `runner/reposition.py` moves the limbs to the plan's row 0 (slow, low gains, bounded time, aborts if the body rolls,
-  refuses front/side), then the plan runs, then the hand-over. Read `handover/SWITCH_REVIEW.md` section 6 (what was fixed) and
-  `runner/ROBOT_TEST_PLAN.md` "Demo path" (the stages S0-S4).
-* The runner and the SONIC deploy run on the SAME host, the Jetson (PROTOCOL section 6); the runner enforces it.
-* One gate definition: `runner/gate_spec.py` (docs tables are generated: `python3 runner/gate_spec.py --update-docs`).
-* After the release the runner only watches (alarms, exit code 5); it never publishes again.
-
+Tests: `runner/tests` (fixtures in `runner/tests/fixtures/`: test data only, no shipped layout or default points there) and
+`handover/tests`; both run with the rest from the repo root (`python -m pytest`, see the top-level README).

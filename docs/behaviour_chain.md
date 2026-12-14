@@ -1,7 +1,6 @@
 # Behaviour chain and shared tree (design for the 2026-12-15 integration)
 
-Repo: humanoid_arc_bme (PUBLIC, MIT). Integration worktree: /home/satiadmin/isaacsim/wt_integrate, branch integrate-20261215
-(= origin/main + Dávid's robot work). Everything below must also work in Isaac (Isaac-only rule: no MuJoCo for new work).
+Repo: humanoid_arc_bme (PUBLIC, MIT). Integrated on branch integrate-20261215 (= origin/main + Dávid's robot work). Everything below must also work in Isaac (Isaac-only rule: no MuJoCo for new work).
 
 ## 1. The bracket
 
@@ -44,9 +43,9 @@ guard stepped every tick (it still fires the reflex), the runtime no longer forw
 accepted, resume and get-up refused with the fault. A fall guard that keeps raising shows `"fall_guard": "DOWN"` and a fault.
 
 SONIC patches needed on the deploy (one series, applied in order, each opt-in by env so the unpatched behaviour is kept when unset):
-1. start gate + standing start v3 (`standup/handover/sonic_standing_start_v3.patch`; on the robot today),
-2. handover v4 (`standup/scripted/night/fable/sonic_handover_v4.patch`, `SONIC_HANDOVER_HOLD=1`),
-3. stop gate (`standup/scripted/night/pipeline/sonic_stop_gate.patch`, `SONIC_STOP_GATE_FILE`).
+1. start gate + standing start v3 (`deploy/sonic_patches/sonic_standing_start_v3.patch`; on the robot),
+2. handover v4 (`deploy/sonic_patches/sonic_handover_v4.patch`, `SONIC_HANDOVER_HOLD=1`),
+3. stop gate (`deploy/sonic_patches/sonic_stop_gate.patch`, `SONIC_STOP_GATE_FILE`).
 The robot build happens only in a separate deploy copy and only with the user's go. Never touch ~/GR00T-WholeBodyControl/gear_sonic_deploy.
 
 SONIC is started by running the deploy binary directly (the env above + its normal args), NOT deploy.sh: deploy.sh runs `just build` and a sudo
@@ -105,14 +104,20 @@ confirm_unsupervised: true; the panel has a Resume button, release is API only);
 3 s in the background and its result, last_stop, is shown next to the STOP answer and in the behaviour chip). No supervisor: the panel
 says so, nothing else changes.
 
-## 6. Package layout after the restructure
+## 6. Package layout (final, after the cleanup)
 
 - humanoid_arc_bme/behaviour/   supervisor (state machine + the fall guard as a step of its loop), sonic_process, gateway (ZMQ), dds_io,
   plans (pose classifier + plan registry), control (REP socket), cli (`python -m humanoid_arc_bme.behaviour check|run`), standup_core
   (the one sys.path shim to the get-up engine); config/behaviour.yaml; runbook docs/behaviour_runbook.md
-- standup/runner, standup/scripted core (player_core, balance, fall_guard, getup_scripted, getup_runner, gate_spec, sonic_start): kept as the
-  get-up engine (imported by behaviour/); experiment trees (standup/scripted/night, dev, hf_*, spec_v*, policy, sonic_ref, bc, handover
-  harness experiments) are removed from main at the end, after the audit, when nothing in the product path imports them (git history keeps them).
-- plans: only the robot-proven ones stay: getup_back_i2w, getup_front_f3w (+ layouts). Everything else is "old behaviour".
-- deploy/sonic_patches/: the three patches + apply/verify script.
-- Public repo hygiene: no internal IPs, hostnames, user home paths in tracked files.
+- standup/runner (getup_runner, getup_scripted, gate_spec, sonic_start, reposition + the two shipped layouts) and standup/scripted
+  (player_core, balance, fall_guard + fall_guard_spec_v3.json, traj/): the get-up engine, imported by behaviour/. standup/README.md.
+- plans: only the robot-proven ones: getup_back_i2w, getup_front_f3w (+ their layouts, sha256-pinned). Engine test fixtures (v8/v9
+  plans, their layouts) live in standup/runner/tests/fixtures/ and nothing outside the tests points there.
+- standup/handover/PROTOCOL.md: the hand-over protocol; standup/sim/: the Isaac full-chain harness (run_instance.sh, py.sh, sup_chain.py,
+  colliders.py); standup/robot_logs/: real-robot runs.
+- deploy/sonic_patches/: the three deploy patches (apply order and build: docs/behaviour_runbook.md).
+- Removed (git history keeps them): the experiment trees (night, dev, hf_*, spec_v*, policy, sonic_ref, bc, handover harnesses), the plan
+  generators and the envelope optimiser, every other plan, the RL-policy (ONNX) path of the runner, the old demo stack (envs, policies,
+  skills, tasks, table tour) and the one-off scripts.
+- Public repo hygiene: no internal IPs, hostnames, user home paths in tracked files; machine paths come from env (ISAACLAB_DIR,
+  ARC_DATA_DIR, ARC_ISAAC_PY, ROBOT_HOST, SONIC_SEND_TARGET).

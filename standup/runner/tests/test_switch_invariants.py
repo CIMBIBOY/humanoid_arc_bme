@@ -1,4 +1,4 @@
-"""Invariants of the get-up -> SONIC switch (2026-12-11 switch review; findings in handover/SWITCH_REVIEW.md).
+"""Invariants of the get-up -> SONIC switch (2026-12-11 switch review, findings S1-S8).
 
 Tests that pass state a property that holds. `xfail(strict=True)` tests state a property that SHOULD hold and does not today: they
 turn into a failure (XPASS) when the gap is fixed, so the marker has to be removed then. No robot, no Isaac, no deploy binary.
@@ -14,16 +14,14 @@ import pytest
 import yaml
 
 import getup_runner as g
-from conftest import RUNNER_DIR, concat, quat_pitch, standing
+from getup_helpers import concat, LAYOUT_FILE, quat_pitch, RUNNER_DIR, SCR_LAYOUT_FILE, standing, V8, V9
 
 STANDUP = RUNNER_DIR.parent
 SCRIPTED = STANDUP / "scripted"
 HANDOVER = STANDUP / "handover"
-PATCH = HANDOVER / "sonic_standing_start_v3.patch"
+PATCH = STANDUP.parent / "deploy" / "sonic_patches" / "sonic_standing_start_v3.patch"
 PROTOCOL = HANDOVER / "PROTOCOL.md"
-PLAN = RUNNER_DIR / "ROBOT_TEST_PLAN.md"
-SCR_LAYOUT = RUNNER_DIR / "layout_scripted_g1.yaml"
-UPSTREAM = Path(os.environ.get("GR00T_WBC_DIR", "/var/lib/sim-cache/work/GR00T-WholeBodyControl")) / "gear_sonic_deploy"
+UPSTREAM = Path(os.environ.get("GR00T_WBC_DIR", "/nonexistent")) / "gear_sonic_deploy"   # NVIDIA GR00T-WholeBodyControl checkout (optional)
 HPP = UPSTREAM / "src/g1/g1_deploy_onnx_ref/include/policy_parameters.hpp"
 
 if not (SCRIPTED / "player_core.py").exists():
@@ -32,9 +30,12 @@ import getup_scripted as gs  # noqa: E402
 from test_scripted import FakeStarter, make_traj, srun  # noqa: E402
 
 
+SHIPPED_LAYOUTS = (RUNNER_DIR / "layout_scripted_g1_back_i2w.yaml", RUNNER_DIR / "layout_scripted_g1_front_f3w.yaml")
+
+
 @pytest.fixture
 def slay():
-    return g.load_layout(SCR_LAYOUT)
+    return g.load_layout(SCR_LAYOUT_FILE)
 
 
 # ----------------------------------------------------------------------------------------------- (a) one writer at a time
@@ -100,54 +101,24 @@ def test_after_release_the_runner_is_silent_whatever_happens(slay, tmp_path):
 
 
 # ----------------------------------------------------------------------------------------------- (b) the gate is the same everywhere
-def _hc():
-    import importlib.util
-    import sys
-    sys.path.insert(0, str(HANDOVER))
-    try:
-        spec = importlib.util.spec_from_file_location("handover_common", HANDOVER / "handover_common.py")
-        m = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(m)
-        return m
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"handover_common not importable here ({e!r}); set ARC_BME_DIR")
-
-
-def test_gate_values_runner_layout_harness_docs_agree(slay):
-    """ONE source (gate_spec.GATE): runner defaults, both layouts, the harness thresholds and the generated docs tables agree."""
+def test_gate_values_runner_layouts_docs_agree(slay):
+    """ONE source (gate_spec.GATE): runner defaults, the shipped and fixture layouts and the generated docs tables agree."""
     import gate_spec as gsp
     G = gsp.GATE
     d = g.DoneCfg()
-    hc = _hc()
-    th = hc.THRESH
-    lay2 = g.load_layout(RUNNER_DIR / "layout_standup_g1.yaml")
+    lays = [g.load_layout(LAYOUT_FILE)] + [g.load_layout(p) for p in SHIPPED_LAYOUTS]
     want = (G.tilt_deg, G.gyro_rad_s, G.dq_legs_rad_s, G.dq_arms_rad_s, G.height_m, G.leg_err_rad, G.waist_err_rad, G.arm_err_rad, G.hold_s)
     assert want == (3.0, 0.25, 0.3, 0.6, 0.70, 0.15, 0.15, 0.30, 0.5)
-    for cfg in (d, slay.done, lay2.done):
+    for cfg in (d, slay.done, *[x.done for x in lays]):
         assert (cfg.tilt_deg, cfg.gyro_rad_s, cfg.dq_legs_rad_s, cfg.dq_arms_rad_s, cfg.height_m, cfg.leg_err_rad, cfg.waist_err_rad,
                 cfg.arm_err_rad, cfg.hold_s) == want
         assert cfg.dq_lowpass == G.dq_lowpass == 0.2
-    assert (th["tilt_deg_max"], th["gyro_max"], th["dq_max"], th["dq_max_arms"], th["height_min"], th["leg_err_max"], th["waist_err_max"],
-            th["arm_err_max"], th["hold_s"]) == want
     for rel in gsp.DOCS:                      # the docs tables ARE the generated text
         assert gsp.docs_block(STANDUP / rel) == gsp.markdown_table(), rel + ": run gate_spec.py --update-docs"
     # the tolerance rule stated in gate_spec: dq limit x the shortest ramp
     assert G.leg_err_rad == pytest.approx(G.dq_legs_rad_s * gsp.RAMP_S_MIN) == pytest.approx(G.waist_err_rad)
     assert G.arm_err_rad == pytest.approx(G.dq_arms_rad_s * gsp.RAMP_S_MIN)
     assert G.leg_err_rad < 1.0 and G.waist_err_rad < 1.0 and G.arm_err_rad < 1.0      # inside the deploy's own 1 rad refusal
-
-
-def test_tilt_height_and_check_agree_numerically_runner_vs_harness(slay):
-    hc = _hc()
-    rng = np.random.default_rng(3)
-    for _ in range(200):
-        quat = quat_pitch(rng.uniform(-8, 8))
-        a = rng.normal(size=3) * 0.02
-        q = g.SONIC_DEFAULT.copy()
-        q[:12] += rng.uniform(-0.05, 0.05, 12)
-        assert abs(g.tilt_deg(quat) - hc.tilt_deg(quat)) < 1e-9
-        # b4 resolved: the harness uses the runner's FK (one implementation; test_fk_truth_mujoco.py: within 7 mm of the true height)
-        assert g.estimate_height(q, quat)[0] == hc.fk_pelvis_height(q, quat)
 
 
 def test_pose_check_constants_of_the_patch_match_the_docs():
@@ -160,7 +131,7 @@ def test_pose_check_constants_of_the_patch_match_the_docs():
 @pytest.mark.parametrize("joint, off, opens", [(15, 0.9, False), (15, 0.35, False), (22, -0.35, False), (15, 0.25, True),
                                               (12, 0.3, False), (14, 0.2, False), (14, 0.10, True), (19, 0.31, False)])
 def test_gate_checks_arm_and_waist_angles(slay, tmp_path, joint, off, opens):
-    """SWITCH_REVIEW S1 (fixed): arm tolerance 0.30 rad, waist 0.15 rad (gate_spec). 0.9 rad is what the patch would still accept."""
+    """S1 (fixed): arm tolerance 0.30 rad, waist 0.15 rad (gate_spec). 0.9 rad is what the patch would still accept."""
     tr = concat(standing(0, 7.0))
     tr["q"][:, joint] += off
     r, link, code = srun(tr, slay, make_traj(), handover=True, gate_file=str(tmp_path / "gate"), starter=FakeStarter())
@@ -210,37 +181,15 @@ def test_silence_window_is_four_ticks(slay, tmp_path):
 
 
 # ----------------------------------------------------------------------------------------------- (e) trajectory pin
-def test_trajectory_hashes_match_the_layout_pin_and_docs():
-    import hashlib
-    sha = lambda f: hashlib.sha256((SCRIPTED / "traj" / f).read_bytes()).hexdigest()  # noqa: E731
-    pin = yaml.safe_load(open(SCR_LAYOUT))["scripted"]["traj_sha256"]
-    assert sha("getup_v9.npz") == pin == "8000e3d24e260611eafb67f30fb10106fb75e51ea11ef750e2e7e88a7a45982c"
-    assert sha("getup_v8.npz") == "d37309ee7e652f95364973d8f3416780bdf9d14b4ba718eea9d2eb2b688a3296"
-    txt = (SCRIPTED / "README.md").read_text() + (RUNNER_DIR / "layout_scripted_g1.yaml").read_text()
-    assert pin in txt
-    assert not (SCRIPTED / "traj" / "getup.npz").exists()      # S8: no alias; the one name is getup_v9.npz
-
-
-def test_no_default_or_command_points_at_the_missing_alias_S8():
-    """S8: docs, layout and plugin used `traj/getup.npz`, which does not exist. Any remaining mention must say so (history lines in
-    STATUS/CAMPAIGN/SWITCH_REVIEW are allowed); no code default and no run command may use it, and robot-day commands name getup_v9."""
-    import re
-    plugin = (SCRIPTED / "handover_plugin.py").read_text()
-    assert "traj/getup.npz" not in plugin and "getup_v9.npz" in plugin
-    assert "getup_v8.npz" not in (RUNNER_DIR / "getup_scripted.py").read_text()
-    for f in (SCRIPTED / "SCRIPTED_README_FOR_ROBOT_DAY.md",):
-        for line in f.read_text().splitlines():
-            if "python3" in line and "--traj" in line:
-                assert "getup_v9.npz" in line and "getup_runner_scripted" not in line, line
-    for f in (STANDUP / "README.md", RUNNER_DIR / "ROBOT_TEST_PLAN.md", RUNNER_DIR / "layout_scripted_g1.yaml", SCRIPTED / "README.md"):
-        for line in f.read_text().splitlines():
-            if re.search(r"(?<!_v\d)getup\.npz", line) and not re.search(r"no `?(traj/)?getup\.npz|alias", line):
-                pytest.fail(f"{f.name}: {line}")
+def test_fixture_layout_pins_the_fixture_plan():
+    pin = yaml.safe_load(open(SCR_LAYOUT_FILE))["scripted"]["traj_sha256"]
+    assert gs.sha256_file(V9) == pin == "8000e3d24e260611eafb67f30fb10106fb75e51ea11ef750e2e7e88a7a45982c"
+    assert gs.sha256_file(V8) == "d37309ee7e652f95364973d8f3416780bdf9d14b4ba718eea9d2eb2b688a3296"
 
 
 def test_runner_refuses_other_trajectory_hash(tmp_path):
-    tr, probs, sha = gs.load_checked(SCRIPTED / "traj" / "getup_v8.npz")
-    assert not probs and sha != yaml.safe_load(open(SCR_LAYOUT))["scripted"]["traj_sha256"]
+    tr, probs, sha = gs.load_checked(V8)
+    assert not probs and sha != yaml.safe_load(open(SCR_LAYOUT_FILE))["scripted"]["traj_sha256"]
 
 
 # ----------------------------------------------------------------------------------------------- (f) tables
@@ -265,23 +214,14 @@ def _hpp_tables():
 
 @pytest.mark.skipif(not HPP.exists(), reason="upstream policy_parameters.hpp not present (git sparse-checkout add gear_sonic_deploy)")
 def test_default_pose_kp_kd_order_equal_upstream_everywhere(slay):
-    import sys
-    sys.path.insert(0, str(STANDUP / "policy"))
-    from standup import robot_params as P
     q0, kp, kd = _hpp_tables()
-    hc = _hc()
-    y = yaml.safe_load(open(SCR_LAYOUT))
-    y2 = yaml.safe_load(open(RUNNER_DIR / "layout_standup_g1.yaml"))
-    for name, v in (("runner", g.SONIC_DEFAULT), ("robot_params", P.DEFAULT_ANGLES), ("handover_common", hc.SONIC_DEFAULT),
-                    ("layout scripted", y["default_pose"]), ("layout standup", y2["default_pose"]), ("layout object", slay.default)):
-        assert np.allclose(v, q0, atol=1e-9), name
-    for name, a, b in (("runner kp", g.SONIC_KP, kp), ("runner kd", g.SONIC_KD, kd), ("robot_params kp", P.KP, kp), ("robot_params kd", P.KD, kd),
-                       ("handover_common kp", hc.SONIC_KP, kp), ("handover_common kd", hc.SONIC_KD, kd)):
-        assert np.allclose(a, b, rtol=1e-6), name
-    for name, a, b in (("layout kp", y["kp"], kp), ("layout kd", y["kd"], kd)):      # yaml values are rounded to 2-3 decimals
-        assert np.allclose(a, b, rtol=2e-4, atol=2e-3), name
-    assert list(g.MOTOR_JOINTS) == list(P.JOINTS) == y["joint_order"] == y2["joint_order"]
-    assert np.allclose(g.EFFORT, P.EFFORT) and np.allclose(g.VELOCITY, P.VELOCITY)
+    ys = {p.name: yaml.safe_load(open(p)) for p in (SCR_LAYOUT_FILE, LAYOUT_FILE, *SHIPPED_LAYOUTS)}
+    assert np.allclose(g.SONIC_DEFAULT, q0, atol=1e-9) and np.allclose(slay.default, q0, atol=1e-9)
+    assert np.allclose(g.SONIC_KP, kp, rtol=1e-6) and np.allclose(g.SONIC_KD, kd, rtol=1e-6)
+    for name, y in ys.items():
+        assert np.allclose(y["default_pose"], q0, atol=1e-9), name
+        assert np.allclose(y["kp"], kp, rtol=2e-4, atol=2e-3) and np.allclose(y["kd"], kd, rtol=2e-4, atol=2e-3), name   # rounded in yaml
+        assert list(g.MOTOR_JOINTS) == y["joint_order"], name
 
 
 def test_joint_ranges_runner_vs_player_core():

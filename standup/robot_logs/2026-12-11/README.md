@@ -1,7 +1,7 @@
 # Robot get-up runs, 2026-12-11/12 (G1, old hands, frame)
 
-Runner: `standup/runner/getup_scripted.py`. Layouts: `layout_scripted_g1_t90.yaml` (v9, motor limit 90 C),
-`layout_scripted_g1_candA9.yaml` (candA9, pinned to its sha256, 90 C). Logs: runner `.npz` (q, dq, tau, quat, q_cmd, kp/kd, temp, ...).
+Runner: `standup/runner/getup_scripted.py`. Layouts: plan v9 with motor limit 90 C, and plan candA9 (pinned to its sha256, 90 C);
+both plans and layouts were removed in the 2026-12 cleanup (shipped now: getup_back_i2w, getup_front_f3w). Logs: runner `.npz` (q, dq, tau, quat, q_cmd, kp/kd, temp, ...).
 
 | log | plan | result |
 |---|---|---|
