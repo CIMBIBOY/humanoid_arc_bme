@@ -84,7 +84,11 @@ def test_stalled_control_loop_keeps_streaming_idle_from_the_sender():
     msgs = [G.decode_message(m) for m in tx.sent[2:]]
     idle = [f for t, f in msgs if t == "planner" and f["mode"] == G.MODE_IDLE]
     assert len(idle) >= 55 and c.stand_hold and "silent" in c.fault()
-    assert not any("upper_body_position" in f for f in idle[1:]) and c._ub is None      # released at once
+    # Operator 2026-12-15 (commit 240bc8d, "arms stay up on disarm"): arms a task had out STAY where they are in every stand hold (disarm, STOP,
+    # a stalled loop): the last targets keep streaming with the IDLE messages until "arms down" (lower_arms). Only the walk is released at once.
+    assert all("upper_body_position" in f for f in idle) and c._ub is not None
+    c.lower_arms()
+    assert c._ub is None
 
 
 def test_stand_hold_ignores_arm_commands_and_ends_only_by_arming_or_shutdown():
