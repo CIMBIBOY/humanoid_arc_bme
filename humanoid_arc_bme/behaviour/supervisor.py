@@ -678,10 +678,17 @@ class Supervisor:
             self.kill_at = None
             self.sonic.terminate()
 
+    def _blind_too_long(self, t: float) -> bool:
+        """No fresh lowstate for the runner's SafetyCfg.stale_hold_max_s (2 s): the robot's state is unknown, so the runner's ESTOP_HOLD
+        rule applies to a frozen reflex too: damping (getup_runner.py, 'no lowstate for ... s')."""
+        return not self.fresh and (self.s is None or t - self.s.t > G.SafetyCfg().stale_hold_max_s)
+
     def _step_FALL_REFLEX(self, t: float) -> None:
         if self._yield_to_rogue(t):
             return
         self._kill_stop_gated(t)
+        if self._blind_too_long(t):
+            return self._damp_out(t, f"no lowstate for {G.SafetyCfg().stale_hold_max_s} s during the reflex (runner rule): damping")
         out = None
         if self.fresh:
             s = self.s
@@ -705,6 +712,8 @@ class Supervisor:
         if self._yield_to_rogue(t):
             return
         self._kill_stop_gated(t)
+        if self._blind_too_long(t):
+            return self._damp_out(t, f"no lowstate for {G.SafetyCfg().stale_hold_max_s} s while frozen (runner rule): damping")
         self._publish(self.last_cmd)
         if self.fresh and self.lying and self.still_for(t) >= self.cfg.still_s:
             self._damp_out(t, "frozen robot is down and still")

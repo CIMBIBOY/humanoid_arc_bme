@@ -56,6 +56,8 @@ and without a fall guard (logged as a fault). SIGHUP (closed terminal / ssh) is 
 5556, gateway 5572, control 5571) are taken. A fault while SONIC holds the robot leaves the supervisor in FAULT, still guarding:
 support the robot and Damp (or release). A fatal fault (the runner's give-up tick counts) ends the loop with the
 runner's last words: lying = 1 s damping; upright = the last command frozen until 2 s of failure, then 1 s damping (it drops).
+No rt/lowstate during the fall reflex: the reflex command stays frozen, and after 2 s without lowstate (the runner's
+`stale_hold_max_s`) the robot is damped: its state is unknown, the same rule as the runner's ESTOP_HOLD.
 `getup_layout_overrides` and `sonic.exclusive_host: false` are refused without `sim_loopback`.
 
 Stopping a deploy nobody supervises (after `release`, or after the supervisor died): support the robot first, then

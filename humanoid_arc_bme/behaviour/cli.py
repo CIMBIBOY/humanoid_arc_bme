@@ -180,12 +180,8 @@ def acquire_lock(path):
     import fcntl
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o666)
-    try:
-        os.fchmod(fd, 0o666)
-    except OSError:                                        # created by another user: their file, their mode
-        pass
-    f = os.fdopen(fd, "r+")
+    from .sonic_process import open_shared
+    f = os.fdopen(open_shared(path, os.O_RDWR), "r+")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:

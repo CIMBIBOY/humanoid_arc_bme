@@ -544,3 +544,39 @@ def test_3a_gateway_failure_sends_nothing_while_waiting_for_a_rogue_sonic():
     n1 = len(ns.link.published)
     run(sup, ns, 0.04, each=_sonic_writes(ns))
     assert len(ns.link.published) == n1
+
+
+def test_4a_reflex_without_lowstate_damps_after_the_runners_stale_limit():
+    """Fourth audit: lowstate lost during the reflex: the command stays frozen, and after SafetyCfg.stale_hold_max_s (2 s, the runner's
+    ESTOP_HOLD rule) the robot is damped, not frozen until the 20 s reflex timeout."""
+    from humanoid_arc_bme.behaviour.standup_core import G
+    sup, ns = make()
+    to_sonic(sup, ns)
+    ns.guards[-1].fire_at = ns.clock.t
+    run(sup, ns, 0.1)
+    assert sup.state == "FALL_REFLEX"
+    ns.link.raise_latest = True                                       # no lowstate from now on
+    run(sup, ns, 1.0)
+    assert sup.state == "FALL_REFLEX" and np.all(ns.link.published[-1][1].kp == 50.0)   # frozen, not damped yet
+    run(sup, ns, G.SafetyCfg().stale_hold_max_s)
+    assert sup.state in ("DAMP", "SETTLE") and np.all(ns.link.published[-1][1].kp == 0)
+
+
+def test_4b_shared_files_open_without_o_creat_when_they_exist(tmp_path, monkeypatch):
+    """Fourth audit: fs.protected_regular=2 refuses an O_CREAT open of ANOTHER user's file in /tmp (root included): the lock and the
+    deploy pid file must open an existing file without O_CREAT. Simulated: any O_CREAT open of an existing path raises PermissionError."""
+    from humanoid_arc_bme.behaviour import cli, sonic_process as SP
+    lock, pidf = tmp_path / "g1_behaviour.lock", tmp_path / "g1_behaviour.deploy_pid"
+    lock.write_text(""), pidf.write_text("1")                                  # "another user's" files
+    real = os.open
+
+    def kernel(path, flags, *a):
+        if flags & os.O_CREAT and os.path.exists(path):
+            raise PermissionError(13, "protected_regular")
+        return real(path, flags, *a)
+    monkeypatch.setattr(os, "open", kernel)
+    f = cli.acquire_lock(lock)
+    assert f is not None
+    SP.write_shared(pidf, "4242")
+    assert pidf.read_text() == "4242"
+    f.close()

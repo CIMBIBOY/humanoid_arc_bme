@@ -79,14 +79,29 @@ def binary_markers(path, chunk: int = 1 << 22) -> set[str]:
             tail = buf[-keep:]
 
 
-def write_shared(path, text: str) -> None:
-    """Write a small host-wide file readable and writable by every user (mode 0666 despite the umask: root and the operator share it)."""
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
-    try:
+def open_shared(path, flags: int) -> int:
+    """Open a host-wide file in /tmp that root and the operator share (mode 0666). An EXISTING file is opened WITHOUT O_CREAT: with
+    fs.protected_regular (Ubuntu default 2) the kernel refuses an O_CREAT open of another user's file in a sticky directory, even for
+    root. A missing file is created with O_EXCL (a creation race falls back to the plain open). Returns the fd."""
+    path = str(path)
+    for _ in range(2):
         try:
-            os.fchmod(fd, 0o666)
-        except OSError:                                   # created by another user: their mode stays
+            return os.open(path, flags)
+        except FileNotFoundError:
             pass
+        try:
+            fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o666)
+        except FileExistsError:
+            continue
+        os.fchmod(fd, 0o666)                              # our new file: 0666 despite the umask
+        return fd
+    return os.open(path, flags)
+
+
+def write_shared(path, text: str) -> None:
+    """Write a small host-wide file readable and writable by every user (see open_shared)."""
+    fd = open_shared(path, os.O_WRONLY | os.O_TRUNC)
+    try:
         os.write(fd, text.encode())
     finally:
         os.close(fd)
