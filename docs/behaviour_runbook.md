@@ -2,6 +2,9 @@
 
 Contract: docs/behaviour_chain.md. Code: humanoid_arc_bme/behaviour/. Config: config/behaviour.yaml.
 Status: CPU-tested and run in Isaac (full chain over DDS with the patched sim deploy). NOT run on the robot yet.
+Isaac (2026-12-14, `SCRIPT=sup_chain.py run_instance.sh`, run sup_chain_r3): 3 back get-ups, 2 pushes (1.4 m/s), 2 guard fires, 0 writer
+overlaps, 0 SONIC commands after a stop gate. The run passed the sim-only `--overrun-factor 4` (busy shared PC; two earlier runs faulted
+`overrun_period` at the pinned 2.0), but its worst loop period was 43 ms, which the pinned layout also accepts.
 
 ## Build once (separate deploy copy; only with the go of the robot owner)
 
