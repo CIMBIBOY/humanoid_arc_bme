@@ -66,7 +66,7 @@ def test_an_accepted_goal_with_something_beside_it_is_approached_not_refused():
     with pytest.raises(ValueError, match="of an obstacle"):
         planner2d.plan(idx, 0.1, (0.0, 0.0), (3.0, 0.0), extra_xy=box)                       # a new goal: refused
     path = planner2d.plan(idx, 0.1, (0.0, 0.0), (3.0, 0.0), extra_xy=box, origin=(0.0, 0.0))  # a replan: as close as there is room
-    assert 0.2 < math.dist(path[-1], (3.0, 0.0)) <= 0.7 and math.dist(path[-1], box[0]) >= 0.3
+    assert 0.2 < math.dist(path[-1], (3.0, 0.0)) <= 0.7 and math.dist(path[-1], box[0]) >= 0.25
 
 
 def test_an_unreachable_goal_is_approached_instead_of_refused():

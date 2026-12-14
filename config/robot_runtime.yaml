@@ -83,6 +83,6 @@ obstacle_stage:               # command shaping from the 2026-11-28 SONIC comman
   turn_memory_close_s: 15.0   # (deadlock fix 2026-11-28: remembered 0.3993 m vs the 0.40 m rule). 0 = the old rule: blocked below 0.40 m
   memory_release_s: 3.0       # 2026-11-28 nav review: a remembered point is released when the LIVE reading stayed > memory_release_margin_m beyond it for
   memory_release_margin_m: 0.15   # this long (0 = off) ...
-  memory_release_min_m: 0.40  # ... but ONLY if it is >= this far (camera blind_until ~0.38 m + 0.02): nearer, the camera cannot see a low box and the
-                              # lidar is blind inside ~1 m, so only the measured-turn release / back-away / operator CLEAR MEMORY frees it
+  memory_release_min_m: 0.0   # operator 2026-12-14: a remembered point clears after memory_release_s of clear readings at ANY distance (was 0.40).
+                              # Cost: a LOW thing closer than the camera's blind zone (~0.38 m) reads clear too, and is then forgotten.
   memory_travel_gain: 0.75    # travel AWAY from / 'moved' for the release rules counts this share of the SENT command (SONIC walks ~0.77x)

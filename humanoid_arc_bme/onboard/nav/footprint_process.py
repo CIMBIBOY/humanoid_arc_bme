@@ -65,7 +65,8 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
         try:
             if fcfg.require_depth:
                 camera = camera_factory(cfg)
-                depth = DepthPoints(camera, stride=stride, reopen=lambda: _reset_and_open(camera_factory, cfg))
+                again = (lambda: _reset_and_open(camera_factory, cfg)) if camera_factory is realsense_camera else (lambda: camera_factory(cfg))
+                depth = DepthPoints(camera, stride=stride, reopen=again)
             guard = FootprintGuard(SimpleNamespace(latest=lambda: inbox.lidar), depth=depth, joints_fn=lambda: inbox.joints,
                                    attitude_fn=lambda: inbox.attitude, pose_fn=(lambda: inbox.pose) if fcfg.memory else None, cfg=fcfg)
             if os.path.isdir(os.path.expanduser("~/g1_runs")):
@@ -98,6 +99,8 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
                     out["view"] = (time.monotonic(), guard.view3d(*msg["view"]))       # its age_s / stale are as of now
             except Exception as e:  # noqa: BLE001 - any failure means no reading
                 out["result"], out["error"] = None, f"{type(e).__name__}: {e}"
+            if msg.get("frame") and depth is not None:
+                out["frame"] = getattr(depth, "raw", None)
             out["info"] = guard.info
             conn.send(out)
     except (EOFError, OSError, KeyboardInterrupt):
@@ -109,6 +112,9 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
                     thing.close()
                 except Exception:  # noqa: BLE001
                     pass
+
+
+FRAME_HZ = 5.0                   # pictures sent to the task stack
 
 
 class ProcessGuardWorker:
@@ -125,6 +131,7 @@ class ProcessGuardWorker:
         self._view: tuple | None = None                    # (made at, view dict)
         self._view_args, self._view_until = (12000, 0.03), 0.0
         self._sent_stamp = None
+        self._frame, self._frame_until, self._frame_sent = None, 0.0, -math.inf
         self._stop = threading.Event()
         ctx = mp.get_context("spawn")                      # never fork a process that runs DDS and threads
         self._conn, child = ctx.Pipe()
@@ -144,13 +151,25 @@ class ProcessGuardWorker:
         self._thread = threading.Thread(target=self._pump, daemon=True, name="footprint-pipe")
         self._thread.start()
 
+    def camera_frame(self) -> tuple:
+        """(rgb, depth) of the newest picture the guard's camera sent; asking keeps them coming (at most FRAME_HZ)."""
+        self._frame_until = self.clock() + VIEW_WANTED_S
+        return self._frame or (None, None)
+
+    def _frame_due(self) -> bool:
+        now = self.clock()
+        if now >= self._frame_until or now - self._frame_sent < 1.0 / FRAME_HZ:
+            return False
+        self._frame_sent = now
+        return True
+
     def _message(self) -> dict:
         f, lidar = self.lidar.latest(), None
         if f is not None and f.stamp != self._sent_stamp:
             self._sent_stamp, lidar = f.stamp, (f.stamp, f.points)
         view = self._view_args if self.clock() < self._view_until else None
         return {"gen": self.generation, "lidar": lidar, "joints": self.joints_fn(), "attitude": self.attitude_fn(),
-                "pose": self.pose_fn() if self.cfg.memory else None, "view": view}
+                "pose": self.pose_fn() if self.cfg.memory else None, "frame": self._frame_due(), "view": view}
 
     def _pump(self) -> None:
         """One request, one reply: nothing queues up when the child is slow, the result just ages out."""
@@ -167,6 +186,8 @@ class ProcessGuardWorker:
                 self.info, self.error = out["info"], out["error"]
                 self._result = None if out["result"] is None else (*out["result"], out["gen"])
                 self._sides = out.get("sides")
+                if out.get("frame") is not None:
+                    self._frame = out["frame"]
                 self._odom = out.get("odom") or []
                 if out["view"] is not None:
                     self._view = out["view"]

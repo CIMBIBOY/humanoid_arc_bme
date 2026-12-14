@@ -697,3 +697,13 @@ def configure(stage: "ObstacleStage", cfg: dict | None) -> "ObstacleStage":
     for k in cfg:
         setattr(stage, k, getattr(checked, k))
     return stage
+
+
+APPROACH_D_MARGIN_M, APPROACH_HARD_FLOOR_M = 0.30, 0.20
+
+
+def approach(stage) -> None:
+    """G1_APPROACH=1 (operator, 2026-12-14: walk up to a table). Walking stops at about 0.45 m from the body's centre line instead of
+    0.65 m; the robot then walks on 0.13 m typically, 0.28 m nine times in ten (measured), so it ends 0.17 to 0.32 m away. The longest
+    measured run-on, 0.46 m, would reach the table."""
+    stage.d_margin, stage.hard_floor_m = APPROACH_D_MARGIN_M, APPROACH_HARD_FLOOR_M

@@ -220,6 +220,8 @@ class WebApp:
             return 404, "text/plain", b"not found"
         if path == "/api/walk":
             return self._json(rt.set_walk_settings(p, client=client))
+        if path == "/api/say":
+            return self._json(rt.say(p))
         if path == "/api/heartbeat":
             return self._json(rt.heartbeat(p, client=client))
         if path == "/api/obstacle/clear_memory":

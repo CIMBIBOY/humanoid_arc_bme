@@ -260,6 +260,10 @@ class ExecutorConfig:
     handover_open_s: float = 1.0          # after the hand opened: wait before the arm moves away, so the fingers are clear of the object
     arm_still_rad: float = 0.002          # arm joint targets that change by less than this per tick count as settled (IK noise is ~1e-4)
     memory: MemoryConfig = field(default_factory=MemoryConfig)
+    pick_arm_error_m: float = 0.08     # pick_object aborts when the arm stays this far off for 1 s (PickConfig.ik_err_abort_m)
+    pick_reach_tol_m: float = 0.03     # pick_object: the hand counts as at a pose within this (PickConfig.reach_tol_m)
+    pick_align_tol_m: float = 0.01     # pick_object closes only with the hand this close to the grasp pose (PickConfig.close_align_tol_m)
+    pick_table_lift: bool = False      # pick_object: lift the hand past the table edge before reaching (and back the same way)
     pick_plan_in_thread: bool = True
     pick_grasp_style: str = "top"              # pick_object: "top" (validated under SONIC in Isaac 2026-12-11) | "side". The stand-off comes
                                                # from pick_object.STANCE_M for the style, the object's shape and size from config/vocabulary.yaml
@@ -938,6 +942,21 @@ class TaskExecutor:
         label, color, pos = self._target
         return grasp_spec(label, tuple(pos))
 
+    def _table_under(self, obs, spec):
+        """(table height, near edge ahead) for the arm's path: seen in the depth picture, else the object's underside, edge unknown."""
+        if not self.cfg.pick_table_lift or obs.pose is None or spec.kind != "cylinder":
+            return None, None
+        x, y, yaw = obs.pose
+        dx, dy, z = spec.center[0] - x, spec.center[1] - y, spec.center[2]
+        bx, by = math.cos(yaw) * dx + math.sin(yaw) * dy, -math.sin(yaw) * dx + math.cos(yaw) * dy
+        try:
+            from humanoid_arc_bme.onboard.perception.table import find_table
+            seen = find_table(obs.depth, bx, by, z)
+        except Exception:  # noqa: BLE001 - no table seen: the object's underside is the table
+            self.last_error, seen = traceback.format_exc(), None
+        self.table_seen = seen
+        return seen if seen is not None else (z - 0.5 * spec.height_m, None)
+
     def _p_grasp_obj(self, obs, dt):
         from humanoid_arc_bme.onboard.skills.pick_object import PickConfig, PickObjectSkill
         from humanoid_arc_bme.onboard.manipulation.kinematics import default_limits
@@ -947,7 +966,8 @@ class TaskExecutor:
             if spec is None:
                 self._finish(FAILED, f"no grasp for a {self._target[0]} (known: {', '.join(_vocabulary().objects)})")
                 return ZERO, None
-            self._obj_skill = PickObjectSkill(spec, PickConfig(carry=True, plan_in_thread=self.cfg.pick_plan_in_thread, grasp_style=self.cfg.pick_grasp_style,
+            table_z, table_edge = self._table_under(obs, spec)
+            self._obj_skill = PickObjectSkill(spec, PickConfig(carry=True, plan_in_thread=self.cfg.pick_plan_in_thread, ik_err_abort_m=self.cfg.pick_arm_error_m, reach_tol_m=self.cfg.pick_reach_tol_m, close_align_tol_m=self.cfg.pick_align_tol_m, table_z_m=table_z, table_edge_m=table_edge, grasp_style=self.cfg.pick_grasp_style,
                                                                waist_pitch_tracked=self.cfg.pick_waist_pitch_tracked,
                                                                pelvis_height_m=self.cfg.pelvis_height_m), default_limits())
             st = self._obj_skill.start(obs.stamp, self._obj_obs(obs))
@@ -1358,6 +1378,15 @@ class TaskExecutor:
         else:
             picking = self.busy() and self._cmd_text in ("Pick", "Place") and (self._phase != "approach" or self._dock == "dock")
         return picking or self._site is not None
+
+    def grabbing(self) -> bool:
+        """A Pick or Place, or a Fetch's walk up to the object and grasp (not its search, way back or hand-over). The obstacle guards are
+        off meanwhile (operator 2026-12-14: the space around the robot is checked by eye; STOP stays)."""
+        if not self.busy():
+            return False
+        if self._cmd_text == "Fetch":
+            return self._phase in ("approach", "settle", "plan", "grasp", "grasp_obj")
+        return self._cmd_text in ("Pick", "Place")
 
     def _arm_hold(self, obs) -> ArmTargets | None:
         if self.arm is None and self.door is None:

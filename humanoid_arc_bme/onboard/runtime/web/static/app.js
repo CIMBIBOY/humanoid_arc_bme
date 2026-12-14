@@ -68,7 +68,10 @@
   let status = null, lastStatusOk = 0, mode = "teleop";
   let pad = null; // [-1..1] x (turn), y (forward) while the pad is pressed (hold to run)
   let holdBtn = false; // HOLD TO RUN button pressed (curvature / waypoints / ros)
-  const holdNow = () => holdBtn || keys.has("g"); // the G key is a second HOLD input: release = stop
+  const holdNow = () => holdBtn || keys.has("g"); // path (curvature): the G key is a second HOLD input, release = stop
+  // ros (tasks) and waypoints: no hold-to-run (operator 2026-12-14), STOP / Space / Esc is the brake. "Released" is still sent while the
+  // server asks for it (after ARM or a link gap), else it would never start.
+  const runNow = () => !needNeutral;
   const env = () => (status && status.limits) || { vx_min: 0, vx_max: 0, vy_max: 0, wz_max: 0 };
   const scale = () => Math.min(1, Math.max(0, Number($("scale").value) / 100));
   const tscale = () => Math.min(1, Math.max(0, Number($("tscale").value) / 100));
@@ -109,6 +112,32 @@
     return { mode: "curvature", held: holdNow(), v: v, kappa: Number($("ck").value) / 100 };
   }
 
+  // tasks ("bring me the cup"): send a sentence, show what the task is doing
+  const sayShow = (r) => { if (r.data) $("saymsg").textContent = r.data.ok ? `${r.data.state} ${r.data.phase} ${r.data.message}` : r.data.reason; };
+  // never window.confirm(): it freezes the page, the heartbeat stops and the robot disarms. A button on the page instead.
+  let sayPending = null;
+  const say = async (text, accept) => {
+    sayPending = null; $("sayok").hidden = true;
+    $("saytext").blur();                                  // Space must reach STOP, not the text box
+    try {
+      const r = await api("/api/say", accept ? { text, accept: true } : { text }, 8000);
+      if (r.data && r.data.confirm) { sayPending = text; $("sayok").hidden = false; $("saymsg").textContent = r.data.confirm; } else sayShow(r);
+    } catch (e) { $("saymsg").textContent = "no answer"; }
+  };
+  $("sayok").onclick = async () => {
+    if (!sayPending) return;
+    const text = sayPending, tab = document.querySelector('#modetabs button[data-mode="ros"]');
+    if (mode !== "ros" && tab) { tab.click(); await new Promise((done) => setTimeout(done, 400)); }   // a task runs in the ROS tab only
+    say(text, true);
+  };
+  $("saysend").onclick = () => say($("saytext").value);
+  for (const b of document.querySelectorAll("[data-say]")) b.onclick = () => say(b.dataset.say);
+  let sayTaskSeen = false;
+  setInterval(async () => {
+    if (!sayTaskSeen && !$("saymsg").textContent) return;
+    try { const r = await api("/api/say", {}, 1500); if (r.data && r.data.state === "running") { sayTaskSeen = true; sayShow(r); } else if (sayTaskSeen) { sayTaskSeen = false; sayShow(r); } } catch (e) { /* link shown elsewhere */ }
+  }, 1000);
+
   const hb = $("holdbtn");
   hb.addEventListener("pointerdown", (ev) => { hb.setPointerCapture(ev.pointerId); holdBtn = true; hb.classList.add("on"); });
   const holdUp = () => { holdBtn = false; hb.classList.remove("on"); };
@@ -141,7 +170,7 @@
       mode = b.dataset.mode;
       for (const o of document.querySelectorAll("#modetabs button")) o.classList.toggle("on", o === b);
       for (const p of ["teleop", "curvature", "waypoints", "ros"]) $("pane-" + p).hidden = p !== mode;
-      $("holdbtn").hidden = mode === "teleop"; holdUp(); pad = null;
+      $("holdbtn").hidden = mode !== "curvature"; holdUp(); pad = null;
     };
   }
 
@@ -150,7 +179,7 @@
   setInterval(async () => {
     drawPad();
     if (!token || hbInFlight >= 3 || document.visibilityState !== "visible") return;
-    let body = mode === "teleop" ? teleopCmd() : mode === "curvature" ? curvatureCmd() : { mode: mode, held: holdNow() };
+    let body = mode === "teleop" ? teleopCmd() : mode === "curvature" ? curvatureCmd() : { mode: mode, held: runNow() };
     body.seq = ++hbSeq;                                        // monotonic per page: the server drops a reordered older frame (a late held=true never moves the robot)
     hbInFlight++;
     try {
