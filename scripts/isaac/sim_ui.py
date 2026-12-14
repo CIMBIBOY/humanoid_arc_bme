@@ -31,6 +31,8 @@ ap.add_argument("--controller", default="standin", choices=("standin", "sonic"),
                 help="standin: the in-process AGILE stand-in (default). sonic: NVIDIA's real gear_sonic_deploy as a child process over loopback DDS + ZMQ")
 ap.add_argument("--physics-link", default=None, help="two-process mode: the link file of a running sim_physics.py; this process draws the sensors and runs the stack and the UI, the robot is posed from the physics process (implies --controller sonic)")
 ap.add_argument("--sensor-hz", type=float, default=None, help="camera and lidar frame rate (one lidar slice per frame); default: the config's 10 Hz, or 2 Hz with one-process --controller sonic")
+ap.add_argument("--nav", action="store_true", default=os.environ.get("G1_SIM_NAV") == "1", help="click-to-go and the Traversable / Planned route layers (the navmap planner on the scene's TRUTH geometry, as c2g_sim does); env G1_SIM_NAV=1")
+ap.add_argument("--nav-map", default=os.environ.get("G1_SIM_NAV_MAP") or None, help="--nav on a SENSOR-built map (navmap GlobalMap folder, e.g. .../nav_maps/house3_m2; built by build_sim_map.py) instead of the scene's truth raster; implies --nav; env G1_SIM_NAV_MAP. Live costmap evidence on replans needs HAB_SIM_AUTONOMY_YAML=config/autonomy_sim_avoid.yaml (nav.evidence_min_hits 3)")
 ap.add_argument("--deploy-dir", default=None, help="--controller sonic: the gear_sonic_deploy folder (binary in target/release, models in policy/ and planner/)")
 ap.add_argument("--deploy-ld", default=os.environ.get("LD_LIBRARY_PATH", ""), help="--controller sonic: LD_LIBRARY_PATH for the deploy process only (TensorRT, CUDA, ONNX Runtime)")
 args, _ = ap.parse_known_args()
@@ -72,7 +74,24 @@ def main() -> None:
         det.inner = bench.ses.stack.semantics
         bench.ses.stack.semantics = det
         bench.ses.stack.runner.semantics = det
+    from humanoid_arc_bme.isaac import footprint_sim_guard
+    if footprint_sim_guard.wanted():                                  # G1_SIM_GUARD=footprint: lidar + depth + body mask + floor-plane fit as the stage's source
+        footprint_sim_guard.install(bench)
+        print("SIM_UI_GUARD footprint (floor_plane on)", flush=True)
     live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode))
+    nav_planner = None
+    if args.nav or args.nav_map:
+        from humanoid_arc_bme.isaac import map_builder
+        from humanoid_arc_bme.navmap.adapter import MapPlanner
+        nav_planner = MapPlanner()
+        if args.nav_map:                                              # sensor-built map: gmap frame == sim world, no transform
+            info = nav_planner.set_map_dir(args.nav_map)
+            print(f"SIM_UI_NAV navmap planner on a SENSOR-BUILT map: {info['name']} dir={info['dir']} map_id={info['map_id']} "
+                  f"extent={tuple(round(v, 2) for v in info['extent'])} ({info['notes']}); live costmap evidence per HAB_SIM_AUTONOMY_YAML="
+                  f"{os.environ.get('HAB_SIM_AUTONOMY_YAML') or '(default autonomy.yaml: evidence OFF)'}", flush=True)
+        else:
+            nav_planner.set_trav(map_builder.scene_fallback_trav(bench.man, bench.obstacles), "TRUTH-GEOMETRY")
+            print("SIM_UI_NAV navmap planner on the scene's TRUTH geometry (walls only, no door leaves; --nav-map DIR for a sensor map)", flush=True)
     token = args.token or secrets.token_urlsafe(12)
     def settle() -> None:
         bench.start_controller()                                     # sonic: the real deploy starts only now (it gives up on a silent rt/lowstate)
@@ -89,7 +108,7 @@ def main() -> None:
         with socket.socket() as sk:
             sk.bind((args.host, 0))
             port = sk.getsockname()[1]
-    serve(live, token, args.host, port)
+    serve(live, token, args.host, port, nav_planner=nav_planner)
     time.sleep(1.0)
     with socket.socket() as probe:                                   # the server thread logs a bind error and dies: check it listens
         if probe.connect_ex((args.host, port)) != 0:

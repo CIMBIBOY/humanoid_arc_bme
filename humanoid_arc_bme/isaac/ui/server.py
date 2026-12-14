@@ -14,6 +14,23 @@ from pathlib import Path
 STATIC = Path(__file__).resolve().parent / "static"
 
 
+class ClientTracker:
+    """Which page clients (X-Client ids) sent a heartbeat within `window_s`: the page warns when a second one is connected (a hidden tab
+    throttled to 1 Hz next to the live one makes the deadman see an erratic heartbeat). Display only: nothing here touches the deadman."""
+
+    def __init__(self, window_s: float = 3.0, clock=None):
+        import time
+        self.window_s, self.clock, self._seen, self._lock = window_s, clock or time.monotonic, {}, threading.Lock()
+
+    def seen(self, client: str) -> int:
+        now = self.clock()
+        with self._lock:
+            self._seen[client] = now
+            for k in [k for k, t in self._seen.items() if now - t > self.window_s]:
+                del self._seen[k]
+            return len(self._seen)
+
+
 def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 0.0, 0.0)):
     from fastapi import Depends, FastAPI, HTTPException, Request
     from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -33,6 +50,8 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
 
     def client_of(request: Request) -> str:
         return (request.headers.get("x-client") or "ui")[:40]
+
+    tracker = ClientTracker()
 
     class Heartbeat(BaseModel):
         held: bool = False
@@ -83,6 +102,7 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
     def heartbeat(hb: Heartbeat, request: Request) -> dict:
         """The operator's hold-to-run heartbeat, as the robot's UI sends it. No heartbeat, no motion: the runtime's deadman."""
         st = dict(live.snap["state"])
+        st["clients"] = tracker.seen(client_of(request))
         try:
             st["heartbeat"] = ses.rt.heartbeat(hb.model_dump(), client=client_of(request))
         except Exception as exc:  # noqa: BLE001 - refused heartbeats are shown, not raised
@@ -120,6 +140,15 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
     @app.post("/api/door", dependencies=[Depends(auth)])
     def door(d: Door) -> dict:
         return live.call("door", door=d.door, open=d.open)
+
+    @app.get("/api/guard", dependencies=[Depends(auth)])
+    def guard() -> JSONResponse:
+        """The safety gate's flagged points (world cm) and corridor; `available` false when the source has nothing to show."""
+        return JSONResponse(live.guard())
+
+    @app.post("/api/clear_memory", dependencies=[Depends(auth)])
+    def clear_memory() -> dict:
+        return live.call("clear_memory")
 
     @app.get("/api/map", dependencies=[Depends(auth)])
     def lidar_map() -> dict:

@@ -7,6 +7,7 @@ Isaac Lab. The robot is added to whatever stage is open; the scene around it is 
 from __future__ import annotations
 
 import math
+import threading
 
 import numpy as np
 
@@ -136,6 +137,21 @@ class SimG1:
 
     # ------------------------------------------------------------------ ground truth (scoring only, never fed to the stack)
     def truth(self) -> dict:
+        """Ground truth from the articulation. Only the main thread (Kit steps the simulation there) reads PhysX; any other
+        thread (HTTP handlers, the navigation goal thread: the localizer calls this) gets the copy the sim thread made at its last call, so no
+        articulation read overlaps a step (PhysX 'overlapping API read/write' errors). Before the first sim-thread call a caller gets a live read."""
+        me = threading.get_ident()
+        owner = threading.main_thread().ident
+        if me != owner:
+            snap = getattr(self, "_truth_snap", None)
+            if snap is not None:
+                return dict(snap, pos=list(snap["pos"]), quat=list(snap["quat"]))
+        out = self._truth_read()
+        if me == owner:
+            self._truth_snap = out
+        return out
+
+    def _truth_read(self) -> dict:
         pos, quat = self.art.get_world_poses()
         w, x, y, z = (float(v) for v in quat[0])
         up_z = 1.0 - 2.0 * (x * x + y * y)

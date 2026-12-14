@@ -28,7 +28,7 @@ import numpy as np
 from humanoid_arc_bme.isaac.lowlevel import LoopbackLink
 from humanoid_arc_bme.isaac.sim import G1Sim
 
-HEAD = 20           # t, running, passive, ready, exited, pos(3), quat(4), vel(6) = 1+4+3+4+6 -> 18, padded to 20
+HEAD = 20           # t, running, passive, ready, exited, pos(3), quat(4), vel(6) = 1+4+3+4+6 -> 18, [18] = deploy epoch, padded to 20
 STALE_S = 0.5       # R: no state from P for this long (wall) = the robot's state is lost
 
 
@@ -57,6 +57,7 @@ class StatePublisher:
         with os.fdopen(fd, "w") as f:
             json.dump(info, f)
         self.rejected = 0
+        self.epoch = 0               # counts the deploy restarts P did by itself (DEPLOY_LOST): R must reset its facing / disarm
 
     def publish(self, t: float, deploy) -> None:
         art = self.robot.art
@@ -66,6 +67,7 @@ class StatePublisher:
         st = deploy.status()
         head = np.zeros(HEAD)
         head[0:5] = (t, float(st["running"]), float(self.robot.passive), float(getattr(deploy, "booted", False)), float(st["exited"]))
+        head[18] = float(self.epoch)
         head[5:8], head[8:12], head[12:18] = np.asarray(pos[0], float), np.asarray(quat[0], float), np.asarray(vel, float)
         self.pub.send(np.concatenate([head, np.asarray(q, float), np.asarray(dq, float)]).astype("<f8").tobytes(), 0)
 
@@ -136,6 +138,11 @@ class RemoteDeploy:
         self.push.send_multipart([self.token, json.dumps(body).encode()])
 
     @property
+    def epoch(self) -> int:
+        """Number of deploy restarts the physics process did on its own (the robot was put back at home); 0 from an older physics process."""
+        return 0 if self.last is None else int(self.last[0][18])
+
+    @property
     def fresh(self) -> bool:
         return self.last is not None and time.perf_counter() - self.last[1] < STALE_S
 
@@ -160,6 +167,21 @@ class RemoteDeploy:
 
     def restart(self) -> None:
         self._send({"type": "restart"})
+
+    def reboot(self, timeout_s: float = 600.0) -> dict:
+        """A fresh deploy in the physics process (as SonicDeploy.reboot): wait until it has gone down and is ready again."""
+        t0 = time.time()
+        self._send({"type": "reboot"})
+        went_down = False
+        while time.time() - t0 < timeout_s:
+            self.poll()
+            if self.fresh:
+                if not self.ready:
+                    went_down = True
+                elif went_down:
+                    return {"remote_reboot_s": round(time.time() - t0, 1)}
+            time.sleep(0.02)
+        raise RuntimeError("the physics process did not restart the deploy")
 
     def send_door(self, door_id: str, angle: float) -> None:
         self._send({"type": "door", "id": str(door_id), "angle": float(angle)})

@@ -179,7 +179,7 @@ class Bench:
                                       **({"costmap_corridor": costmap_corridor} if costmap_corridor else {}))
             self.ses.stack.runner = PipelineRunner(cfg, semantics=self.ses.stack.semantics, proposer=old.proposer if hasattr(old, "proposer") else None,
                                                    costmap=LocalCostmap(CostmapConfig(inflation_radius=prof["inflation_radius"])))
-        if controller == "sonic" and role == "full":                           # frames come every 1/sensor_hz s: the freshness limits (0.3 s) must allow one frame of age
+        if controller == "sonic" and sensor_hz is not None:                     # frames come every 1/sensor_hz s: the freshness limits (0.3 s) must allow one frame of age
             import dataclasses
             r = self.ses.stack.runner
             r.cfg = dataclasses.replace(r.cfg, max_depth_age_s=1.5 / sensor_hz, max_lidar_age_s=1.5 / sensor_hz)
@@ -211,6 +211,7 @@ class Bench:
         self.min_clear = math.inf
         self.reset_times: list[float] = []
         self.sonic_reboot_on_reset, self._resets_done, self.reboot_info = True, 0, []
+        self.role = role
         self.render_pause_at_start = False      # OFF: nav_sonic_7 with it on fell at its first 3 starts (worse than without); see notes_sim.md
         self.start_log: list = []                                   # sim artefact guard, see reset()
         self.sim.every(0.05, self._watch)
@@ -293,7 +294,10 @@ class Bench:
             self.deploy._hold_pose = None                                   # a root hold still active from the boot re-captures the NEW pose (it pinned the
                                                                             # robot back to the boot pose: the first scenario of a run always started at home)
         if self.controller_kind == "sonic" and hasattr(self.deploy, "reboot") and self.sonic_reboot_on_reset:
-            self.reboot_info.append(self.deploy.reboot())                     # fresh deploy at the new pose (see SonicDeploy.reboot). 2026-11-28: also on the FIRST reset (the first start of a job failed 8 of 8 when the deploy was kept)
+            self.reboot_info.append(self.deploy.reboot())
+            if self.role == "render":
+                self.sim._wall0 = None                                        # this process waited: do not sprint to catch up
+                                                                              # fresh deploy at the new pose (see SonicDeploy.reboot). 2026-11-28: also on the FIRST reset (the first start of a job failed 8 of 8 when the deploy was kept)
             if hasattr(ses.ctrl, "confirm_deploy_restarted"):                   # the operator restarts the deploy AND tells serve (serve --deploy-restarted): new heading frame at the next ARM
                 ses.ctrl.confirm_deploy_restarted()
         else:

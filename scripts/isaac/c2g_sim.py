@@ -49,6 +49,7 @@ ap.add_argument("--settle-hold-s", type=float, default=2.0, help="... continuous
 ap.add_argument("--settle-cap-s", type=float, default=25.0, help="cap on the settle wait (sim s after ARM); not settled -> start_transient")
 ap.add_argument("--start-disp-max", type=float, default=0.3, help="start_transient if the robot is further than this (m) from the intended start cell after the settle")
 ap.add_argument("--start-tilt-max", type=float, default=20.0, help="start_transient if the tilt (deg) after the settle exceeds this")
+ap.add_argument("--two-process", action="store_true", help="physics and the SONIC deploy in a second process (scripts/isaac/sim_physics.py)")
 ap.add_argument("--start-retries", type=int, default=2, help="re-place via the reset path this many times after a start_transient")
 ap.add_argument("--video", default="", help="directory: record follow + topdown mp4 per trial there (c2g_video.py); a video problem never stops a trial")
 ap.add_argument("--obstacle-source", default="all", choices=("all", "lidar"), help="SIM EXPERIMENT: 'lidar' = only the lidar feeds the runner's clearance / the stage (camera obstacle, camera drop and costmap nearest-cell are removed by sim-side wrappers; the camera floor fit stays: the lidar stage needs the floor plane). Default all = unchanged")
@@ -348,9 +349,39 @@ def main() -> dict:
         for i, (ox, oy, ow, od, oh) in enumerate(OBST):
             b.test_boxes.append(FixedCuboid(f"/World/TestBox{i}", position=np.array([ox, oy, oh / 2.0]), scale=np.array([ow, od, oh]), color=np.array([0.8, 0.3, 0.2])))
 
+    physics = None
+    if args.two_process:                                             # physics + deploy in their own process: renders cannot stall them
+        import atexit
+        import subprocess
+        if args.controller != "sonic":
+            raise SystemExit("--two-process needs --controller sonic")
+        link_file = out.with_suffix("").as_posix() + "_link.json"
+        Path(link_file).unlink(missing_ok=True)
+        plog = open(out.with_suffix("").as_posix() + "_physics.log", "w")
+        physics = subprocess.Popen([sys.executable, str(Path(__file__).with_name("sim_physics.py")), "--scene", args.scene, "--deploy-dir", args.deploy_dir,
+                                    "--deploy-ld", args.deploy_ld, "--link-file", link_file, "--add-obstacles", args.add_obstacles,
+                                    "--run-dir", out.with_suffix("").as_posix() + "_physics"], stdout=plog, stderr=subprocess.STDOUT)
+
+        def _stop_physics():
+            if physics.poll() is None:
+                physics.terminate()                                  # by PID: the process started here
+                try:
+                    physics.wait(20)
+                except subprocess.TimeoutExpired:
+                    physics.kill()
+        atexit.register(_stop_physics)
+        STOPPERS.append(_stop_physics)
+        # load one Isaac process at a time: with both loading, the physics stalls and the deploy exits on a silent rt/lowstate
+        t0 = time.time()
+        while "SIM_PHYSICS_READY" not in Path(plog.name).read_text(errors="replace"):
+            if physics.poll() is not None or time.time() - t0 > 400.0:
+                raise RuntimeError("the physics process did not become ready; see " + plog.name)
+            time.sleep(1.0)
+        print("C2G_PHYSICS_READY", round(time.time() - t0, 1), flush=True)
     bench = Bench(args.scene, out.with_suffix("").as_posix() + "_runlog", seed=args.seed, controller=args.controller, deploy_dir=args.deploy_dir, deploy_ld=args.deploy_ld,
                   realtime=sonic, defer_boot=True, setup_hook=(_obst_hook if OBST else None), costmap_corridor=args.costmap_corridor or None, nav_permit=args.nav_permit,
                   cameras=tuple(args.cameras.split(",")) if args.cameras else None, sensor_hz=args.sensor_hz,
+                  role="render" if physics else "full", link_file=(link_file if physics else None),
                   ctrl_extra=({"facing_state_path": out.with_suffix("").as_posix() + "_facing_state.json"}) if sonic else None)   # yaw0 known -> facing lead clamp + facing_resync act (2026-11-28)
     det = RecordingSemantics(None, "simulator segmentation (stand-in)")
     det.inner = bench.ses.stack.semantics
@@ -962,6 +993,7 @@ def main() -> dict:
 
 
 FAILED = False
+STOPPERS: list = []                      # processes this run started: stopped before app.close (which may not run atexit)
 try:
     main()
 except Exception:
@@ -972,6 +1004,8 @@ finally:
         import humanoid_arc_bme  # noqa: F401
     except Exception:  # noqa: BLE001
         pass
+    for stop in STOPPERS:
+        stop()
     app.close()
 if FAILED:
     sys.exit(1)

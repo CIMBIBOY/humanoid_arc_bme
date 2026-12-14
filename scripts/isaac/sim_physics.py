@@ -24,6 +24,7 @@ ap.add_argument("--deploy-ld", default=os.environ.get("LD_LIBRARY_PATH", ""))
 ap.add_argument("--link-file", required=True, help="written here (mode 600) with the ports and the token for the render process")
 ap.add_argument("--seconds", type=float, default=3600.0)
 ap.add_argument("--run-dir", default=None)
+ap.add_argument("--add-obstacles", default="", help="test boxes 'x,y,w,d,h;...' (the same as the render process shows)")
 args, _ = ap.parse_known_args()
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,8 +43,15 @@ def main() -> None:
     from humanoid_arc_bme.isaac.scenarios import Bench
 
     run_dir = args.run_dir or f"/tmp/sim_physics_{os.getpid()}"
+    boxes = [tuple(float(v) for v in o.split(",")) for o in args.add_obstacles.split(";") if o.strip()]
+
+    def add_boxes(_b):
+        from isaacsim.core.api.objects import FixedCuboid
+        for i, (ox, oy, ow, od, oh) in enumerate(boxes):
+            FixedCuboid(f"/World/TestBox{i}", position=np.array([ox, oy, oh / 2.0]), scale=np.array([ow, od, oh]))
+
     bench = Bench(args.scene, run_dir, realtime=True, controller="sonic", role="physics", deploy_dir=args.deploy_dir, deploy_ld=args.deploy_ld,
-                  defer_boot=True)
+                  defer_boot=True, setup_hook=(add_boxes if boxes else None))
     server = StatePublisher(bench.robot, args.link_file)
     sim, robot, deploy = bench.sim, bench.robot, bench.deploy
     sim.every(0.02, lambda s: server.publish(s.t, deploy))                 # 50 Hz, in the physics callback
@@ -62,8 +70,11 @@ def main() -> None:
         bench.box.set_world_pose(bench.box_home)
         bench.box.set_linear_velocity(np.zeros(3))
 
+    import signal
+    stop = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(True))              # leave the loop so the deploy child is closed
     t_end = time.time() + args.seconds
-    while time.time() < t_end:
+    while time.time() < t_end and not stop:
         sim.step()
         for m in server.poll_control():
             if m["type"] == "planner":
@@ -72,6 +83,8 @@ def main() -> None:
                 put_robot(*m["pose"])
             elif m["type"] == "restart":
                 deploy.restart()
+            elif m["type"] == "reboot":                                     # scenario reset: fresh deploy at the pose set just before
+                print("SIM_PHYSICS_REBOOT", deploy.reboot(), flush=True)
             elif m["type"] == "door":
                 bench.apply_door(m["id"], m["angle"])
                 print("SIM_PHYSICS_DOOR", m["id"], round(m["angle"], 3), flush=True)
@@ -79,6 +92,7 @@ def main() -> None:
             print("SIM_PHYSICS_DEPLOY_LOST, restarting", flush=True)
             put_robot(*bench.home)
             deploy.restart()
+            server.epoch += 1                                              # the UI process learns of it through the state head and disarms / resets its facing
     print("SIM_PHYSICS_DONE", flush=True)
     server.close()
 

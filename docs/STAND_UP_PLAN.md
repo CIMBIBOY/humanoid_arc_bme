@@ -67,3 +67,16 @@ Nothing here has been run. No robot was touched. Status tags: READ = read in cod
 * **Limp gap, corrected (READ g1_deploy_onnx_ref.cpp 2318-2331, 2799-2830):** the 5 s sleep happens only while a vendor mode is active; after release the 3 s INIT ramp and the wait for the start message are stiff PD at the default pose with no balance (not limp). If our own get-up process had already released the vendor service while the robot LIES on the floor, SONIC would skip the loop and the sleep. A custom process must never publish rt/lowcmd at the same time as the deploy.
 * **Cheapest real fix for the gap (1-3 days, about 30-60 lines of C++, needs a Sonnet review and gantry tests):** publish a PD hold at the measured joint angles the moment `ReleaseMode()` returns, shorten the ramp, start the policy automatically. Gap then ~tens of ms plus a short stiff stand (UNVERIFIED: what the motors do at the instant of release).
 * **Tomorrow, best first:** (a) hanging-frame start (gantry or portable stand; the start NVIDIA documents and this project uses), unhook after SONIC balances; (b) vendor remote get-up as its own segment, then damping, then the SONIC segment from (a); NOT plausible: vendor get-up then an unsupported hand-over to SONIC; powering up "standing" (motors have no torque at power-on).
+
+## 8. Lying-start test in Isaac (2026-12-10) and the demo-day procedure
+
+Measured (simulation, real SONIC deploy, N=1 each, robot on its back): hold-in-place command and reference playback of the squat clip both leave the robot on the floor
+(pelvis 0.08-0.10 m, tilt 61-80 deg, 25-30 s). The standing control plays the squat correctly. SONIC cannot stand the robot up from lying; there is no get-up skill in it.
+Details: experiments.md lie1-lie2; scripts/isaac/lie_sim.py, ref_sim.py. Front/side lying and the vendor get-up were not tested.
+
+Demo-day procedure (recommended, nothing here is new code on the robot):
+1. Robot comes out of the bag. Stand it up with the vendor remote get-up (floor, hard surface, clear 2 m around), as its own segment.
+2. Check it stands still in the vendor mode, then start SONIC the usual way (the deploy releases the vendor mode itself and ramps to its default pose in 3 s).
+3. Hold the robot (hands under the arms or hanging frame if allowed) during the hand-over, release when SONIC reports Init Done and the start key is sent.
+4. Run the normal pre-flight, then the demo.
+Risk: the hand-over from vendor to SONIC is untested on the robot; someone must be ready to hold it.

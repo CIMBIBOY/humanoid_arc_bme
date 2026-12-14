@@ -121,7 +121,7 @@ class RobotSession:
         self.sim, self.robot, self.rig = sim, robot, rig
         clock = lambda: sim.t                                           # noqa: E731 - everything below lives on simulation time
         wall0 = time.time()
-        limits = load_limits(DEFAULT_LIMITS)
+        limits = load_limits(os.environ.get("G1_SIM_LIMITS") or DEFAULT_LIMITS)   # G1_SIM_LIMITS: a limits file for the live sim UI (default unchanged)
         self.io = SimRobotIO(sim)
         self.transport = deploy_transport
         kw = dict(ctrl_kwargs or {})
@@ -147,9 +147,14 @@ class RobotSession:
             memory_confirm_frames=RECOMMENDED_CONFIRM_FRAMES, memory_confirm_s=RECOMMENDED_CONFIRM_S,
             cap_flip_ticks=RECOMMENDED_CAP_FLIP_TICKS, cap_flip_s=RECOMMENDED_CAP_FLIP_S, walk_hold_s=RECOMMENDED_WALK_HOLD_S)
         nav, self.nav_why = load_nav("humanoid_arc_bme.onboard.nav.runtime_hook", {}, clock)
-        self.rt = OperatorRuntime(self.io, {"groot": self.ctrl}, _sim_op_limits(load_operator_limits(DEFAULT_LIMITS, limits.base_vel_max)), SafetyLayer(limits, Watchdog(0.1)),
-                                  RunLog(run_dir, wall=lambda: wall0 + sim.t), cfg=RuntimeConfig(), nav=nav, default_controller="groot",
+        self.rt = OperatorRuntime(self.io, {"groot": self.ctrl}, _sim_op_limits(load_operator_limits(os.environ.get("G1_SIM_LIMITS") or DEFAULT_LIMITS, limits.base_vel_max)), SafetyLayer(limits, Watchdog(0.1)),
+                                  RunLog(run_dir, wall=lambda: wall0 + sim.t), cfg=(RuntimeConfig.from_dict(yaml.safe_load((CONFIG_DIR / "robot_runtime.yaml").read_text())) if os.environ.get("G1_SIM_ROBOT_CONFIG") == "1" else RuntimeConfig()), nav=nav, default_controller="groot",
                                   clock=clock, wall=lambda: wall0 + sim.t, sleep=lambda s: None, disk_free=lambda p: 1e12, obstacle=self.obstacle)
+        if os.environ.get("G1_SIM_ROBOT_CONFIG") == "1":      # the live sim UI with the robot's own runtime settings (robot_runtime.yaml: deadman inhibit, obstacle_stage ...)
+            _ro = yaml.safe_load((CONFIG_DIR / "robot_runtime.yaml").read_text()) or {}
+            if _ro.get("obstacle_stage") and hasattr(self.obstacle, "mode"):
+                from humanoid_arc_bme.onboard.nav.obstacle_stage import configure
+                configure(self.obstacle, _ro["obstacle_stage"])
         ramp_start = self.ctrl.wh_start if self.ctrl.wh_enabled else float(self.ctrl.min_walk_speed or 0.0)
         if gcfg.get("walk_start_floor", True) and ramp_start > 0.0:      # walk start without the 0.03 m/s ramp (same rule as the robot's cli)
             self.rt.sup.ramp.start_floor = ramp_start
@@ -169,6 +174,41 @@ class RobotSession:
                                    semantics=semantics, arm=build_arm() if arm_tasks else None)
         self.loop.clock = clock
         self.stack = self.loop.stack
+        # SIM EXPERIMENT (opt-in, owner decision 2026-12-13; defaults unchanged): door-width gate, in-place turn clearance, blind short reverse.
+        #   G1_SIM_GATE_HALF_WIDTH  m, the gate's corridor half width (runner footprint_half_width_m, default 0.37)
+        #   G1_SIM_TURN_CLEARANCE   m, a turn is blocked only by something closer than this (runner + stage turn_clearance_m, default 0.45)
+        #   G1_SIM_REVERSE=1        the rear reading becomes a fixed 0.5 m (NO rear sensor exists: a blind, hold-to-run reverse, capped by the stage's own speed rule)
+        #   G1_SIM_ARM_MASK_RADIUS  m, lidar and camera returns this close to the arm skeleton are the robot's own arms/hands (config 0.10; the live sim
+        #                           flagged the swinging Dex3 hands while walking)
+        _gw, _tc, _ar = os.environ.get("G1_SIM_GATE_HALF_WIDTH"), os.environ.get("G1_SIM_TURN_CLEARANCE"), os.environ.get("G1_SIM_ARM_MASK_RADIUS")
+        if _gw or _tc or _ar:
+            import dataclasses as _dc
+            _kw = {**({"footprint_half_width_m": float(_gw)} if _gw else {}), **({"turn_clearance_m": float(_tc)} if _tc else {}),
+                   **({"lidar_arm_radius_m": float(_ar), "camera_arm_radius_m": float(_ar)} if _ar else {})}
+            self.stack.runner.cfg = _dc.replace(self.stack.runner.cfg, **_kw)
+            if _tc and hasattr(self.obstacle, "turn_clearance_m"):
+                self.obstacle.turn_clearance_m = float(_tc)
+        # G1_SIM_MEMORY_RELEASE_S / G1_SIM_MEMORY_RELEASE_MIN_M: the stage's existing far-reading release (a remembered point goes when the LIVE fused reading
+        # stayed clear/farther for this long). Robot config: 3.0 s and only for points >= 0.40 m (nearer is the camera's blind zone). Owner decision
+        # 2026-12-13: also release nearer points after 1.5 s of live clear (a low box the lidar loses up close could be forgotten). Defaults unchanged.
+        for _env, _attr in (("G1_SIM_MEMORY_RELEASE_S", "memory_release_s"), ("G1_SIM_MEMORY_RELEASE_MIN_M", "memory_release_min_m")):
+            if os.environ.get(_env) and hasattr(self.obstacle, _attr):
+                setattr(self.obstacle, _attr, float(os.environ[_env]))
+        if os.environ.get("G1_SIM_REVERSE") == "1":
+            _front = self.obstacle.distance
+
+            class _BlindRear:
+                heading_aware = getattr(_front, "heading_aware", False)
+
+                def __call__(self, direction):
+                    return 0.5 if direction < 0 else _front(direction)
+
+                def why(self, direction=1):
+                    return None if direction < 0 else _front.why(direction)
+
+                def __getattr__(self, name):
+                    return getattr(_front, name)
+            self.obstacle.distance = _BlindRear()
         self.mode, self.held, self.teleop = "ros", True, (0.0, 0.0, 0.0)
         self.external_heartbeat = False        # True: a UI sends the operator's heartbeat (hold-to-run) itself, as on the robot
         self.tick_ms: list[float] = []

@@ -19,6 +19,8 @@ import time
 
 import numpy as np
 
+from humanoid_arc_bme.isaac.ui.guard_view import guard_view, stage_view
+
 # height bands of the lidar view: (upper bound in metres above the floor, name). Few colours on purpose: floor, low, body height, overhead.
 BANDS = ((0.12, "floor"), (0.5, "low"), (1.3, "body"), (99.0, "overhead"))
 CEILING_CUT = 2.0            # metres: returns above this are not drawn (the ceiling would cover every wall in the top view)
@@ -116,6 +118,8 @@ class LiveSim:
         self._jev = None
         self.jev_factory = jev_factory
         self.faults: dict = {}
+        self.notice: dict | None = None                      # {"text", "t"}: a message the page shows (e.g. the deploy was restarted)
+        self._deploy_epoch = None
         self._head_last = None
         self._wall0, self._sim0 = time.perf_counter(), self.sim.t
         self._rtf = 1.0
@@ -140,6 +144,13 @@ class LiveSim:
     def map_cells(self) -> list:
         """Accumulated lidar map, cm integers [x, y, band, ...] (what the robot has seen with its estimated pose)."""
         return self._map_flat or []
+
+    def guard(self) -> dict:
+        """The points the obstacle guard flagged, in world centimetres (HTTP thread, read-only; see guard_view)."""
+        from humanoid_arc_bme.navmap.sim_glue import sim_dynamic_cells
+
+        pose = (self.snap.get("state") or {}).get("pose")
+        return guard_view(self.ses.rt, runner_cells=sim_dynamic_cells(self), pose=pose, runner=lambda: self.ses.stack.runner)
 
     def image(self, name: str) -> tuple[int, bytes] | None:
         """(frame number, JPEG) of an image of the newest snapshot; encoded once per frame, in the caller's thread."""
@@ -170,9 +181,35 @@ class LiveSim:
             except Exception as exc:  # noqa: BLE001 - a failed request is answered, the simulator goes on
                 box["r"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
             done.set()
+        self._check_deploy_restart()
         self.view.step(self.sim.t - self._view_t)
         self._view_t = self.sim.t
         self._publish()
+
+    def _check_deploy_restart(self) -> None:
+        """Two-process mode: the physics process restarted the SONIC deploy by itself (DEPLOY_LOST) and put the robot home. The new deploy has a new
+        heading frame and the robot stands elsewhere: disarm, drop the goal and the runner's state, reset the controller's integrated facing
+        (as a scenario reset does) and tell the page to re-arm. Without this the controller's old facing turned the robot by the leftover angle."""
+        ep = getattr(self.b.deploy, "epoch", None)
+        if not isinstance(ep, int):
+            return
+        if self._deploy_epoch is None:
+            self._deploy_epoch = ep
+            return
+        if ep == self._deploy_epoch:
+            return
+        self._deploy_epoch = ep
+        ses = self.ses
+        self._goal, self._waypoints = None, []
+        try:
+            ses.stack.stop("deploy restarted")
+            if ses.rt.sup.armed:
+                ses.rt.disarm("deploy restarted")
+            if hasattr(ses.ctrl, "confirm_deploy_restarted"):
+                ses.ctrl.confirm_deploy_restarted()
+            ses.stack.runner.reset()
+        finally:
+            self.notice = {"text": "deploy restarted: the robot was put back at home. Re-arm before commanding it.", "t": round(self.sim.t, 2), "n": ep}
 
     _fine_t = -1.0
 
@@ -227,7 +264,7 @@ class LiveSim:
                            "jev_calls": len(self._jev.calls) if self._jev is not None else 0},
                 "detector": {"name": self.det.name, "ms": None if self.det.last is None else round(self.det.last[2], 1)},
                 "teleop_guard": (rt.obstacle_info or {}).get("warning"), "obstacle": {k: _finite((rt.obstacle_info or {}).get(k)) for k in ("distance", "scale", "reason")}, "faults": dict(self.faults), "motors_passive": self.b.robot.passive,
-                "deploy": {"running": self.b.deploy.running, "mode": self.b.deploy.status()["mode"]}, "autonomy_error": ses.loop.last_error,
+                "notice": self.notice, "deploy": {"running": self.b.deploy.running, "mode": self.b.deploy.status()["mode"]}, "autonomy_error": ses.loop.last_error,
                 "guard_profile": b.guard}
 
     def _publish(self) -> None:
@@ -262,6 +299,7 @@ class LiveSim:
                 state["detections"] = self.snap["state"]["detections"]
         state["frame"] = self._frame
         state["doors"] = doors
+        state["stage"] = stage_view(self.ses.rt)                         # the safety gate: last answer, memory, the distance source's status
         poses = {"t": round(self.sim.t, 3), "bodies": self.view.poses(), "pose": state["pose"], "goal": self._goal, "waypoints": self._waypoints}
         with self._lock:
             self.snap = {"frame": self._frame, "state": state, "images": images, "cloud": cloud, "points": points, "doors": doors, "poses": poses,
@@ -369,6 +407,13 @@ class LiveSim:
         self._waypoints = [[float(x), float(y)] for x, y in points]
         self._goal = {"x": float(points[-1][0]), "y": float(points[-1][1])}
         return {"ok": True, "goal": self._goal, "waypoints": self._waypoints}
+
+    def _do_clear_memory(self) -> dict:
+        """The operator's release of the obstacle memory (typed confirmation done by the page's button), only while standing."""
+        try:
+            return {"ok": True, **self.ses.rt.clear_obstacle_memory("CLEAR MEMORY", client="sim-ui")}
+        except (ValueError, PermissionError) as exc:
+            return {"ok": False, "error": str(exc)[:200]}
 
     def _do_door(self, door: str, open: bool) -> dict:          # noqa: A002 - the page's word
         return self.view.set_door(door, bool(open))
