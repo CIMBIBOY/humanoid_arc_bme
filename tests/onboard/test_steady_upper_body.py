@@ -19,8 +19,12 @@ def test_eases_to_the_pose_and_stops_with_the_robot():
     c._advance_steady(State(), 0.02)
     first = c._optional()
     assert set(first) == {"upper_body_position"} and max(map(abs, c._steady)) < 0.2            # rate limited, not a jump
+    # The measured pose follows what was sent (a robot that tracks its targets). A frozen measured pose is an arm held off the steady pose:
+    # since 11bbc20 (2026-12-15, "arms yield when held off the steady pose") the controller then stops pushing and holds the measured pose.
+    st = State()
     for _ in range(300):
-        c._advance_steady(State(), 0.02)
+        st.joint_pos = list(c._steady)
+        c._advance_steady(st, 0.02)
     assert all(abs(a - b) < 1e-6 for a, b in zip(c._steady, STEADY_BODY))
     c._enter_stand_hold(0.0)
     assert c._optional() == {}

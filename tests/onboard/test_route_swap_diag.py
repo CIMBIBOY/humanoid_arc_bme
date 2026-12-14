@@ -43,9 +43,11 @@ def angle(o):
 
 # ------------------------------------------------------------------------------------------------ config
 def test_new_keys_validate_and_defaults_keep_the_old_behaviour():
+    """Both diagonal limits default to 0.2 rad (user decision 2026-11-30, commit c360536: forward + yaw, only a small walk-direction angle;
+    was 0.61). path_diag_wide_rad = path_diag_max_rad means the wide diagonal is off by default."""
     c = ExecutorConfig()
-    assert c.path_diag_wide_rad == c.path_diag_max_rad == 0.61 and c.path_start_turn_rad_wide is None
-    for bad in (dict(path_diag_wide_rad=0.5), dict(path_diag_wide_rad=1.2), dict(path_diag_wide_rate=0.0), dict(path_diag_wide_wz=0.9),
+    assert c.path_diag_wide_rad == c.path_diag_max_rad == 0.2 and c.path_start_turn_rad_wide is None
+    for bad in (dict(path_diag_wide_rad=0.1), dict(path_diag_wide_rad=1.2), dict(path_diag_wide_rate=0.0), dict(path_diag_wide_wz=0.9),
                 dict(path_start_turn_rad_wide=0.3), dict(path_start_turn_rad_wide=2.0), dict(path_swap_max_err_rad=1.4),
                 dict(path_swap_max_dist_m=0.0), dict(path_diag_wide_after_s=-1.0)):
         with pytest.raises(ValueError):
@@ -75,12 +77,13 @@ def test_yaml_and_loader_know_the_new_keys():
 
 # ------------------------------------------------------------------------------------------------ wide diagonal
 def test_default_never_exceeds_the_old_diagonal_however_long_it_walks():
+    """The default diagonal limit is 0.2 rad since the user decision of 2026-11-30 (commit c360536, was 0.61); the wide diagonal stays off."""
     ex = mk(path_k_yaw=0.2)
     ex.submit(route((9.0, 0.0)), obs(0.0))
     _, outs = walk(ex, 6.0, yaw=0.9)                       # facing 0.9 rad left of the route: the walk direction is 0.9 right of the body axis
     walking = [o for o in outs if o.base[0] > 0]
-    assert walking and max(angle(o) for o in walking) <= 0.61 + 1e-6
-    assert ex.line_trace["diag_lim"] == pytest.approx(0.61)
+    assert walking and max(angle(o) for o in walking) <= 0.2 + 1e-6
+    assert ex.line_trace["diag_lim"] == pytest.approx(0.2)
 
 
 def test_wide_diagonal_only_after_an_established_walk_with_small_yaw_and_ramped():
@@ -116,7 +119,8 @@ def test_wide_diagonal_capped_by_the_permit_vy_envelope_and_vx_stays_positive():
     assert max(angle(o) for o in w) <= math.asin(0.2 / 0.3) + 1e-6 and max(angle(o) for o in w) > 0.65
     assert all(abs(o.base[1]) <= vy_cap + 1e-9 and o.base[0] > 0 for o in w)
     # at the full speed 0.3 and the shipped envelope (vy 0.3) the permit never binds: vy = 0.3 sin(d) <= 0.3 for every d
-    ex = mk(path_k_yaw=0.2, path_diag_wide_rad=1.0)
+    # (the default diagonal is 0.2 rad since c360536, user decision 2026-11-30: ramping 0.2 -> 1.0 takes longer than this frozen-pose walk lasts, so the base is 0.61 as when this was written)
+    ex = mk(path_k_yaw=0.2, path_diag_max_rad=0.61, path_diag_wide_rad=1.0)
     ex.submit(route((9.0, 0.0)), obs(0.0))
     _, outs = walk(ex, 5.5, yaw=1.0)
     assert max(angle(o) for o in outs if o.base[0] > 0) > 0.9 and max(abs(o.base[1]) for o in outs) <= 0.3 + 1e-9

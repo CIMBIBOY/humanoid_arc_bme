@@ -55,6 +55,10 @@ LAUNCHER = textwrap.dedent('''
     if old is not None:
         old.close()
     rt._factories["groot"] = mk
+    # cli.build_operator set the supervisor ramp's start_floor from the config's walk hysteresis (start_speed 0.3, walk_start_floor: a walk
+    # request below 0.3 starts AT 0.3, operator audit 2026-11-28). This fake stack replaces that controller by one WITHOUT dead band / hysteresis
+    # (BENCH_MIN_WALK), so its ramp must not floor the start either: S-3 sends 0.1 m/s and checks the speed field never exceeds 0.1 m/s + 10 %.
+    rt.sup.ramp.start_floor = 0.0
     ok, why = rt.select_controller("groot")
     assert ok, why
     hide = [k for k in os.environ.get("BENCH_HIDE_STATUS", "").split(",") if k]     # an older server that does not report these keys

@@ -286,8 +286,10 @@ def test_runner_config_and_the_robot_yaml_load():
 def test_mount_check_passes_with_the_true_extrinsic_and_reports_errors():
     cfg = _robot_pose()
     assert check_mount(scan(cfg), cfg).ok
-    r = check_mount(scan(_robot_pose(pitch=5.3)), cfg)                                 # the unit really points 3 deg further down
-    assert not r.ok and r.pitch_down_err_deg == pytest.approx(3.0, abs=0.3) and "pitch" in r.why
+    # The unit really points 3.5 deg further down than configured (2.3 deg, sensor_mounts.yaml since af916be). It was 5.3 = exactly the 3.0 deg
+    # tolerance: whether that is "ok" (|err| <= tol) depended on the last bit of the float, so the test failed without any code change.
+    r = check_mount(scan(_robot_pose(pitch=5.8)), cfg)
+    assert not r.ok and r.pitch_down_err_deg == pytest.approx(3.5, abs=0.3) and "pitch" in r.why
     r = check_mount(scan(_robot_pose(roll=180.0 - 4.0)), cfg)                          # rolled 4 deg
     assert not r.ok and abs(r.roll_err_deg) == pytest.approx(4.0, abs=0.4) and "roll" in r.why
     r = check_mount(scan(_robot_pose(roll=178.5)), cfg)                                # 1.5 deg: within the 3 deg tolerance

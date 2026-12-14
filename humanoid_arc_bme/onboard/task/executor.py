@@ -193,7 +193,7 @@ class ExecutorConfig:
     # established (a translation was commanded for >= path_diag_wide_after_s without a break) AND the yaw-rate command is small
     # (|wz| <= path_diag_wide_wz), so a big lateral share is never stacked on a big yaw rate or on the first steps after a start. Never above what
     # the permit's vy envelope allows at the walking speed (asin(vy_max / speed)). NOT verified on the real robot: gantry test first.
-    path_diag_wide_rad: float = 0.61
+    path_diag_wide_rad: float = 0.2      # = path_diag_max_rad: off (user 2026-11-30 set both to 0.2, c360536; this default had stayed 0.61 = wide diagonal ON)
     path_diag_wide_after_s: float = 1.0
     path_diag_wide_wz: float = 0.2
     path_diag_wide_rate: float = 0.5
