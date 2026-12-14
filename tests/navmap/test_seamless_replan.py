@@ -343,7 +343,8 @@ def test_closed_loop_goal_area_no_room_to_turn_walks_the_error_off_without_an_in
     pl, svc, st = run_start(1.1, False, ExecutorConfig(**base), {})
     assert not st["started"] and "no room to turn here" in svc.s.reason
     # round 3: no_turn route; the executor walks the error off: translation all the way, wz but never a pure in-place turn
-    pl, svc, st = run_start(1.1, False, ExecutorConfig(**base, path_start_turn_rad_wide=1.2), dict(no_room_walk_off_rad=1.2, start_turn_rad=1.2))
+    # (diagonal 0.61 set explicitly: the default is 0.2 since the user decision of 2026-11-30, commit c360536; this test is about the 0.61-era walk-off)
+    pl, svc, st = run_start(1.1, False, ExecutorConfig(**base, path_start_turn_rad_wide=1.2, path_diag_max_rad=0.61, path_diag_wide_rad=0.61), dict(no_room_walk_off_rad=1.2, start_turn_rad=1.2))
     assert st["started"] and svc.s.state == SUCCEEDED, svc.s.reason
     first = next(i for i, c in enumerate(pl.cmds) if math.hypot(*c[1][:2]) > 0.0)
     assert all(c[1][0] > 0.0 for c in pl.cmds[first:first + 160])                  # the first 8 s of the walk: never vx 0 (= in-place turn)

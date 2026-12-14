@@ -121,7 +121,9 @@ def test_map_follower_never_succeeds_on_dead_reckoning_when_a_localizer_is_requi
 
 def test_floored_move_holds_its_line_against_sideways_drift():
     """Isaac R20 S10: legs ended 0.24-0.46 m off their line. With a SONIC-like sideways drift (0.08 m/s to the right while walking) the
-    cross-track law keeps the robot within 0.10 m of the line and it arrives."""
+    cross-track law keeps the robot within 0.12 m of the line and it arrives (R20 had 0.24-0.46 m).
+    The bound was 0.10 m with the cross-track lookahead 0.4 m; the lookahead is 0.6 m since 2026-11-28 (line_lookahead_m comment in executor.py,
+    commit 2023ed5: a shorter one made the robot stop and turn in place at 15 cm off the line), which gives 0.112 m in this plant (0.094 at 0.4)."""
     ex = _ex()
     ex.submit(Move(2.15, 0.0, relax=True), TaskObservation(0.0, (0.0, 0.0, 0.0)))
     x, y, yaw, t, worst = 0.0, 0.0, 0.0, 0.0, 0.0
@@ -139,7 +141,7 @@ def test_floored_move_holds_its_line_against_sideways_drift():
             worst = max(worst, abs(y))
         sp = math.hypot(out.base[0], out.base[1])
         assert sp == 0.0 or sp >= 0.3 - 1e-9
-    assert out.status.state == SUCCEEDED and worst < 0.10, (worst, out.status)
+    assert out.status.state == SUCCEEDED and worst < 0.12, (worst, out.status)
 
 
 def test_route_walks_10_m_as_floored_legs():
