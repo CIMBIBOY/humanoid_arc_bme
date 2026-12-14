@@ -13,7 +13,7 @@ from fakes import SUPINE, UPRIGHT, make, run, to_lying, to_sonic
 from humanoid_arc_bme.behaviour import cli
 from humanoid_arc_bme.behaviour.client import SubModeReporter
 from humanoid_arc_bme.behaviour.control import ControlServer
-from humanoid_arc_bme.behaviour.standup_core import G
+from humanoid_arc_bme.behaviour.standup_core import G, SS
 
 
 def free_port():
@@ -123,11 +123,12 @@ def test_2_last_words_follow_decide_estop_whenever_we_write():
     lk = _WordsLink()
     assert cli.last_words(sup, lk, 0.02, sleep=lambda s: None) == "damp"
     assert len(lk.pub) == int(round(G.QUIT_DAMP_S / 0.02)) and all(np.all(c.kp == 0) for c in lk.pub)
-    sup.lying, sup.last_cmd = False, G.Cmd(np.full(29, 0.2), np.full(29, 60.0), np.ones(29))  # upright: frozen first, then damping
+    sup.lying = False                                                             # upright: the RUNNER's last command frozen, then damping
+    sup.last_cmd = G.Cmd.damping()                                                # a stale supervisor command (re-audit D) is not used
     lk = _WordsLink()
     assert cli.last_words(sup, lk, 0.02, sleep=lambda s: None) == "hold"
     n_hold = G.GIVE_UP_TICKS_FROZEN                                               # no failing tick behind us: the whole 2 s
-    assert all(np.all(c.kp == 60.0) for c in lk.pub[:n_hold]) and np.all(lk.pub[-1].kp == 0)
+    assert all(c is ns.runners[-1].last_cmd for c in lk.pub[:n_hold]) and np.all(lk.pub[-1].kp == 0)
     sup2, ns2 = make()
     to_sonic(sup2, ns2)
     lk = _WordsLink()
@@ -207,17 +208,53 @@ def test_6_handover_line_required_before_the_plan():
     assert sup.state == "LYING" and ns.runners[-1].started is None and "handover] v4 on" in sup.faults[-1]
 
 
-def test_6_sonic_ignoring_its_stop_gate_faults_and_we_stop_publishing():
+def _sonic_writes(ns, per_tick=10):
+    """SONIC's 500 Hz rt/lowcmd arriving: 10 messages per 20 ms tick."""
+    def each():
+        ns.link.foreign += per_tick
+        ns.link.sonic = (np.zeros(29), ns.clock.t)
+    return each
+
+
+def test_6_sonic_ignoring_its_stop_gate_is_killed_then_the_reflex_continues():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    fire(sup, ns, done_after=3.0)
+    ns.sonic.alive_ = True                                                        # the fake's deploy still runs (kill_at not reached)
+    n0 = len(ns.link.published)
+    run(sup, ns, 0.3, each=_sonic_writes(ns))
+    assert ns.sonic.killed == 1 and sup.rogue is not None and "SIGKILL" in sup.faults[-1]
+    n1 = len(ns.link.published)
+    assert n1 - n0 <= 6 and sup.unsafe_writes == 0                                # silent once seen (grace + 3 messages)
+    run(sup, ns, 0.04)                                                            # killed: its rt/lowcmd stops
+    assert len(ns.link.published) == n1                                           # still waiting for the quiet time
+    run(sup, ns, 0.1)
+    assert sup.rogue is None and sup.state == "FALL_REFLEX" and sup.writer == "guard" and len(ns.link.published) > n1
+
+
+def test_6_a_single_late_sonic_message_does_not_abort_the_reflex():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    fire(sup, ns, done_after=3.0)
+    ns.sonic.alive_ = True
+    run(sup, ns, 0.12)                                                            # past the grace
+    ns.link.foreign += 1
+    ns.link.sonic = (np.zeros(29), ns.clock.t)                                    # one delayed DDS delivery
+    n0 = len(ns.link.published)
+    run(sup, ns, 0.3)
+    assert sup.state == "FALL_REFLEX" and sup.rogue is None and not getattr(ns.sonic, "killed", 0)
+    assert len(ns.link.published) - n0 == 15 and sup.unsafe_writes == 0          # one reflex command per tick, none refused
+
+
+def test_6_sonic_never_silent_after_the_kill_faults_and_we_stay_silent():
     sup, ns = make()
     to_sonic(sup, ns)
     fire(sup, ns)
-    n0 = len(ns.link.published)
-    run(sup, ns, 0.2, each=lambda: setattr(ns.link, "sonic", (np.zeros(29), ns.clock.t)))
-    assert sup.state == "FAULT" and sup.writer is None and ns.sonic.terminated
+    ns.sonic.alive_ = True
+    run(sup, ns, 0.3, each=_sonic_writes(ns))
     n1 = len(ns.link.published)
-    assert n1 - n0 <= 4                                                           # stopped within the grace
-    run(sup, ns, 0.5, each=lambda: setattr(ns.link, "sonic", (np.zeros(29), ns.clock.t)))
-    assert len(ns.link.published) == n1
+    run(sup, ns, 1.2, each=_sonic_writes(ns))                                     # still arriving (another writer?)
+    assert sup.state == "FAULT" and sup.writer is None and len(ns.link.published) == n1
 
 
 # ------------------------------------------------------------------ 7 reflex end on an upright robot
@@ -322,10 +359,126 @@ def test_13_vendor_release_never_blocks_the_control_socket():
 
 
 # ------------------------------------------------------------------ 14 single instance
-def test_14_single_instance_lock(tmp_path):
-    a = cli.acquire_lock(tmp_path)
-    assert a is not None and cli.acquire_lock(tmp_path) is None
+def test_14_single_instance_lock_per_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    p = cli.lock_path({"run_dir": "/a"})
+    assert p == tmp_path / "g1_behaviour.lock" and cli.lock_path({"run_dir": "/b", "control_endpoint": "tcp://127.0.0.1:1"}) == p
+    assert cli.lock_path({"sim_loopback": True, "domain": 94}) == tmp_path / "g1_behaviour_sim94.lock"
+    a = cli.acquire_lock(p)
+    assert a is not None and cli.acquire_lock(p) is None
     a.close()
-    b = cli.acquire_lock(tmp_path)
+    b = cli.acquire_lock(p)
     assert b is not None
     b.close()
+
+
+def test_14_refused_when_a_port_is_taken():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen()
+    port = s.getsockname()[1]
+    try:
+        free = free_port()
+        cfg = {"sonic": {"zmq_port": free_port()}, "sonic_input_endpoint": f"tcp://127.0.0.1:{free}",
+               "control_endpoint": f"tcp://127.0.0.1:{port}"}
+        taken = cli.ports_taken(cfg)
+        assert len(taken) == 1 and "control socket" in taken[0]
+        cfg["control_endpoint"] = f"tcp://127.0.0.1:{free_port()}"
+        assert cli.ports_taken(cfg) == []
+    finally:
+        s.close()
+
+
+# ------------------------------------------------------------------ re-audit A: a fault under SONIC is not a dead end
+def _break_link(ns):
+    def boom():
+        raise RuntimeError("lowstate decode failed")
+    ns.link.latest = boom
+
+
+def test_A_fault_under_sonic_keeps_protecting():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    g = ns.guards[-1]
+    real_poll = ns.gateway.poll
+    ns.gateway.poll = lambda fwd, t: (_ for _ in ()).throw(RuntimeError("gateway bug"))
+    run(sup, ns, 1.2)
+    assert sup.state == "FAULT" and sup.degraded and not sup.fatal and sup.writer == "sonic"
+    assert sup.status()["faults"] and "SONIC" in sup.status()["faults"][-1]
+    n_steps = len(g.steps)
+    run(sup, ns, 0.2)
+    assert len(g.steps) > n_steps                                                 # the fall guard is still stepped
+    ns.gateway.poll = real_poll
+    n_idle = len(ns.pub.sent)
+    run(sup, ns, 0.5)
+    assert len(ns.pub.sent) > n_idle and all(m == SS.planner_idle_message() for m in ns.pub.sent[n_idle:])   # IDLE, nothing forwarded
+    assert not sup.handle({"op": "resume"})["ok"] and "resume refused" in sup.handle({"op": "resume"})["error"]
+    assert sup.handle({"op": "stop"})["ok"] and sup.state == "FAULT"
+    assert not sup.handle({"op": "getup", "confirm_clear": True})["ok"]
+    g.fire_at = ns.clock.t + 0.02                                                 # a fall now: the reflex still takes the motors
+    run(sup, ns, 0.06)
+    assert sup.state == "FALL_REFLEX" and ns.sonic.stop_touched_t is not None and np.all(ns.link.published[-1][1].kp == 50.0)
+
+
+def test_A_fault_under_sonic_accepts_damp_and_release():
+    for op in ("damp", "release"):
+        sup, ns = make()
+        to_sonic(sup, ns)
+        ns.gateway.poll = lambda fwd, t: (_ for _ in ()).throw(RuntimeError("gateway bug"))
+        run(sup, ns, 1.2)
+        assert sup.state == "FAULT" and sup.writer == "sonic"
+        if op == "damp":
+            assert sup.handle({"op": "damp"})["state"] == "DAMP" and np.all(ns.link.published[-1][1].kp == 0)
+        else:
+            assert sup.handle({"op": "release", "confirm_unsupervised": True})["released"] and sup.safe_to_exit()
+
+
+def test_A_guard_that_keeps_raising_is_reported_down():
+    sup, ns = make()
+    to_sonic(sup, ns)
+    g = ns.guards[-1]
+    real = g.step
+    g.step = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("guard bug"))
+    run(sup, ns, 1.2)
+    st = sup.status()
+    assert st["fall_guard"] == "DOWN" and "fall guard DOWN" in st["faults"][-1] and sup.state == "SONIC" and sup.exc_streak == 0
+    g.step = real                                                                 # transient: the next tick tries again
+    run(sup, ns, 0.1)
+    assert sup.status()["fall_guard"] == "armed" and sup.guard_errors >= 50
+
+
+# ------------------------------------------------------------------ re-audit B: stopping a released deploy
+class _Tr:
+    def __init__(self, peers=1):
+        self.peers, self.sent, self.closed = peers, [], False
+
+    def poll_peers(self):
+        return self.peers
+
+    def send(self, m):
+        self.sent.append(m)
+
+    def close(self):
+        self.closed = True
+
+
+def test_B_sonic_stop_sends_the_deploys_own_stop_and_kills_on_request():
+    t = [0.0]
+    clk, slp = (lambda: t[0]), (lambda d: t.__setitem__(0, t[0] + d))
+    tr = _Tr()
+    assert cli.sonic_stop({}, transport=tr, sleep=slp, clock=clk, out=lambda m: None) == 0
+    assert tr.sent and set(tr.sent) == {SS.command_message(False, True, False)} and tr.closed
+    sig, alive = [], {77: True}
+
+    def signal_fn(p, s):
+        sig.append((p, s))
+        alive[p] = s != signal.SIGTERM and False
+    assert cli.sonic_stop({}, kill=True, transport=_Tr(0), pids=[77], signal_fn=signal_fn, alive_fn=lambda p: alive[p],
+                          sleep=slp, clock=clk, out=lambda m: None) == 0
+    assert sig == [(77, signal.SIGTERM)]
+    stubborn = []
+    assert cli.sonic_stop({}, kill=True, transport=_Tr(0), pids=[78], signal_fn=lambda p, s: stubborn.append(s),
+                          alive_fn=lambda p: signal.SIGKILL not in stubborn, sleep=slp, clock=clk, out=lambda m: None) == 0
+    assert stubborn == [signal.SIGTERM, signal.SIGKILL]
+    assert cli.sonic_stop({}, kill=True, transport=_Tr(0), pids=[1, 2], signal_fn=lambda p, s: 1 / 0, sleep=slp, clock=clk,
+                          out=lambda m: None) == 1                                # several deploys: --pid needed, nothing killed

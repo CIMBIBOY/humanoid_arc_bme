@@ -36,7 +36,12 @@ The supervisor treats SONIC as a possible writer while the deploy is alive and e
 gate was touched and the deploy was not given up. A deploy that never takes over after its start gate (runner `gate_failed`) is
 stop-gated and terminated at once. Before a plan starts the deploy must have printed `[stop-gate] armed` and `[handover] v4 on` (unless
 explicitly overridden, `--no-fall-guard` / `--no-handover-hold`). A deploy whose rt/lowcmd keeps arriving after its stop gate was
-touched (arriving more than 0.1 s after the touch) is not fought: the supervisor stops publishing, terminates it and goes to FAULT.
+touched (3 messages within 0.1 s, all later than touch + 0.1 s; a single late delivery does not count) is not fought: the supervisor
+goes silent, SIGKILLs it, waits until its rt/lowcmd has stopped (60 ms quiet) and then continues the reflex / damping as the single
+writer; still arriving after 1 s: FAULT, nothing of ours writes.
+A failure of the supervisor itself while SONIC holds the robot is never a dead end: state FAULT with SONIC still the writer, the fall
+guard stepped every tick (it still fires the reflex), the runtime no longer forwarded, IDLE to SONIC; stop / damp / release are
+accepted, resume and get-up refused with the fault. A fall guard that keeps raising shows `"fall_guard": "DOWN"` and a fault.
 
 SONIC patches needed on the deploy (one series, applied in order, each opt-in by env so the unpatched behaviour is kept when unset):
 1. start gate + standing start v3 (`standup/handover/sonic_standing_start_v3.patch`; on the robot today),
@@ -61,7 +66,7 @@ Without the supervisor (old setups) the runtime keeps binding 5556 (config switc
 Supervisor serves ZMQ REP on tcp://127.0.0.1:5571, JSON in/out:
 - {"op":"status"} -> {"state": "LYING|GETUP|HANDOVER|SONIC|FALL_REFLEX|SETTLE|DAMP|POLICY_HOLD|STOPPED|FAULT",
    "sub_mode": "walk|grab|null", "pose": "supine|prone|side_L|side_R|upright|unknown", "plan": name|null, "plan_progress": 0..1|null,
-   "fall_guard": "armed|disarmed|falling|landed|done", "sonic": {"running": bool, "pid": int|null, "gate": "waiting|open|stopped|null"},
+   "fall_guard": "armed|disarmed|falling|landed|done|DOWN", "sonic": {"running": bool, "pid": int|null, "gate": "waiting|open|stopped|null"},
    "auto_getup": bool, "last_event": str, "events": [[t, str], ...last 20], "faults": [...], "t": unix}
 - {"op":"getup","confirm_clear":true} -> start the chosen plan from LYING/SETTLE (refused otherwise, with the reason):
   {"ok": true, "plan": name} | {"ok": false, "error": reason}; the other ops reply {"ok": bool, ...} | {"ok": false, "error": reason}

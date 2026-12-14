@@ -51,10 +51,21 @@ Stop: SONIC holds (POLICY_HOLD: runtime not forwarded, IDLE planner stream); Res
 upright robot drops). Ctrl-C / SIGTERM on the supervisor = operator stop, never an exit while we or SONIC write: with SONIC holding a
 standing robot it stays in POLICY_HOLD. To end the supervisor: support the robot (gantry / hands), Damp, wait for SETTLE; it then exits
 and terminates the deploy. Only `{"op":"release","confirm_unsupervised":true}` (token, API) exits with SONIC still balancing, unsupervised
-and without a fall guard (logged as a fault; stop that deploy with its own 'O'). SIGHUP (closed terminal / ssh) is ignored: run it in
-tmux. One supervisor per run folder (`<run_dir>/behaviour.lock`). A fatal fault (the runner's give-up tick counts) ends the loop with the
+and without a fall guard (logged as a fault). SIGHUP (closed terminal / ssh) is ignored: run it in tmux. One supervisor per host
+(`$XDG_RUNTIME_DIR/g1_behaviour.lock`, else `/tmp/g1_behaviour.lock`; Isaac: one per DDS domain); refused while its ports (SONIC input
+5556, gateway 5572, control 5571) are taken. A fault while SONIC holds the robot leaves the supervisor in FAULT, still guarding:
+support the robot and Damp (or release). A fatal fault (the runner's give-up tick counts) ends the loop with the
 runner's last words: lying = 1 s damping; upright = the last command frozen until 2 s of failure, then 1 s damping (it drops).
 `getup_layout_overrides` and `sonic.exclusive_host: false` are refused without `sim_loopback`.
+
+Stopping a deploy nobody supervises (after `release`, or after the supervisor died): support the robot first, then
+
+    python -m humanoid_arc_bme.behaviour sonic-stop            # binds SONIC's input port 5556, sends the deploy's own stop (= its 'O':
+                                                                # damping, a standing robot drops) 20 x over 1 s; refused while a
+                                                                # supervisor holds the port (use its Damp)
+    python -m humanoid_arc_bme.behaviour sonic-stop --kill     # the same, then SIGTERM the deploy (the only g1_deploy* process, or
+                                                                # --pid N), SIGKILL after 2 s: the last resort (the motors keep the
+                                                                # last command they got, damping if the stop arrived)
 
 ## Open before the robot
 

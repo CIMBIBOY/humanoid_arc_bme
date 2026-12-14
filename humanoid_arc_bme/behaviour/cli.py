@@ -1,8 +1,9 @@
-"""python -m humanoid_arc_bme.behaviour {check,run} --config config/behaviour.yaml [overrides]
+"""python -m humanoid_arc_bme.behaviour {check,run,sonic-stop} --config config/behaviour.yaml [overrides]
 
   check  no robot, no DDS: the deploy binary's patch markers, the plans (sha pins), the fall-guard spec. Exit 0 = the chain may run.
   run    the supervisor: DDS link (rt/lowstate, rt/lowcmd), SONIC gateway, control socket, 50 Hz loop. COMMANDS THE MOTORS after an
          operator `getup` (confirm_clear) on the control socket. Never started by anything else.
+  sonic-stop  a deploy left running (after `release` or a crash): its own stop (damping) on SONIC's input port; --kill terminates it.
 
 Refusals at start (exit 2, nothing sent): a patch marker missing ([start-gate] always; [handover] unless handover_hold is false;
 [stop-gate] unless fall_guard is false: the explicit overrides, --no-handover-hold / --no-fall-guard), a plan failing its pin, a SONIC
@@ -10,8 +11,9 @@ deploy already running on this host, a run folder on a network filesystem, a non
 Signals: SIGINT / SIGTERM = operator stop (SIGHUP ignored); the process exits only once nothing of ours writes and SONIC does not
 write (idle, or after a damp of a lying robot), or after the operator's explicit `release` op (SONIC left running UNSUPERVISED, logged
 as a fault). With SONIC balancing a standing robot a signal is POLICY_HOLD, never an exit. A fatal supervisor fault (the runner's
-give-up tick counts) ends the loop with getup_runner's last words (lying: damping QUIT_DAMP_S; upright: frozen, then damping) and exit 3.
-One supervisor per run folder: flock on <run_dir>/behaviour.lock. getup_layout_overrides and sonic.exclusive_host: false need
+give-up tick counts) ends the loop with getup_runner's last words (lying: damping QUIT_DAMP_S; upright: frozen, then damping) and exit 3;
+while SONIC holds the robot such a fault is not an exit: FAULT, still protecting (Supervisor._on_exception).
+One supervisor per host: flock on $XDG_RUNTIME_DIR (else /tmp)/g1_behaviour.lock; refused when its ports are taken. getup_layout_overrides and sonic.exclusive_host: false need
 sim_loopback.
 """
 from __future__ import annotations
@@ -65,6 +67,12 @@ def sonic_config(cfg: dict):
     s["handover_hold"] = bool(sup.get("handover_hold", True))
     s["stop_gate"] = bool(sup.get("fall_guard", True))
     return SonicConfig(iface=str(cfg["iface"]), **s)
+
+
+def sonic_port(cfg: dict) -> int:
+    """SONIC's ZMQ input port (sonic.zmq_port, SonicConfig's default), without the rest of the deploy config."""
+    from .sonic_process import SonicConfig
+    return int((cfg.get("sonic") or {}).get("zmq_port", SonicConfig.zmq_port))
 
 
 def chain_refusal(missing: list[str], sup: dict) -> str | None:
@@ -151,13 +159,20 @@ def install_signals(counter: dict) -> None:
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
 
-def acquire_lock(base_dir):
-    """One supervisor per run folder (= per robot): an exclusive flock on <run_dir>/behaviour.lock, held for the process' life.
-    Returns the open file (keep it) or None when another supervisor holds it."""
+def lock_path(cfg: dict) -> Path:
+    """ONE supervisor per host, independent of run_dir and ports: $XDG_RUNTIME_DIR (else /tmp)/g1_behaviour.lock. Isaac
+    (sim_loopback) instances on one PC each have their own DDS domain: g1_behaviour_sim<domain>.lock."""
+    base = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
+    return base / (f"g1_behaviour_sim{int(cfg.get('domain', 0))}.lock" if cfg.get("sim_loopback") else "g1_behaviour.lock")
+
+
+def acquire_lock(path):
+    """Exclusive flock on `path`, held for the process' life (released by the kernel when it dies). Returns the open file (keep
+    it) or None when another supervisor holds it."""
     import fcntl
-    base = Path(base_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    f = open(base / "behaviour.lock", "a+")
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "a+")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -170,6 +185,79 @@ def acquire_lock(base_dir):
     return f
 
 
+def ports_taken(cfg: dict) -> list[str]:
+    """The TCP ports this supervisor binds (SONIC's input zmq_port, the gateway input, the control socket) that something else
+    already listens on (a test bind with SO_REUSEADDR, so a TIME_WAIT leftover does not count)."""
+    import socket
+    from urllib.parse import urlparse
+    from .gateway import DEFAULT_INPUT
+    want = [("SONIC input (sonic.zmq_port)", "127.0.0.1", sonic_port(cfg))]
+    for name, ep in (("gateway input", cfg.get("sonic_input_endpoint", DEFAULT_INPUT)),
+                     ("control socket", cfg.get("control_endpoint", "tcp://127.0.0.1:5571"))):
+        u = urlparse(str(ep))
+        if u.scheme == "tcp" and u.port:
+            want.append((name, u.hostname or "127.0.0.1", u.port))
+    out = []
+    for name, host, port in want:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((host, port))
+            except OSError as e:
+                out.append(f"{name} {host}:{port} is taken ({e.strerror})")
+    return out
+
+
+def sonic_stop(cfg: dict, kill: bool = False, pid: int | None = None, connect_s: float = 3.0, transport=None, pids=None,
+               signal_fn=os.kill, alive_fn=None, sleep=time.sleep, clock=time.monotonic, out=print) -> int:
+    """`python -m humanoid_arc_bme.behaviour sonic-stop [--kill] [--pid N]`: stop a deploy nobody supervises (after `release`, or
+    after a supervisor crash). Binds SONIC's ZMQ input (sonic.zmq_port; refused while a supervisor holds it: use its damp) and
+    sends the deploy's OWN stop (command stop=1 = its 'O' key: damping, a standing robot drops), 20 times over 1 s. --kill: the
+    last resort, SIGTERM to the deploy (--pid, else the only g1_deploy* process on this host), SIGKILL after 2 s.
+    Exit 0 = a stop was delivered to a connected deploy or the deploy is gone; 1 = neither; 2 = refused."""
+    from .standup_core import SS
+    port = sonic_port(cfg)
+    stopped = gone = False
+    try:
+        tr = transport if transport is not None else SS.ZmqTransport(port)
+    except Exception as e:  # noqa: BLE001 - zmq.ZMQError: address in use
+        out(f"REFUSED: cannot bind SONIC's input port {port} ({e}): a supervisor still owns it; use its Damp")
+        if not kill:
+            return 2
+        tr = None
+    if tr is not None:
+        t_end = clock() + connect_s
+        while tr.poll_peers() == 0 and clock() < t_end:
+            sleep(0.05)
+        if tr.poll_peers() > 0:
+            sleep(0.2)                                     # the deploy's subscription settles after the connect
+            for _ in range(20):
+                tr.send(SS.command_message(False, True, False))
+                sleep(0.05)
+            stopped = True
+            out(f"stop (damping, its 'O') sent to the deploy on port {port}")
+        else:
+            out(f"no deploy connected to port {port} within {connect_s} s: no stop sent")
+        tr.close()
+    if kill:
+        found = [pid] if pid is not None else list(pids if pids is not None else SS.deploy_pids())
+        if len(found) != 1:
+            out(f"--kill: {'no' if not found else 'several'} deploy process(es) {found}: give --pid")
+            return 0 if stopped else 1
+        p = found[0]
+        alive = alive_fn or (lambda q: os.path.exists(f"/proc/{q}"))
+        signal_fn(p, signal.SIGTERM)
+        t_end = clock() + 2.0
+        while alive(p) and clock() < t_end:
+            sleep(0.05)
+        if alive(p):
+            signal_fn(p, signal.SIGKILL)
+            out(f"deploy {p} SIGKILLed")
+        gone = True
+        out(f"deploy {p} terminated")
+    return 0 if (stopped or gone) else 1
+
+
 def last_words(sup, link, dt: float, sleep=time.sleep) -> str:
     """The loop ends while the supervisor is still the writer (fatal fault, crash): getup_runner's rules, as its own give-up. Lying
     (decide_estop 'damp'): QUIT_DAMP_S of damping. Upright ('hold'): the last command stays frozen until the runner's frozen give-up
@@ -179,10 +267,12 @@ def last_words(sup, link, dt: float, sleep=time.sleep) -> str:
     if sup.writer not in ("runner", "guard", "damp") or sup.sonic_may_write():
         return "not the writer"
     act = G.decide_estop("exception", sup.posture())
-    if act != "damp" and sup.last_cmd is not None:
+    r = sup.runner
+    frozen = r.last_cmd if (sup.writer == "runner" and r is not None and r.last_cmd is not None) else sup.last_cmd
+    if act != "damp" and frozen is not None:
         for _ in range(max(0, G.GIVE_UP_TICKS_FROZEN - sup.exc_streak)):
             try:
-                link.publish(sup.last_cmd)
+                link.publish(frozen)
             except Exception:  # noqa: BLE001
                 pass
             sleep(dt)
@@ -210,9 +300,13 @@ def run(cfg: dict) -> int:
         print("REFUSED (nothing sent):\n  " + "\n  ".join(bad), flush=True)
         return 2
     base_dir = Path(os.path.expanduser(str(cfg.get("run_dir", "~/g1_runs/behaviour"))))
-    lock = acquire_lock(base_dir)
+    lock = acquire_lock(lock_path(cfg))
     if lock is None:
-        print(f"REFUSED: another behaviour supervisor holds {base_dir / 'behaviour.lock'}", flush=True)
+        print(f"REFUSED: another behaviour supervisor runs on this host (it holds {lock_path(cfg)})", flush=True)
+        return 2
+    taken = ports_taken(cfg)
+    if taken:
+        print("REFUSED (nothing sent):\n  " + "\n  ".join(taken), flush=True)
         return 2
     if sonic_config(cfg).exclusive_host and G.sonic_running() is not False:
         print("REFUSED: a SONIC deploy already runs on this host (or pgrep failed): the supervisor starts its own; stop it first", flush=True)
@@ -264,7 +358,6 @@ def run(cfg: dict) -> int:
             if sup.released:
                 break
             if sup.fatal and not sup.sonic_may_write():
-                code = 3
                 break
             if sup.exit_requested and sup.safe_to_exit():
                 break
@@ -274,6 +367,7 @@ def run(cfg: dict) -> int:
                 next_t = now
             time.sleep(max(0.0, next_t - time.monotonic()))
     finally:
+        code = 3 if (sup.fatal or sup.degraded) else 0
         log(f"loop ended: state {sup.state}, writer {sup.writer}; last words: {last_words(sup, link, dt)}")
         if sup.runner is not None:
             sup.runner.save_log()
@@ -299,7 +393,9 @@ def run(cfg: dict) -> int:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m humanoid_arc_bme.behaviour", description=__doc__.split("\n\n")[0])
-    ap.add_argument("mode", choices=["check", "run"])
+    ap.add_argument("mode", choices=["check", "run", "sonic-stop"])
+    ap.add_argument("--kill", action="store_true", help="sonic-stop: also terminate the deploy (SIGTERM, SIGKILL after 2 s)")
+    ap.add_argument("--pid", type=int, help="sonic-stop --kill: the deploy's pid (default: the only g1_deploy* process)")
     ap.add_argument("--config", default=str(DEFAULT_CONFIG))
     ap.add_argument("--iface")
     ap.add_argument("--domain", type=int)
@@ -321,6 +417,8 @@ def main(argv=None) -> int:
         print(json.dumps(facts, indent=1, default=str))
         print("OK: the chain may run" if not bad else "REFUSED:\n  " + "\n  ".join(bad))
         return 0 if not bad else 2
+    if a.mode == "sonic-stop":
+        return sonic_stop(cfg, kill=a.kill, pid=a.pid)
     return run(cfg)
 
 

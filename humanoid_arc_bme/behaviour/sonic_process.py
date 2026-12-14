@@ -174,6 +174,14 @@ class SonicProcess:
                 pass
             self._kill_t = self.clock() + self.cfg.kill_after_s
 
+    def kill(self) -> None:
+        """Immediate SIGKILL (a deploy that ignores its stop gate: no grace)."""
+        if self.alive():
+            try:
+                self.proc.kill()
+            except ProcessLookupError:
+                pass
+
     def poll(self) -> None:
         if self.proc is None:
             return

@@ -131,6 +131,10 @@ class FakeSonic:
         self.terminated += 1
         self.alive_ = False
 
+    def kill(self):
+        self.killed = getattr(self, "killed", 0) + 1
+        self.alive_ = False
+
     def poll(self):
         pass
 
