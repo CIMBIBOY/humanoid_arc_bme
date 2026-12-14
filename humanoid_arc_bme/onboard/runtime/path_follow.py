@@ -27,12 +27,13 @@ FIX_JUMP_M, FIX_JUMP_RAD = 0.3, 0.4
 # idle), so navigation walks at 0.31-0.35 and needs a limits file with vx >= 0.35 (g1_limits_today.yaml); S1 still clamps downstream.
 GOAL_LIMITS = {"v_fwd_max": 0.35, "v_back_max": 0.33, "v_min": 0.31, "wz_max": 0.45, "goal_pos_tol": 0.3}
 # how it takes corners: heading error that makes it stop and turn (at a segment start / while tracking), and how much corners are rounded
-TUNE = {"align_enter": 0.8, "rotate_min_angle": 1.3, "corner_radius": 0.5,
+TUNE = {"align_enter": 0.52, "rotate_min_angle": 0.52,          # 30 deg (operator 2026-12-14): less is steered while walking
+        "corner_radius": 0.5,
         "min_lookahead": 0.3, "max_lookahead": 0.9, "slow_radius": 0.9,     # pure pursuit: aim point distance; turn radius below which it slows
         "walk_floor": False,                                                  # never ask for a forward speed the robot would not step at
         "start_speed": 0.0,                                                   # a walk starts at this speed, not from zero (0 = off; G1_WALK_START=1 -> 0.3)
-        "predict_s": 0.7}                                                     # steer from where the robot will be after its response delay
-                                                                              # (robot 2026-12-14: ~1 s late, 0.4 over-rotated; 0.7 best in sim with 1 s)
+        "predict_s": 1.3}                                                     # steer from where the robot will be after its response delay
+                                                                              # (robot 2026-12-14: the body starts turning 1.3 s after the command; 1.3 best in sim)
 GOAL_SPEED_MAX = 0.5
 
 
@@ -67,13 +68,13 @@ def goal_walk_settings() -> dict:
 
 
 def set_steer_delay(env: str | None = None) -> float:
-    """How far ahead click-to-go steers (s): 0.7, or G1_STEER_DELAY (0 .. 1.2; 0 = off). Unreadable -> off."""
-    raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "0.7"
+    """How far ahead click-to-go steers (s): 1.3, or G1_STEER_DELAY (0 .. 1.5; 0 = off). Unreadable -> off."""
+    raw = (os.environ.get("G1_STEER_DELAY") if env is None else env) or "1.3"
     try:
         s = float(raw)
     except ValueError:
         s = 0.0
-    TUNE["predict_s"] = min(1.2, s) if s > 0 else 0.0          # (nan and negative -> off)
+    TUNE["predict_s"] = min(1.5, s) if s > 0 else 0.0          # (nan and negative -> off)
     return TUNE["predict_s"]
 
 
