@@ -61,14 +61,23 @@ class AutonomyLoop:
         with self.lock:
             self.stack.say("what do you see", f)                       # perceives the newest picture, moves nothing
             scene = self.stack.scene(f.stamp)
+        table = ""
+        try:
+            from ..perception.table import find_table
+            o = scene[0] if scene else None
+            seen = find_table(f.down_depth, *(o.position_body if o is not None else (0.5, 0.0, 1.1)))
+            if seen is not None:
+                table = f". Table {seen[0] * 100:.0f} cm high, edge {seen[1] * 100:.0f} cm ahead"
+        except Exception:  # noqa: BLE001 - the table is extra information
+            pass
         error = getattr(self.stack.semantics, "last_error", None)
         if error:
             return f"detector fault: {error}"
         if not scene:
-            return "I see nothing I know (cup, bottle, bowl)"
+            return "I see nothing I know (cup, bottle, bowl)" + table
         return "I see: " + ", ".join(f"{'' if o.color in ('', 'unknown') else o.color + ' '}{o.label} {o.range_m:.1f} m "
                                      f"{'left' if o.position_body[1] > 0 else 'right'} {abs(o.position_body[1]):.1f}, {o.position_body[2] * 100:.0f} cm high"
-                                     for o in scene)
+                                     for o in scene) + table
 
     def tick(self) -> None:
         """One cycle. Never raises: a fault cancels the task and zeroes the external command."""
@@ -134,6 +143,11 @@ class AutonomyLoop:
                 self.rt.set_skill_permit(permit)                # None when no confirmed skill task runs: the global envelope
             if getattr(out, "brake", False) and hasattr(self.rt, "brake"):
                 self.rt.brake()                                 # arrival: IDLE at once, no speed ramp (SONIC stops fastest from IDLE)
+            st = getattr(out, "status", None)                    # the run log says how every task went
+            seen = None if st is None else (st.state, getattr(st, "phase", ""), getattr(st, "message", ""))
+            if seen is not None and seen != getattr(self, "_task_seen", None) and hasattr(self.rt, "_safe_log"):
+                self._task_seen = seen
+                self.rt._safe_log("task_state", {"state": seen[0], "phase": seen[1], "message": seen[2]})
             grab = getattr(self.stack, "grabbing", None)
             grab = bool(grab()) if grab is not None else False
             if hasattr(self.rt, "set_grabbing"):

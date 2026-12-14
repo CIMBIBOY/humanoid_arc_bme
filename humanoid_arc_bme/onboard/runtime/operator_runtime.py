@@ -407,9 +407,9 @@ class OperatorRuntime:
         return {"ok": True, "state": st.state, "phase": st.phase, "message": st.message}
 
     def set_grabbing(self, on: bool) -> None:
-        """From the task loop, every tick. True keeps the obstacle stage off for 0.3 s: a stalled or dead task loop turns it on again."""
+        """From the task loop, every tick. True keeps the obstacle stage off for 2 s: a stalled or dead task loop turns it on again."""
         was = self.clock() <= getattr(self, "_grab_until", -math.inf)
-        self._grab_until = self.clock() + 0.3 if on else -math.inf
+        self._grab_until = self.clock() + 2.0 if on else -math.inf     # the task loop pauses ~1.1 s on the robot
         if on != was:
             self._safe_log("grab_guards", {"off": bool(on)})
 
@@ -821,7 +821,9 @@ class OperatorRuntime:
             self.runlog.command({"t": now, "controller": self.controller_name, "target": list(self.sup.target),
                                  "cmd": list(cmd), "source": self.sup.source, "held": self.sup.held,
                                  "permit": None if permit is None else permit.task_id,
-                                 "obstacle": self.obstacle_info, **(info or {})})
+                                 "obstacle": self.obstacle_info, **(info or {}),
+                                 **({} if not getattr(self.controller, "_ub", None) else     # what the arm was told (task only)
+                                    {"ub": [round(float(v), 3) for v in self.controller._ub["body"]]})})
         else:
             if self.push_guard is not None:
                 self.push_guard.reset()

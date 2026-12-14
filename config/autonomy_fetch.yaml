@@ -69,6 +69,10 @@ runner:                        # PipelineRunner profile for a robot with no neck
   costmap_corridor: footprint  # 2026-12-14 user decision (was unset = inflated 0.65 m): only cells inside the swept body (footprint_half_width_m 0.37) count. Back = inflated.
 # The sim-tested executor settings of autonomy.yaml (from-above pick, walking under a nav permit).
 executor:
+  pick_table_lift: true        # operator 2026-12-15: find the table in the depth picture; lift past its edge before reaching
+  pick_align_tol_m: 0.12       # operator 2026-12-15: no fingers, the hand stops ~3.5 cm off; do not refuse to "close" for that
+  pick_reach_tol_m: 0.12       # operator 2026-12-14: the real arm settles ~9 cm off; at the sim's 3 cm no pose is ever "reached". The hand may miss
+  pick_arm_error_m: 0.15       # operator 2026-12-14: no grab safety in the way; the real arm sags more than the sim's 8 cm limit allows
   reach_z_range: [-0.10, 0.17]   # object middle from the pelvis: up to 95 cm above the floor (code default 90). Operator 2026-12-14; not sim-tested above 90
   path_gate_skip_s: 0.0        # 2026-11-29: > 0 (sim 1.0): a replan while walking does not re-run the settle gate (no stand-still per replan); 0 = old
   path_k_yaw: 0.0              # 2026-11-29: heading gain of the path walk (1/s), 0 = servo.k_yaw 1.5. Sim: 1.5 gives a +-0.3 rad/s limit cycle (tilt peaks 20-29 deg); try 0.5

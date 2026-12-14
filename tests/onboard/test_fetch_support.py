@@ -86,7 +86,7 @@ def test_pick_up_the_cup_starts_the_tested_from_above_pick(tmp_path):
     loop = build_autonomy(rt, c, camera=Cam(), lidar=SimpleNamespace(latest=lambda: None), localizer=Loc(),
                           hands=StandInHands(load_limits(ROOT / "config" / "g1_limits.yaml")), semantics=NullSemantics(), arm=SimpleNamespace(holding=False))
     ex = loop.stack.executor
-    assert ex.cfg.pick_skill == "pick_object" and ex.cfg.pick_grasp_style == "top"
+    assert ex.cfg.pick_skill == "pick_object" and ex.cfg.pick_grasp_style == "top" and ex.cfg.pick_arm_error_m == 0.15
     rt.tick()
     loop.clock = clock
     cup = SceneObject("cup", "black", 0.9, (0.6, 0.2, 0.92), 500, None, 0.63)
@@ -127,6 +127,48 @@ def test_grabbing_turns_the_guard_off_only_for_the_grab_and_not_for_ever(tmp_pat
         ex._cmd_text, ex._phase = name, phase
         assert ex.grabbing() is want, (name, phase)
     rt.set_grabbing(True)
-    assert rt.clock() <= rt._grab_until <= rt.clock() + 0.3
+    assert rt.clock() <= rt._grab_until <= rt.clock() + 2.0
     rt.set_grabbing(False)
     assert rt._grab_until < 0
+
+
+def test_a_blocked_arm_is_no_longer_pushed():
+    from humanoid_arc_bme.onboard.g1_layout import UPPER_BODY_JOINTS
+    from humanoid_arc_bme.onboard.runtime.groot_controller import STEADY_BODY, GrootPlannerController
+
+    c = GrootPlannerController.__new__(GrootPlannerController)
+    c._blocked_s, c._yield, c._steady = 0.0, None, list(STEADY_BODY)
+    held = [v + (0.8 if i == 16 else 0.0) for i, v in enumerate(STEADY_BODY)]          # right wrist held 0.8 rad off
+    state = SimpleNamespace(joint_names=UPPER_BODY_JOINTS, joint_pos=held)
+    assert not any(c._arms_blocked(list(STEADY_BODY), state, 0.1) for _ in range(29))  # under 3 s: still steady
+    assert c._arms_blocked(list(STEADY_BODY), state, 0.2) and c._steady == held        # then: hold where it is
+    state.joint_pos = list(STEADY_BODY)
+    assert c._arms_blocked(c._steady, state, 0.1) and c._steady == held                # stays yielded
+
+
+def test_arm_motion_skips_detection_and_guard_work(tmp_path):
+    rt, clock, _fake = make(tmp_path)
+    loop = build_autonomy(rt, load_config(ROOT / "config" / "autonomy_fetch.yaml"), camera=Cam(), lidar=SimpleNamespace(latest=lambda: None),
+                          localizer=Loc(), hands=StandInHands(load_limits(ROOT / "config" / "g1_limits.yaml")), semantics=NullSemantics(), arm=SimpleNamespace())
+    stack = loop.stack
+    stack._perceive = stack.runner.tick = lambda *a: (_ for _ in ()).throw(AssertionError("not during arm motion"))
+    stack.executor._phase = "grasp_obj"
+    stack.executor.busy = lambda: True
+    stack.executor.tick = lambda obs, dt: SimpleNamespace(arm=None, status=SimpleNamespace(state="running"), info="")
+    stack._obs = lambda f: None
+    out = stack.step(SimpleNamespace(stamp=1.0), 0.1)
+    assert out.safety == "ok" and out.base == (0.0, 0.0, 0.0)
+
+
+def test_the_table_is_found_in_the_depth_picture():
+    from humanoid_arc_bme.onboard.perception import table as T
+
+    xs, ys = np.meshgrid(np.linspace(0.30, 0.80, 40), np.linspace(-0.4, 0.3, 40))
+    top = np.stack([xs.ravel(), ys.ravel(), np.full(xs.size, 0.76)], 1)
+    original, T.depth_to_points = T.depth_to_points, lambda *a, **k: top
+    try:
+        height, edge = T.find_table(object(), 0.5, -0.2, 0.9)
+        assert abs(height - 0.76) < 0.01 and abs(edge - 0.31) < 0.03, (height, edge)
+        assert T.find_table(object(), 0.5, -0.2, 0.5) is None
+    finally:
+        T.depth_to_points = original

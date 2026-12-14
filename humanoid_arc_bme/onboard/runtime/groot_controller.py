@@ -305,6 +305,7 @@ class GrootPlannerController(Controller):
         self.slow_mode_2 = os.environ.get("G1_WALK2_SLOW") == "1"
         self.steady_upper_body = bool(steady_upper_body) and os.environ.get("G1_STEADY") != "0"
         self._steady: list[float] | None = None       # last applied steady pose (None = the planner's own upper body)
+        self._blocked_s, self._yield = 0.0, None      # an arm held off the steady pose: stop pushing (_arms_blocked)
         self._posture = None
         wh = dict(walk_hysteresis or {})
         self.wh_enabled = bool(wh.get("enabled", False))
@@ -364,6 +365,7 @@ class GrootPlannerController(Controller):
         hands = {f"{side}_hand_joints": ub[side] for side in ("left", "right") if side in ub}
         return {"upper_body_position": to_deploy_order(ub["body"], self.upper_body_order), **hands}
 
+    BLOCKED_RAD, BLOCKED_S = 0.45, 3.0
     SQUAT_MODES = (4, 5, 6)                 # IDEL_SQUAT, IDEL_KNEEL_TWO_LEGS, IDEL_KNEEL (deploy localmotion_kplanner.hpp)
     posture_height_range = (0.35, 0.80)     # m, GUESS; the deploy clamps squat heights at >= 0.2
 
@@ -594,15 +596,36 @@ class GrootPlannerController(Controller):
         not reported: leave the planner's motion alone (never a fault)."""
         if not (self.steady_upper_body and self._streaming and self.limits is not None and self._ub is None and self._ub_goal is None
                 and self.walk_mode in (1, 2) and self._posture is None):
-            self._steady = None
+            self._steady, self._blocked_s, self._yield = None, 0.0, None
             return
         prev = self._steady
+        if self._arms_blocked(prev, state, dt):
+            return
         if prev is None:
             measured = dict(zip(state.joint_names, state.joint_pos)) if state is not None else {}
             prev = [measured.get(n) for n in UPPER_BODY_JOINTS]
             if any(q is None for q in prev):
                 return
         self._steady, _events = clamp_joint_targets(UPPER_BODY_JOINTS, list(STEADY_BODY), prev, max(dt, 1e-3), self.limits)
+
+    def _arms_blocked(self, sent, state, dt: float) -> bool:
+        """An arm held off the steady pose (resting on a table) is left where it is: pushing on overheated a wrist (2026-12-15).
+        Over BLOCKED_RAD off for BLOCKED_S: hold the measured pose until a task takes the arms or the walk modes end."""
+        if self._yield is not None:
+            self._steady = self._yield
+            return True
+        if sent is None or state is None:
+            return False
+        measured = dict(zip(state.joint_names, state.joint_pos))
+        q = [measured.get(n) for n in UPPER_BODY_JOINTS]
+        if any(v is None for v in q):
+            return False
+        off = max(abs(a - b) for a, b in zip(q[3:], sent[3:]))        # arms only: the waist belongs to the walk
+        self._blocked_s = self._blocked_s + dt if off > self.BLOCKED_RAD else 0.0
+        if self._blocked_s < self.BLOCKED_S:
+            return False
+        self._steady = self._yield = q
+        return True
 
     def _advance_upper_body(self, state, dt: float) -> None:
         """Rate-limit and clamp the arm/hand goal against the last applied targets (the measured pose on the first tick)."""

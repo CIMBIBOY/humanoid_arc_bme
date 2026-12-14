@@ -286,6 +286,12 @@ class RobotStack:
     def step(self, f: SensorFrame, dt: float) -> StackOutput:
         """Never raises. On any internal fault the base command is zero and the arm holds its last targets."""
         try:
+            if getattr(self.executor, "_phase", "") == "grasp_obj" and self.executor.busy():
+                # arm motion: the target is fixed and no guard applies (grabbing), so detection and the runner are skipped. They took
+                # over 1 s per step on the robot, and the arm target moved 9 times in 15 s (2026-12-15): the pick timed out.
+                out = self.executor.tick(self._obs(f), dt)
+                return StackOutput((0.0, 0.0, 0.0), out.arm, out.status, "ok", (), self._fresh_scene(f.stamp), out.info,
+                                   getattr(out, "posture", None), bool(getattr(out, "brake", False)))
             self._perceive(f)
             out = self.executor.tick(self._obs(f), dt)
             self.runner.set_approach(out.approach)
