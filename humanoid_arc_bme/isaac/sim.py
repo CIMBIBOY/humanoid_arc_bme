@@ -37,6 +37,7 @@ class G1Sim:
         world.add_physics_callback("g1sim", self._before_physics)
 
     render_paused = False
+    recorder = None                            # isaac.recorder.Recorder: renders its camera on its own frame schedule of simulated time
     cmd_filter = None                          # callable(LowCmd) -> LowCmd applied to each new rt/lowcmd before the motors (sim experiments only)
     _filtered = None
 
@@ -98,13 +99,19 @@ class G1Sim:
     def step(self) -> None:
         """One outer step: a physics step (no sensors), or one lidar slice = several physics steps and a render (with sensors)."""
         a = time.perf_counter()
+        rec = self.recorder
+        rec_due = rec is not None and rec.due(self.t)
+        if rec_due:
+            rec.before_render(self)
         if self.rig is None or self.render_paused:                      # render_paused: no sensor frames (no ~80 ms render stall) - Bench sets it
-            self.world.step(render=False)                                 # around the SONIC hold release, where a stall can tip the starting robot
+            self.world.step(render=rec_due)                               # around the SONIC hold release, where a stall can tip the starting robot
         else:
             self.rig.before_render()
             self.world.step(render=True)
             if self.rig.after_render(self.t) and self.on_frame is not None:
                 self.on_frame(self)
+        if rec_due:
+            rec.after_render(self)
         self.step_times.append(time.perf_counter() - a)
         prof = self.__dict__.setdefault("prof", {"cb": {}, "sleep": 0.0, "outer": 0.0, "outer_n": 0, "phys_n": 0, "lag_max": 0.0, "render_outer": 0.0, "render_n": 0})
         prof["outer"] += self.step_times[-1]

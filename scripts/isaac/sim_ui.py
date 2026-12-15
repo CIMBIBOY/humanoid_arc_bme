@@ -35,19 +35,20 @@ ap.add_argument("--nav", action="store_true", default=os.environ.get("G1_SIM_NAV
 ap.add_argument("--nav-map", default=os.environ.get("G1_SIM_NAV_MAP") or None, help="--nav on a SENSOR-built map (navmap GlobalMap folder, e.g. .../nav_maps/house3_m2; built by build_sim_map.py) instead of the scene's truth raster; implies --nav; env G1_SIM_NAV_MAP. Live costmap evidence on replans needs HAB_SIM_AUTONOMY_YAML=config/autonomy_sim_avoid.yaml (nav.evidence_min_hits 3)")
 ap.add_argument("--deploy-dir", default=None, help="--controller sonic: the gear_sonic_deploy folder (binary in target/release, models in policy/ and planner/)")
 ap.add_argument("--deploy-ld", default=os.environ.get("LD_LIBRARY_PATH", ""), help="--controller sonic: LD_LIBRARY_PATH for the deploy process only (TensorRT, CUDA, ONNX Runtime)")
-args, _ = ap.parse_known_args()
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 for _p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep)):
     sys.path.insert(0, _p)
+from humanoid_arc_bme.isaac import recorder as REC  # noqa: E402  (stdlib only at import time)
 from humanoid_arc_bme.isaac.app import make_app  # noqa: E402
 
+REC.add_args(ap)                                      # --record OUT.mp4 (+ --record-cam/size/fps/fixed/distance)
+args, _ = ap.parse_known_args()
 app = make_app("sim_ui", lidar=True)
 
 
 def main() -> None:
-    global bench
+    global bench, recorder_
     import socket
     from humanoid_arc_bme.isaac.scenarios import Bench
     from humanoid_arc_bme.isaac.ui.live import LiveSim, RecordingSemantics
@@ -79,6 +80,9 @@ def main() -> None:
         footprint_sim_guard.install(bench)
         print("SIM_UI_GUARD footprint (floor_plane on)", flush=True)
     live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode))
+    if args.record:                                                  # third-person video on its own frame schedule of sim time (isaac/recorder.py)
+        recorder_ = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), clearance=bench.obstacles,
+                               status_cb=lambda: [f"sim_ui  {args.controller}"])
     nav_planner = None
     if args.nav or args.nav_map:
         from humanoid_arc_bme.isaac import map_builder
@@ -131,6 +135,8 @@ except Exception:
     FAILED = True
 finally:
     try:
+        if "recorder_" in globals():
+            print("SIM_UI_RECORDER", recorder_.close(), flush=True)
         if "bench" in globals() and hasattr(bench.deploy, "close"):
             bench.deploy.close()
     except Exception:  # noqa: BLE001

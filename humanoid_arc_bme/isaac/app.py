@@ -9,10 +9,13 @@ import os
 from pathlib import Path
 
 
-def make_app(name: str = "kit", headless: bool = True, extra: tuple = (), lidar: bool = False):
+def make_app(name: str = "kit", headless: bool = True, extra: tuple = (), lidar: bool = False, sync_render: bool = False):
     """SimulationApp with the log at $HUMANOID_ARC_KIT_LOGS/<name>_<pid>.log (default ~/.cache/humanoid_arc_bme/kit_logs).
     `lidar=True` (any run with simulated sensors) makes the package's RTX lidar profiles visible and renders synchronously. Import NOTHING that pulls numpy or
-    scipy before calling this: Kit must load its own copies first (a scipy import chain broke otherwise)."""
+    scipy before calling this: Kit must load its own copies first (a scipy import chain broke otherwise).
+    `sync_render=True` (a recorder's camera without sensors) renders synchronously like `lidar` does, without the lidar profiles."""
+    if sync_render and not lidar:
+        extra = (*extra, "--/app/asyncRendering=false", "--/app/asyncRenderingLowLatency=false", "--/app/hydraEngine/waitIdle=true")
     if lidar:
         # Synchronous rendering: with Kit's default (asynchronous) an annotator read after an update returns the previous or a
         # repeated frame; for a sensor that must be stamped with simulation time that is a wrong measurement (measured: lidar slices

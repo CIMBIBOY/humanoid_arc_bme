@@ -58,6 +58,9 @@ ap.add_argument("--stream", type=int, default=0)
 ap.add_argument("--max-wall", type=float, default=3600.0)
 ap.add_argument("--overrun-factor", type=float, default=0.0, help="SIM ONLY on a loaded shared PC: the get-up runner's loop-overrun factor "
                 "(layout 2.0: one period > 3 dt or 3 > 2 dt = fault); 0 = layout as pinned")
+sys.path.insert(0, str(REPO))
+from humanoid_arc_bme.isaac import recorder as REC  # noqa: E402  (stdlib only at import time)
+REC.add_args(ap)                                    # --record OUT.mp4 (+ --record-cam/size/fps/fixed/distance)
 args = ap.parse_args()
 for _p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep)):
     sys.path.insert(0, _p)
@@ -127,6 +130,16 @@ def main(out: dict) -> None:
     for p in stage.Traverse():
         if p.HasAPI(UsdPhysics.CollisionAPI):
             UsdShade.MaterialBindingAPI.Apply(p).Bind(mat, UsdShade.Tokens.strongerThanDescendants, "physics")
+
+    rec_ref: dict = {}
+    rec = None
+    if args.record:                                     # third-person video on its own frame schedule of sim time (isaac/recorder.py)
+        def rec_status():
+            st = (rec_ref.get("S") or {}).get("st") or {}
+            return [f"{st.get('state', '-')}  {st.get('sub_mode') or ''}".rstrip(), f"guard: {st.get('fall_guard', '-')}   plan: {st.get('plan') or '-'}"]
+        rec = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), status_cb=rec_status, clearance=bench.obstacles)
+        rec.hold_cb = lambda: ((rec_ref.get("S") or {}).get("st") or {}).get("state") == "HANDOVER"   # a render stalls rt/lowstate; the hand-over refuses a >20 ms gap
+        PROCS["rec"] = rec
 
     # ------------------------------------------------------------ contacts (hands vs floor), the rt/lowcmd tap, truth
     bn = list(art.body_names)
@@ -231,6 +244,7 @@ def main(out: dict) -> None:
 
     # ------------------------------------------------------------ operator / runtime side (status poller thread)
     S = {"st": None, "t": 0.0, "deploy_pids": set()}
+    rec_ref["S"] = S
     reqs: queue.SimpleQueue = queue.SimpleQueue()
     stop_poll = threading.Event()
 
@@ -387,6 +401,11 @@ def main(out: dict) -> None:
         Path(args.out).write_text(json.dumps(out, default=str))
         wait(lambda: state() in ("SETTLE", "LYING"), 10)
     out["wall_s"] = round(time.time() - t_wall0, 1)
+    _st = sorted(sim.step_times) or [0.0]                # the loop period seen by the supervisor: how long each physics step took (render frames included)
+    _pr = sim.prof_snapshot()
+    out["sim_perf"] = {"sim_t": round(sim.t, 1), "rtf_median_step": round(sim.rtf(), 3), "step_ms": {"p50": round(1e3 * _st[len(_st) // 2], 2), "p95": round(1e3 * _st[int(len(_st) * .95)], 2),
+                       "p99": round(1e3 * _st[int(len(_st) * .99)], 2), "max": round(1e3 * _st[-1], 1)}, "steps_gt20ms": sum(1 for v in _st if v > 0.02),
+                       "lag_max_ms": round(1e3 * _pr["lag_max"], 1), "lag_gt50ms": _pr.get("lag_gt50ms", 0), "lag_gt100ms": _pr.get("lag_gt100ms", 0)}
     out["final_state"] = state()
     # ------------------------------------------------------------ teardown: damp (stop gate + damping), then the supervisor exits
     if state() in ("SONIC", "POLICY_HOLD"):
@@ -419,6 +438,8 @@ def group_alive(pgid: int) -> bool:
 def cleanup() -> None:
     """Only what this run started: the supervisor (its Popen object, never a recycled pid) and deploys it reported, re-identified by
     their command line (the deploy binary with this run's private SONIC port)."""
+    if PROCS.get("rec") is not None:
+        OUT["recorder"] = PROCS["rec"].close()           # finish the MP4 (idempotent)
     sup = PROCS.get("sup")
     if sup is not None:
         w0 = time.time()
