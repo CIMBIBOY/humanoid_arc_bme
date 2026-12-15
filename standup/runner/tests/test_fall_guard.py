@@ -311,7 +311,7 @@ def test_dex3_fist_is_within_the_joint_ranges():
     assert np.all(f[7:] >= lo_r) and np.all(f[7:] <= hi_r)
 
 
-def _weight_shift_rows(lean_deg, measured_lag_s, t_cal=1.0, t_step=1.2, lift=0.35):
+def _weight_shift_rows(lean_deg, measured_lag_s, t_cal=1.0, t_step=1.2, lift=0.35, gyro=(0.0, 0.0, 0.0)):
     """(t, q, dq, quat, gyro, q_cmd) at 50 Hz: quiet stand, then the standing controller COMMANDS the left leg up over 0.3 s while the body
     shifts its weight over the right foot (lean ramp, rigid); the joints follow the command `measured_lag_s` later."""
     q_lift = STAND_Q.copy()
@@ -320,8 +320,8 @@ def _weight_shift_rows(lean_deg, measured_lag_s, t_cal=1.0, t_step=1.2, lift=0.3
     for i in range(int((t_cal + t_step) / 0.02)):
         t_s = max(0.0, i * 0.02 - t_cal)
         a_cmd, a_meas = min(1.0, t_s / 0.3), min(1.0, max(0.0, t_s - measured_lag_s) / 0.3)
-        rows.append((i * 0.02, STAND_Q + a_meas * (q_lift - STAND_Q), np.zeros(29), quat_lean(lean_deg * a_cmd, 90.0), np.zeros(3),
-                     STAND_Q + a_cmd * (q_lift - STAND_Q)))
+        rows.append((i * 0.02, STAND_Q + a_meas * (q_lift - STAND_Q), np.zeros(29), quat_lean(lean_deg * a_cmd, 90.0),
+                     np.asarray(gyro, float) if t_s >= 0.15 else np.zeros(3), STAND_Q + a_cmd * (q_lift - STAND_Q)))
     return rows
 
 
@@ -342,15 +342,42 @@ def test_a_commanded_step_is_a_step_before_the_joints_have_moved():
     assert _run_cmd(g, rows, with_cmd=True) is None and g.stepping and g.state == "armed"
 
 
-def test_a_level_offset_of_the_standing_targets_is_not_a_step():
-    """The targets of the quiet stand are not level to a few mm (measured: 12 mm in the sim): that offset is calibrated away, the capture
-    point test stays on (a rigid topple with the same constant targets still fires)."""
-    q_cmd = STAND_Q.copy()
-    q_cmd[3] += 0.5                                            # left knee target 0.5 rad off: 3.4 cm height difference of the soles
+def _topple_with_targets(q_cmd_of):
+    """synthetic_fall (a rigid topple from a quiet stand) with the standing controller's targets q_cmd_of(i); (fire time, guard)."""
     g = fg.FallGuard()
-    fired = None
-    for t, q, dq, quat, gyro in synthetic_fall(0.0):
-        if g.step(t, q, dq, quat, gyro, None, q_cmd) is not None:
-            fired = t
-            break
-    assert fired is not None and not g.stepping and g._lift_cmd0 > 0.02
+    for i, (t, q, dq, quat, gyro) in enumerate(synthetic_fall(0.0)):
+        if g.step(t, q, dq, quat, gyro, None, q_cmd_of(i)) is not None:
+            return t, g
+    return None, g
+
+
+def test_a_hit_with_a_commanded_step_still_fires_at_the_capture_point():
+    """The same weight shift but with the body rotating fast (|gyro| 1.5 rad/s: a push, SONIC steps in reaction): not a planned step; the
+    capture-point test must fire exactly when it does without q_cmd (the first version of the commanded-step rule delayed this by 0.2 s)."""
+    rows = _weight_shift_rows(8.0, 0.3, gyro=(0.0, 1.5, 0.0))
+    g_old, g_new = fg.FallGuard(), fg.FallGuard()
+    t_old, t_new = _run_cmd(g_old, rows, with_cmd=False), _run_cmd(g_new, rows, with_cmd=True)
+    assert t_old is not None and t_new == t_old and g_new.reason == g_old.reason
+
+
+def test_steady_offset_and_slow_drift_of_the_standing_targets_are_not_a_step():
+    """Measured in the sim: the targets of an idle stand are 1-5 cm off level and wander by a few mm per second. Neither is a commanded step:
+    the capture-point test stays on, a rigid topple still fires (an absolute level made the guard step-blind for seconds)."""
+    offset = STAND_Q.copy()
+    offset[3] += 0.5                                           # left knee target 0.5 rad off: 3.4 cm height difference of the soles
+    t_off, g = _topple_with_targets(lambda i: offset)
+    assert t_off is not None and not g.stepping and g.reason in ("capture-point", "tilt", "impulse", "tilt-rate")
+    t_drift, g = _topple_with_targets(lambda i: STAND_Q + (offset - STAND_Q) * min(1.0, i / 150.0))     # 3.4 cm over 3 s
+    assert t_drift is not None and not g.stepping
+
+
+def test_a_fast_commanded_lift_is_a_step_only_for_step_cmd_s():
+    """A commanded lift that stays up is a step while it rises; after step_cmd_s the measured lift (or nothing) decides."""
+    g = fg.FallGuard()
+    q_up = STAND_Q.copy()
+    q_up[0], q_up[3], q_up[4] = -0.65, 1.32, -0.71
+    flags = []
+    for i in range(200):                                       # 1 s quiet, then the targets jump up and stay (the joints stay down: stuck foot)
+        g.step(i * 0.02, STAND_Q, np.zeros(29), quat_lean(0.0, 0.0), np.zeros(3), None, STAND_Q if i < 50 else q_up)
+        flags.append(g.stepping)
+    assert flags[50] and not flags[49] and not flags[-1]

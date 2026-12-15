@@ -43,6 +43,10 @@ ap.add_argument("--zmq-out-port0", type=int, default=5900, help="port base: depl
 ap.add_argument("--deploy-dir", default=os.environ.get("DEPLOY", ""))
 ap.add_argument("--deploy-ld", default=os.environ.get("LDP", ""))
 ap.add_argument("--push-ladder", type=float, nargs="+", default=[1.4, 1.7, 2.0, 2.4], help="m/s velocity steps, against the heading")
+ap.add_argument("--push-modes", nargs="+", default=["back"], choices=["back", "fwd", "walkstart"],
+                help="one per full cycle, repeated: back = against the heading after a walk, idle and grab (the robot falls backwards); fwd = the same "
+                     "along the heading (falls forwards); walkstart = no walk before: the walk command is sent and the first ladder push comes 0.15 s "
+                     "later (the guard's commanded-step flag is set), the rest of the ladder follows while it keeps walking")
 ap.add_argument("--walk-s", type=float, default=3.0)
 ap.add_argument("--walk-speed", type=float, default=0.35)
 ap.add_argument("--getup-timeout", type=float, default=420.0, help="wall s from the getup request to SONIC (includes the deploy load)")
@@ -82,7 +86,8 @@ def main(out: dict) -> None:
     # ------------------------------------------------------------ contacts (hands vs floor), the rt/lowcmd tap, truth
     bn = list(art.body_names)
     HAND = {n for n in bn if "hand" in n or "wrist" in n}
-    cont = {"on": False, "n": 0, "pairs": {}}
+    HEAD = {n for n in bn if n.startswith("head") or n.startswith("torso")}
+    cont = {"on": False, "n": 0, "pairs": {}, "head": {}}
     from omni.physx import get_physx_simulation_interface
     from pxr import PhysicsSchemaTools
 
@@ -94,10 +99,12 @@ def main(out: dict) -> None:
                 continue
             a0, a1 = str(PhysicsSchemaTools.intToSdfPath(h.actor0)), str(PhysicsSchemaTools.intToSdfPath(h.actor1))
             for a, b in ((a0, a1), (a1, a0)):
-                if a.startswith(robot.prim_path) and a.split("/")[-1] in HAND and "/floors/" in b.lower():
+                k = a.split("/")[-1]
+                if a.startswith(robot.prim_path) and k in HAND and "/floors/" in b.lower():
                     cont["n"] += 1
-                    k = a.split("/")[-1]
                     cont["pairs"][k] = cont["pairs"].get(k, 0) + 1
+                elif a.startswith(robot.prim_path) and k in HEAD and "/floors/" in b.lower():
+                    cont["head"][k] = cont["head"].get(k, 0) + 1
     _csub = get_physx_simulation_interface().subscribe_contact_report_events(on_contact)  # noqa: F841 (kept alive)
 
     from cyclonedds.qos import Policy, Qos
@@ -157,13 +164,16 @@ def main(out: dict) -> None:
     def state():
         return link.state
 
-    def wait(cond, wall_s, step=0.02):
-        w0 = time.time()
-        while time.time() - w0 < wall_s:
+    def wait(cond, wall_s, step=0.02, each=None, sim_s=None):
+        """Advance until cond() (True), wall_s wall seconds or (if given) sim_s simulated seconds; `each()` runs before every step (a held walk command)."""
+        w0, t0 = time.time(), sim.t
+        while time.time() - w0 < wall_s and (sim_s is None or sim.t - t0 < sim_s):
             if cond():
                 return True
             if sup.poll() is not None:
                 raise RuntimeError(f"supervisor exited ({sup.returncode})")
+            if each is not None:
+                each()
             sim.advance(step)
         return cond()
 
@@ -221,38 +231,52 @@ def main(out: dict) -> None:
         n_ok += 1
         if n_ok > args.cycles:                           # the final get-up only
             break
-        # walk ~1 m along the freest heading (deploy frame = the robot's yaw at SONIC's start), then idle and grab
+        mode = args.push_modes[(n_ok - 1) % len(args.push_modes)]
+        c["push_mode"] = mode
+        # walk ~1 m along the freest heading (deploy frame = the robot's yaw at SONIC's start), then idle and grab (walkstart: only the walk command)
         yaw0 = robot.truth()["yaw"]
         h = best_h - yaw0
         mv = (math.cos(h), math.sin(h), 0.0)
-        w0, p0 = sim.t, np.asarray(robot.truth()["pos"][:2])
-        while sim.t - w0 < args.walk_s and state() == "SONIC":
-            rt.send(build_planner_message(1, mv, mv, args.walk_speed))
-            sim.advance(0.05)
-        for _ in range(30):
-            rt.send(SS.planner_idle_message())
-            sim.advance(0.05)
-        c["walked_m"] = round(float(np.linalg.norm(np.asarray(robot.truth()["pos"][:2]) - p0)), 2)
-        c["grab_reply"] = request("sub_mode", value="grab")
-        sim.advance(0.5)
-        c["guard_in_grab"] = (link.status or {}).get("fall_guard")
+
+        def send_walk():
+            if state() == "SONIC":
+                rt.send(build_planner_message(1, mv, mv, args.walk_speed))
+        if mode != "walkstart":
+            w0, p0 = sim.t, np.asarray(robot.truth()["pos"][:2])
+            while sim.t - w0 < args.walk_s and state() == "SONIC":
+                send_walk()
+                sim.advance(0.05)
+            for _ in range(30):
+                rt.send(SS.planner_idle_message())
+                sim.advance(0.05)
+            c["walked_m"] = round(float(np.linalg.norm(np.asarray(robot.truth()["pos"][:2]) - p0)), 2)
+            c["grab_reply"] = request("sub_mode", value="grab")
+            sim.advance(0.5)
+            c["guard_in_grab"] = (link.status or {}).get("fall_guard")
         c["stood_before_push"] = bool(TR[-1][1] > 0.6 and state() == "SONIC")
         n1 = len(W["msgs"])
+        each = send_walk if mode == "walkstart" else None
+        if mode == "walkstart":                          # the first push inside the first 0.3 s of the walk start
+            send_walk()
+            sim.advance(0.15)
         for dv in args.push_ladder:
             hd = robot.truth()["yaw"]
-            push["dv"] = -dv * np.array([math.cos(hd), math.sin(hd), 0.0])       # against the heading: the robot falls backwards
-            cont.update(n=0, pairs={})
+            sign = 1.0 if mode == "fwd" else -1.0         # against the heading: the robot falls backwards; fwd: forwards
+            push["dv"] = sign * dv * np.array([math.cos(hd), math.sin(hd), 0.0])
+            cont.update(n=0, pairs={}, head={})
             sim.advance(0.04)
             c["push_dv"], c["push_t"] = dv, push["t"]
-            if wait(lambda: state() not in ("SONIC",), 3.0):
+            if wait(lambda: state() not in ("SONIC",), 60.0, each=each, sim_s=2.0):
                 break
         c["state_after_push"] = state()
+        if state() == "SONIC":
+            c["notes"].append(f"the robot stayed up through the whole ladder (up to {args.push_ladder[-1]} m/s)")
         cont["on"] = True
         wait(lambda: state() in ("SETTLE", "LYING", "FAULT", "STOPPED"), 40)
         cont["on"] = False
         st = link.status
         c["landed_pose"], c["next_plan"], c["state_end"] = st["pose"], st["plan"], st["state"]
-        c["hand_floor_contacts"], c["hand_floor_pairs"] = cont["n"], dict(cont["pairs"])
+        c["hand_floor_contacts"], c["hand_floor_pairs"], c["head_torso_floor_contacts"] = cont["n"], dict(cont["pairs"]), dict(cont["head"])
         msgs = W["msgs"][n1:]
         t_g = next((t for t, w, _ in msgs if w == "sup"), None)
         if t_g is not None:
@@ -265,6 +289,7 @@ def main(out: dict) -> None:
             c["fall_onset_t"] = on[-1] if on else None
             c["guard_latency_s"] = None if not on else round(t_g - on[-1], 3)
             c["guard_after_push_s"] = round(t_g - c["push_t"], 3)
+            c["fire_to_ground_s"] = None if t_low is None else round(t_low - t_g, 3)      # the lead time: the fire to the pelvis below 0.5 m
         else:
             c["notes"].append("no supervisor command after the push (the guard did not fire)")
         allm = W["msgs"][n0:]
@@ -274,7 +299,7 @@ def main(out: dict) -> None:
         c["sonic_handles"] = len({hh for _, w, hh in allm if w == "sonic"})
         c["events"] = st.get("events")
         print("[sup_chain] CYCLE", json.dumps({kk: c.get(kk) for kk in ("k", "stood", "swap_pitch_gyro_peak", "guard_latency_s", "fire_gap_s", "landed_pose",
-                                                                       "hand_floor_contacts", "writer_switches", "sonic_msgs_after_guard", "notes")}), flush=True)
+                                                                       "push_mode", "push_dv", "guard_after_push_s", "fire_to_ground_s", "hand_floor_contacts", "head_torso_floor_contacts", "writer_switches", "sonic_msgs_after_guard", "notes")}), flush=True)
         Path(args.out).write_text(json.dumps(out, default=str))
         wait(lambda: state() in ("SETTLE", "LYING"), 10)
     out["wall_s"] = round(time.time() - t_wall0, 1)
