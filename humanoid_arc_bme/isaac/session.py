@@ -36,6 +36,14 @@ def _sim_op_limits(lim):
     return _dc.replace(lim, max_tilt_deg=float(mt))
 
 
+
+def sim_autonomy_config(autonomy_yaml=None) -> dict:
+    """The autonomy config of an Isaac session: `autonomy_yaml`, else $HAB_SIM_AUTONOMY_YAML (a config COPY for sim experiments;
+    e2e.sh writes the robot's config + the sim overlay there), else config/autonomy.yaml. One loader for the stack and the detector."""
+    from humanoid_arc_bme.onboard.paths import CONFIG_DIR
+    from humanoid_arc_bme.onboard.runtime.autonomy_main import load_config
+    return load_config(autonomy_yaml or os.environ.get("HAB_SIM_AUTONOMY_YAML") or (CONFIG_DIR / "autonomy.yaml"))
+
 class SimRobotIO(RobotIO):
     """rt/lowstate as the runtime sees it. The controller (the deploy) owns rt/lowcmd, so joint targets are refused."""
     simulated = True
@@ -110,7 +118,7 @@ class RobotSession:
         from humanoid_arc_bme.onboard.nav.obstacle_stage import (RECOMMENDED_CAP_FLIP_S, RECOMMENDED_CAP_FLIP_TICKS, RECOMMENDED_CONFIRM_FRAMES,
                                                                        RECOMMENDED_CONFIRM_S, RECOMMENDED_WALK_HOLD_S, ObstacleStage)
         from humanoid_arc_bme.onboard.pipeline.runner import RunnerClearance
-        from humanoid_arc_bme.onboard.runtime.autonomy_main import build_arm, build_autonomy, load_config
+        from humanoid_arc_bme.onboard.runtime.autonomy_main import build_arm, build_autonomy
         from humanoid_arc_bme.onboard.runtime.groot_controller import GrootPlannerController
         from humanoid_arc_bme.onboard.runtime.operator import load_operator_limits
         from humanoid_arc_bme.onboard.runtime.operator_runtime import OperatorRuntime, RuntimeConfig
@@ -161,7 +169,7 @@ class RobotSession:
         if hasattr(self.rt.obstacle, "walk_min_mps") and ramp_start > 0.0:
             self.rt.obstacle.walk_min_mps = max(0.3, ramp_start)
         self.localizer = localizer if localizer is not None else TruthLocalizer(robot)
-        cfg = load_config(autonomy_yaml or os.environ.get("HAB_SIM_AUTONOMY_YAML") or (CONFIG_DIR / "autonomy.yaml"))   # the env var: sim experiments on a config COPY only
+        cfg = sim_autonomy_config(autonomy_yaml)
         over = mounts.autonomy_overrides("sim_sonic" if ctrl_cls is not None else "sim")       # ctrl_cls is only passed for the SONIC deploy                         # geometry comes from the one mounts file, never from autonomy.yaml
         cfg.update({"pelvis_height_m": over["pelvis_height_m"], "camera": {**cfg["camera"], **over["camera"]}, "lidar": {**cfg.get("lidar", {}), **over["lidar"]}})
         if not lidar:

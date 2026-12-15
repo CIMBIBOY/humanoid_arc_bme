@@ -26,7 +26,7 @@ ap.add_argument("--controller", default="standin", choices=("standin", "sonic", 
 ap.add_argument("--deploy-dir", default=None)
 ap.add_argument("--deploy-ld", default="")
 ap.add_argument("--guard", default="fitted", choices=("stock", "fitted"), help="pipeline runner obstacle geometry (see scenarios.GUARD_PROFILES)")
-ap.add_argument("--record-npy", default="", help="20 Hz rows [t, pelvis xyz, quat wxyz, all joints, door angle of --record-door] for offline replay")
+ap.add_argument("--record-npy", default="", help="20 Hz rows [t, pelvis xyz, quat wxyz, all joints, door angle of --record-door] for render_replay.py")
 ap.add_argument("--record-door", default="obj_000")
 ap.add_argument("--min-walk-speed", type=float, default=None, help="GrootPlannerController(min_walk_speed=...): the planner speed floor (onboard option; 0 = off). Default (2026-11-28): config/robot_runtime.yaml groot.min_walk_speed (0.3), the robot's value. SONIC steps in place below ~0.3 m/s")
 ap.add_argument("--costmap-corridor", default="", choices=("", "inflated", "footprint"), help="RunnerConfig.costmap_corridor override (onboard option)")

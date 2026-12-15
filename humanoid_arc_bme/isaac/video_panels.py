@@ -170,48 +170,57 @@ DEPTH_TITLE = "costmap (depth camera), robot-centred, heading up"
 
 
 class PanelSource:
-    """Builds the column from a LiveSim, in the simulator's main thread (it is called from the recorder). Caches by the sensor frame number."""
+    """Builds the column from a LiveSim. Two halves so that the drawing can run on another thread (the demo video's panel stream, isaac/replay.py):
+    `gather()` takes the LiveSim's newest snapshot (by reference, in the simulator's main thread, ~free); `render(data, width, height)` does all the work
+    (any thread, one at a time: the font is shared). `column()` is both, cached by the
+    sensor frame number, for the live recorder."""
 
     def __init__(self, live, font_px: int = 17, costmap_cells=None):
         self.live, self.font = live, load_font(font_px)
         self._key = None
         self._column = None
         self._cache: dict = {}
+        self._cells_old: list = []
         if costmap_cells is None:
             from humanoid_arc_bme.navmap.sim_glue import sim_dynamic_cells
             costmap_cells = sim_dynamic_cells(live)
         self._cells = costmap_cells
 
-    def _refresh(self, snap: dict) -> None:
-        state = snap.get("state") or {}
-        imgs = snap.get("images") or {}
+    def gather(self) -> dict:
+        """The LiveSim's newest snapshot by reference, nothing computed (the snapshot's dicts are replaced, not edited, at each sensor frame; the image
+        entries are arrays or closures over their own arrays). Cheap: the main thread only takes this."""
+        snap = self.live.snap
+        return {"state": snap.get("state") or {}, "images": snap.get("images") or {}, "scan": (snap.get("cloud") or {}).get("scan"), "frame": snap.get("frame")}
+
+    _cost_px = 400
+
+    def render(self, data: dict, width: int, height: int) -> np.ndarray:
+        """Everything that costs: the colour-mapped / overlaid camera images, the costmap cells (under the loop lock, as the page's own threads do), the
+        lidar points, the drawing. Any thread, one at a time (the font is shared)."""
+        state, imgs = data["state"], data["images"]
         get = lambda k: (lambda v: v() if callable(v) else v)(imgs.get(k))            # noqa: E731
         nav = getattr(self.live, "nav", None)
         gs = nav.status() if nav is not None else None
         try:
             cells = self._cells()
         except Exception:                                                              # noqa: BLE001  (the loop lock is busy at a restart: the old picture stays)
-            cells = self._cache.get("cells", [])
+            cells = self._cells_old
+        self._cells_old = cells
         pose = state.get("pose")
-        scan = (snap.get("cloud") or {}).get("scan")                                   # the page's lidar cloud: world cm [x, y, band, ...]
+        scan = data["scan"]                                                            # the page's lidar cloud: world cm [x, y, band, ...]
         scan = None if not scan else np.asarray(scan, float).reshape(-1, 3) * np.array([0.01, 0.01, 1.0])
-        cm = None if pose is None else costmap_image(
-            self._cost_px, cells, (pose["x"], pose["y"], pose["yaw"]), (gs or {}).get("path"), (gs or {}).get("goal"), scan=scan)
-        self._column = None
-        self._cache = {"cells": cells, "costmap": cm, "depth": get("d435_depth"), "rgb": get("d435_sem") if "d435_sem" in imgs else get("d435_rgb"),
-                       "lines": state_lines(state, gs), "lidar": scan is not None}
-
-    _cost_px = 400
+        cm = None if pose is None else costmap_image(self._cost_px, cells, (pose["x"], pose["y"], pose["yaw"]), (gs or {}).get("path"), (gs or {}).get("goal"), scan=scan)
+        title = LIDAR_TITLE if scan is not None else DEPTH_TITLE
+        rgb = get("d435_sem") if "d435_sem" in imgs else get("d435_rgb")
+        return compose_column(width, height, state_lines(state, gs), cm, get("d435_depth"), rgb, self.font, costmap_title=title)
 
     def column(self, width: int, height: int) -> np.ndarray:
         snap = self.live.snap
         key = (snap.get("frame"), (snap.get("state") or {}).get("task", {}).get("state"), (snap.get("state") or {}).get("supervisor"))
         if key != self._key:
             self._key = key
-            self._refresh(snap)
+            self._cache = self.gather()
             self._column = None
         if self._column is None or self._column.shape[:2] != (height, width):          # composed once per sensor frame, not per video frame
-            c = self._cache
-            title = LIDAR_TITLE if c.get("lidar") else DEPTH_TITLE
-            self._column = compose_column(width, height, c["lines"], c["costmap"], c["depth"], c["rgb"], self.font, costmap_title=title)
+            self._column = self.render(self._cache, width, height)
         return self._column

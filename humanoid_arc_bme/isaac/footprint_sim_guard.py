@@ -2,7 +2,7 @@
 obstacle distance source. OPT-IN: `G1_SIM_GUARD=footprint` (sim_ui.py calls `install` after the bench is built); the default source
 (the pipeline runner's clearance) is unchanged.
 
-Wiring as the footprint harness (removed) proved it (two-process physics + render, floor_plane on), and as the robot's
+Wiring as scripts/isaac/footprint_sim.py proved it (two-process physics + render, floor_plane on), and as the robot's
 onboard/runtime/footprint_wiring.py builds it from the real sensors: joints and attitude from the runtime's state, pose from the
 localizer, depth points from the rig's D435. Everything runs on simulation time (no worker thread: the stage reads it in the loop).
 

@@ -1,9 +1,9 @@
 """Door skill (pull and push), simulator-independent: a state machine stepped at ~20 Hz from MEASURED robot state only.
 
-Ported from the Isaac door script (removed; the planned whole-upper-body door grasp that opened the simulated door under SONIC), with every
+Ported from scripts/isaac/door_plan.py (the planned whole-upper-body door grasp that opened the simulated door under SONIC), with every
 simulator input replaced:
 
-    Isaac door script (simulation)       this skill (robot)
+    door_plan.py (simulation)                 this skill (robot)
     door angle from the physics engine   ->   estimated from the hand: bar = FK(measured joints) + the grasp offset calibrated at close,
                                               angle = angle of (bar - hinge) about the hinge
     hinge position on the command line   ->   from the detected handle + the operator's door task (hinge side, width, backset)
@@ -90,7 +90,7 @@ class DoorSkillConfig:
     grip_along_tol_m: float = 0.045      # pocket off the bar's centre height by more than this = grip lost (fingers at +-2.9 cm along the bar)
     hold_s: float = 3.0                  # touch stage: hold the grasp this long
     ik_err_abort_m: float = 0.08
-    corr_gain: float = 0.8               # measured-hand correction of the arm target (the Isaac door script), 1/s
+    corr_gain: float = 0.8               # measured-hand correction of the arm target (door_plan.py), 1/s
     corr_clip_m: float = 0.10            # integrator clip per axis (anti-windup: also frozen while the target is unreachable)
     corr_converge_s: float = 5.0         # a tracking error the (unsaturated) correction has not removed in this long aborts
     waist_extra_margin_rad: float = 0.03 # the solver keeps the WAIST this much further from its S1 edge (Isaac: SONIC overshoots it ~0.04 rad;
@@ -103,12 +103,12 @@ class DoorSkillConfig:
     ik_extra_margin_rad: float = 0.04    # the solver keeps this much further inside the S1 range than the abort threshold
     lead_rad: float = 0.15
     stretch_rad_s: float = 0.5
-    stretch_ik_m: float = 0.02           # IK residual above which the arm counts as at the end of its reach (the Isaac door script: 0.03; with the
+    stretch_ik_m: float = 0.02           # IK residual above which the arm counts as at the end of its reach (door_plan.py: 0.03; with the
                                          # waist kept off its limits the arm stalls at ~2 cm residual in the stand-in)
     max_lead_rad: float = 0.5
-    base_gate: str = "tangent"           # tangent | normal (normal = the Isaac door script's pull gate)
+    base_gate: str = "tangent"           # tangent | normal (normal = door_plan.py's pull gate)
     # The hand target leads the estimated door angle by this, so the arm itself moves the bar along the arc (bounded: 0.05 rad is ~4 cm at
-    # the handle). Pull 0 = the Isaac door script. Push 0.05: in the kinematic stand-in a push with 0 deadlocks (the base sits at its lead, the arm
+    # the handle). Pull 0 = door_plan.py. Push 0.05: in the kinematic stand-in a push with 0 deadlocks (the base sits at its lead, the arm
     # holds the bar, nothing moves the door); in Isaac SONIC's arm tracking lag did that job. Both values are UNVERIFIED in physics.
     arm_lead_rad_pull: float = 0.0
     arm_lead_rad_push: float = 0.05
@@ -858,7 +858,7 @@ class DoorSkill:
         if r.pos_err_m < 0.02:                     # anti-windup: integrate only while the corrected target is reachable
             self._corr = np.clip(self._corr + cfg.corr_gain * (self._set_p - meas_p) * self._dt, -cfg.corr_clip_m, cfg.corr_clip_m)
         self._last_q10 = r.q.copy()
-        # SONIC holds the arm with a steady 5-15 cm offset that the measured-hand correction removes (the Isaac door script). The abort judges
+        # SONIC holds the arm with a steady 5-15 cm offset that the measured-hand correction removes (door_plan.py). The abort judges
         # the error AFTER correction: the IK residual, or the tracking error once the correction has run out (saturated); a tracking
         # error the correction is still absorbing only aborts after corr_converge_s.
         saturated = bool(np.any(np.abs(self._corr) >= 0.95 * cfg.corr_clip_m))
@@ -1084,7 +1084,7 @@ class DoorSkill:
         p_des = geo.hinge + geo.rot(self._th_ref) @ self._rel_p0
         e = p_des - p
         dist = float(np.linalg.norm(e))
-        # the Isaac door script gated the pull on the door normal; the arc tangent is used for both modes here (the "rigid" gate of the reviewer):
+        # door_plan.py gated the pull on the door normal; the arc tangent is used for both modes here (the "rigid" gate of the reviewer):
         # with the normal gate the base stops following beyond ~60 deg and the panel closes in on the body (kinematic stand-in).
         ref_dir = geo.opening_tangent(p) if cfg.base_gate == "tangent" else geo.n
         v = np.zeros(2)

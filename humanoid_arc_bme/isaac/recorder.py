@@ -418,14 +418,31 @@ class Recorder:
 
     # ---- set-up
     def attach(self, sim, robot) -> "Recorder":
+        c = self.cfg
+        self.sim, self.robot = sim, robot
+        if c.fps <= 0:                          # one frame per render slice of the simulation: every frame has its own sim time, none is repeated
+            c.fps = max(1, round(1.0 / (sim.dt * sim.steps_per_outer))) if sim.rig is not None else 30
+        self.create_camera()
+        sim.recorder = self
+        # warm-up: the first renders load shaders and textures (seconds); the simulation just runs on meanwhile
+        self._warm = c.warmup_frames
+        for _ in range(c.warmup_frames):
+            self._next = -1.0
+            sim.step()
+        self._warm = 0
+        self._slice = sim.dt * (sim.steps_per_outer if sim.rig is not None else 1)
+        self._t0 = self._next = sim.t + self._slice          # the first recorded render shows the state one step from now
+        self._open_ffmpeg()
+        return self
+
+    def create_camera(self) -> None:
+        """The recording camera, its render product + rgb annotator, the film ISO and the neutral lights, on the open stage. `attach` calls it;
+        the offline renderer (scripts/isaac/replay_render.py) calls it without a simulation."""
         import omni.replicator.core as rep
         import omni.usd
         from pxr import Gf, UsdGeom
 
         c = self.cfg
-        self.sim, self.robot = sim, robot
-        if c.fps <= 0:                          # one frame per render slice of the simulation: every frame has its own sim time, none is repeated
-            c.fps = max(1, round(1.0 / (sim.dt * sim.steps_per_outer))) if sim.rig is not None else 30
         stage = omni.usd.get_context().get_stage()
         cam = UsdGeom.Camera.Define(stage, c.cam_path)
         ap = 20.955
@@ -448,17 +465,6 @@ class Recorder:
         if c.lighting == "neutral":
             self._add_lights(stage)
         self._pose(((0.0, -3.0, 2.0), (0.0, 0.0, 0.8)))
-        sim.recorder = self
-        # warm-up: the first renders load shaders and textures (seconds); the simulation just runs on meanwhile
-        self._warm = c.warmup_frames
-        for _ in range(c.warmup_frames):
-            self._next = -1.0
-            sim.step()
-        self._warm = 0
-        self._slice = sim.dt * (sim.steps_per_outer if sim.rig is not None else 1)
-        self._t0 = self._next = sim.t + self._slice          # the first recorded render shows the state one step from now
-        self._open_ffmpeg()
-        return self
 
     def _add_lights(self, stage) -> None:
         """Two shadowless neutral-white distant lights under /World/RecLights (their orientation follows the camera in `_pose`)."""
@@ -527,15 +533,18 @@ class Recorder:
         """Frames of the schedule passed by `t` (1 when stepping per physics step; more in the render process, which steps in sensor slices)."""
         return max(1, min(6, int((t - self._next) * self.cfg.fps + 1e-6) + 1))
 
-    def before_render(self, sim) -> None:
+    def next_view(self, pos, quat, dt: float):
+        """(eye, look_at) of the next video frame: `dt` after the previous one, the robot's pelvis at `pos` with orientation `quat` (w x y z)."""
         c = self.cfg
         if c.camera == "fixed":
-            self._pose((c.fixed_eye, c.fixed_look))
-        else:
-            tr = self.robot.truth()
-            dt = self._overdue(sim.t + self._slice) / c.fps
-            self._pose(self.cam.update(dt, tr["pos"], self.blockers) if c.camera == "orbit"
-                       else self.cam.update(dt, tr["pos"], heading_of(tr["quat"]), self.clearance))
+            return c.fixed_eye, c.fixed_look
+        if c.camera == "orbit":
+            return self.cam.update(dt, pos, self.blockers)
+        return self.cam.update(dt, pos, heading_of(quat), self.clearance)
+
+    def before_render(self, sim) -> None:
+        tr = self.robot.truth()
+        self._pose(self.next_view(tr["pos"], tr["quat"], self._overdue(sim.t + self._slice) / self.cfg.fps))
         self._enable(True)
         self._t_render = time.perf_counter()
 

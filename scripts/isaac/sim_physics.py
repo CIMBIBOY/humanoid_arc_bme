@@ -34,6 +34,8 @@ ap.add_argument("--floor-thick", type=float, default=1.0, help="--behaviour: flo
 ap.add_argument("--seed", type=int, default=1, help="--behaviour: the lying start pose's joint jitter")
 ap.add_argument("--sim-push-file", default=None, help="SIM ONLY: a file the showcase driver drops {\"dir\", \"speed\"} into; the push (a root velocity step, isaac/sim_push.py) is applied once and the file deleted")
 ap.add_argument("--trace", action="store_true", help="write run_dir/truth_trace.npz at the end: 50 Hz ground truth of the pelvis and both feet (for a fall analysis next to the supervisor's fire_N.npz)")
+ap.add_argument("--state-log", default=None, metavar="DIR", help="log the robot's root pose and all joint positions (isaac/replay.py, replay_log.py) into DIR for the offline video renderer (scripts/isaac/replay_render.py); e2e.sh: $OUT/replay")
+ap.add_argument("--state-log-hz", type=float, default=100.0, help="--state-log: samples per second of simulation time")
 ap.add_argument("--add-obstacles", default="", help="test boxes 'x,y,w,d,h;...' (the same as the render process shows)")
 args, _ = ap.parse_known_args()
 if not args.deploy_dir:
@@ -101,6 +103,10 @@ def main() -> None:
     trace = TruthTrace(robot) if args.trace else None
     if trace:
         sim.every(0.02, lambda s: trace.sample(s.t))
+    state_log = None
+    if args.state_log:
+        from humanoid_arc_bme.isaac.replay import RobotLog
+        state_log = RobotLog.attach(sim, robot, args.state_log, args.state_log_hz)
     print("SIM_PHYSICS_BOOTING", flush=True)
     sup_dir = Path(run_dir) / "sup"
     if ports:                                                               # the supervisor starts SONIC at the operator's get-up
@@ -166,6 +172,8 @@ def main() -> None:
     print(f"SIM_PHYSICS_PERF sim_s {sim.t:.0f} slipped_s {sim.slipped_s:.2f} lag_max_s {prof['lag_max']:.3f} lag_gt50ms {prof.get('lag_gt50ms', 0)}", flush=True)
     if trace:
         trace.save(Path(run_dir) / "truth_trace.npz")
+    if state_log:
+        print("SIM_PHYSICS_STATELOG", json.dumps(state_log.close()), flush=True)
     print("SIM_PHYSICS_DONE", flush=True)
     server.close()
 

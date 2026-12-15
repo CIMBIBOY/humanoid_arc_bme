@@ -38,3 +38,19 @@ def test_fit_text_cuts_to_the_width():
     f = V.load_font(17)
     s = V.fit_text("x" * 200, f, 300)
     assert f.getlength(s) <= 300 and s.endswith("...")
+
+
+def test_panel_source_gather_is_a_reference_grab_and_render_draws_from_it():
+    import types
+
+    import numpy as np
+
+    img = np.full((48, 64, 3), 90, np.uint8)
+    live = types.SimpleNamespace(snap={"frame": 7, "state": {"pose": {"x": 1.0, "y": 2.0, "yaw": 0.3}, "truth": {"z": 0.79}},
+                                       "images": {"d435_depth": img, "d435_rgb": (lambda: img)}, "cloud": {"scan": [100, 200, 1, 150, 250, 2]}})
+    src = V.PanelSource(live, costmap_cells=lambda: [(1.2, 2.1)])
+    data = src.gather()
+    assert data["state"] is live.snap["state"] and data["images"] is live.snap["images"] and data["frame"] == 7     # nothing computed, nothing copied
+    col = src.render(data, 640, 1080)
+    assert col.shape == (1080, 640, 3) and col.dtype == np.uint8 and col.std() > 5
+    assert np.array_equal(src.column(640, 1080), col)                                                                # the live path draws the same column

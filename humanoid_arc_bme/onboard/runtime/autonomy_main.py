@@ -162,8 +162,7 @@ def build_stack(cfg: dict, semantics=None, arm=None, door=None) -> RobotStack:
         semantics = NullSemantics()      # detector.enabled: false -> no weights needed (mapping / locomotion without perception)
     if semantics is None:
         d = cfg.get("detector", {})
-        semantics = YoloSegDetector(str(Path(d["model"]).expanduser()),
-                                    YoloSegConfig(conf=float(d.get("conf", 0.35)), classes=frozenset(d.get("classes", ())) or None))
+        semantics = YoloSegDetector(str(Path(d["model"]).expanduser()), YoloSegConfig.from_section(d))
     runner = PipelineRunner(runner_cfg, semantics=semantics, proposer=AnalyticGraspProposer(seed=0))
     walk = None
     if ex.get("walk_profile"):

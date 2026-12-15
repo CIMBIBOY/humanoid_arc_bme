@@ -15,6 +15,8 @@
 #   UI_HOST        bind address of the page (default 127.0.0.1; loopback or a Tailscale address only)     NICE   default 5
 #   OVERRUN_FACTOR SIM ONLY on a loaded shared PC: the get-up runner's loop-overrun factor (default 4; empty or 0 = the layout as pinned)
 #   (SIM ONLY) $OUT/sim_only_push.json is the push trigger of scripts/isaac/showcase.py (isaac/sim_push.py)
+#   REPLAY_LOG     default 1: the physics process logs the robot's pose (100 Hz) to $OUT/replay; with --record the page's process adds the scene objects and the panel
+#                  stream there (no main-view rendering while the robot runs); then: scripts/isaac/replay_render.py --run $OUT   renders the video offline
 #   TRACE=1        physics process writes physics/truth_trace.npz (50 Hz pelvis / feet ground truth) at the end
 #   G1_SIM_LIMITS  the limits file of the session (default config/g1_limits_today.yaml, the robot's run profile: vx 0.5 m/s; the shipped
 #                  g1_limits.yaml caps forward at 0.2 m/s, below SONIC's 0.3 m/s walking dead band, so the robot would stand)
@@ -41,9 +43,11 @@ export G1_SIM_LIMITS=${G1_SIM_LIMITS:-$H/../../config/g1_limits_today.yaml}
 PY=$H/../../standup/sim/py.sh
 PHYS_ARGS=(--scene "$SCENE" --behaviour --port-base $((5700 + 30 * IDX)) --link-file "$OUT/link.json" --run-dir "$OUT/physics"
            --overrun-factor "${OVERRUN_FACTOR-4}" --seconds 86400 --sim-push-file "$OUT/sim_only_push.json")
+[[ ${REPLAY_LOG:-1} == 1 ]] && PHYS_ARGS+=(--state-log "$OUT/replay")   # the robot's state log for the offline video (scripts/isaac/replay_render.py); REPLAY_LOG=0 turns it off
 [[ -n ${TRACE:-} ]] && PHYS_ARGS+=(--trace)      # TRACE=1: 50 Hz ground truth of the pelvis and feet in $OUT/physics/truth_trace.npz (next to the supervisor's fire_N.npz)
 UI_ARGS=(--scene "$SCENE" --host "${UI_HOST:-127.0.0.1}" --port "${UI_PORT:-$((8780 + IDX))}" --physics-link "$OUT/link.json" --run-dir "$OUT/ui" --nav)
 [[ -n ${YOLO:-} ]] && UI_ARGS+=(--yolo "$YOLO")
+[[ ${REPLAY_LOG:-1} == 1 ]] && UI_ARGS+=(--replay-dir "$OUT/replay")
 echo "[e2e] $NAME idx=$IDX domain=$HUMANOID_ARC_DDS_DOMAIN out=$OUT (logs: $OUT/physics.log, $OUT/log.txt)" >&2
 echo $$ > "$OUT/pid"
 nice -n "${NICE:-5}" "$PY" "$H/sim_physics.py" "${PHYS_ARGS[@]}" > "$OUT/physics.log" 2>&1 &
