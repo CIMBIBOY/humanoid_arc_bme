@@ -37,7 +37,7 @@ TERMINAL = (State.DONE, State.FAILED)
 # States in which the object must be in the hand.
 HOLDING = (State.LIFT, State.CARRY, State.PLACE)
 
-# state -> (waypoint name of waypoint_follower.EDGES, hand closure 0..1)
+# state -> (waypoint name of scripted_pick_place.WAYPOINTS, hand closure 0..1)
 COMMANDS = {
     State.LOCATE: ("rest", 0.0),
     State.PREGRASP: ("above_pick", 0.0),

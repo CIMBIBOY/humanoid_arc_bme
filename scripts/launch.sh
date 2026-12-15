@@ -20,6 +20,8 @@ if [[ ! -d "$REPO_ROOT/.deps/numpy" ]]; then
 fi
 
 export HUMANOID_ARC_ASSETS="${HUMANOID_ARC_ASSETS:-$REPO_ROOT/assets}"
+# Lets scripts/isaaclab_tool.py (rsl_rl train, ...) find this repo's gym ids.
+export HUMANOID_ARC_TASK_MODULES="${HUMANOID_ARC_TASK_MODULES:-humanoid_arc_bme.envs.g1_lower_body}"
 export PYTHONPATH="$REPO_ROOT/.deps:$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 cd "$REPO_ROOT"
 exec "$ISAACLAB_DIR/isaaclab.sh" -p "$@"

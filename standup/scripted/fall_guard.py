@@ -135,7 +135,7 @@ def mirror_pose(q):
     return o
 
 
-# start pose of the hands-free back get-up (row 0 of the earlier plan v9): lying on the back, arms straight, shoulder roll +-0.25 (hands clear)
+# start pose of the hands-free back get-up (getup_v9 row 0): lying on the back, arms straight, shoulder roll +-0.25 (hands clear)
 REST_POSE = [0.0] * 16 + [0.25] + [0.0] * 6 + [-0.25] + [0.0] * 5
 
 
@@ -158,7 +158,7 @@ def default_cfg():
         "tilt_step": 30.0,                  # while stepping only a large tilt counts as a fall
         "calib_ticks": 25, "quiet_tilt": 4.0, "quiet_gyro": 0.25,
         "e_nom": [0.017, 0.0],                # COM - sole-centre at the quiet stand (sim; the auto-zero maps the robot onto it)
-        "com_b": [0.0338222, 0.0000714, -0.0714703],   # COM in the pelvis frame (standing pose, last row of the earlier plan v9)
+        "com_b": [0.0338222, 0.0000714, -0.0714703],   # COM in the pelvis frame (getup_v9 last row = the standing pose)
         # reflex timing / gains
         "rate": 0.20,                       # max joint target change per tick (10 rad/s)
         "dir_refine_max": 40.0,            # the direction is refined only while the tilt is below this (heading frame degenerates when lying)

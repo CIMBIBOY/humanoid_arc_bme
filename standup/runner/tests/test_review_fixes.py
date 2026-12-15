@@ -50,25 +50,23 @@ class FakeCmd:
 def fake_dds_link():
     link = object.__new__(g.DdsLink)
     link._lock = threading.Lock()
-    link._own_crc = collections.deque(maxlen=400)
     link._foreign = 0
     link._latest = None
     link.can_command = True
     link._default_cmd = FakeCmd
     link._crc = SimpleNamespace(Crc=lambda m: hash(tuple(round(c.q, 9) for c in m.motor_cmd) + tuple(c.kp for c in m.motor_cmd)) & 0xFFFFFFFF)
-    link._pub = SimpleNamespace(Write=lambda m: link._on_cmd(m))   # DDS echoes our own message to our subscriber
+    link._pub = SimpleNamespace(Write=lambda m: None)              # the foreign reader is never matched with this process's writer
     return link
 
 
-def test_own_messages_are_not_foreign_but_others_are():
+def test_own_writes_are_never_counted_and_every_received_lowcmd_is_foreign():
+    """Own writes never reach _on_cmd (QoS IgnoreLocal.Process, make_foreign_reader); whatever does arrive is another writer."""
     link = fake_dds_link()
     rng = np.random.default_rng(0)
     for _ in range(50):
         link.publish(g.Cmd(rng.uniform(-1, 1, 29), np.full(29, 10.0), np.ones(29)))
     assert link.foreign_lowcmd() == 0
-    other = FakeCmd()
-    other.crc = 12345
-    link._on_cmd(other)
+    link._on_cmd(FakeCmd())
     assert link.foreign_lowcmd() == 1
 
 

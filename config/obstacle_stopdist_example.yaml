@@ -8,7 +8,7 @@
 #                    0.4 m/s -> 0.196 + 0.16 + 0.15 = 0.506 m
 #                    0.5 m/s -> 0.337 + 0.20 + 0.15 = 0.687 m
 #   (the current ramp rule stops 0.3 / 0.4 / 0.5 m/s at readings 0.65 / 0.77 / 0.92 m)
-# Every number below is an ISAAC number (Isaac obstacle runs of 2026-12, gates/p5_b.json N=5 per speed, p5_a2.json N=1 per cell):
+# Every number below is an ISAAC number (obstacle_measured_sim.md, gates/p5_b.json N=5 per speed, p5_a2.json N=1 per cell):
 # CONFIRM ON THE REAL ROBOT MONDAY before trusting it (docs/onboard.md "Obstacle guard mode stopdist").
 # WARNING: a smaller margin does NOT improve the head lidar's low-obstacle blind zone (a low box is seen only beyond ~0.6 m); the obstacle
 # memory is what protects there, in both modes.

@@ -739,7 +739,6 @@ class DdsLink:
         self.keep_all = keep_all
         self._rx: collections.deque = collections.deque(maxlen=4000)      # arrival times (about 8 s at 500 Hz)
         self.all: list[Sample] = []
-        self._own_crc: collections.deque = collections.deque(maxlen=400)
         self._foreign = 0
         self.can_command = False
         self._sub = ChannelSubscriber("rt/lowstate", LowState_)
@@ -792,8 +791,7 @@ class DdsLink:
 
     def _on_cmd(self, msg):
         with self._lock:
-            if int(msg.crc) not in self._own_crc:
-                self._foreign += 1
+            self._foreign += 1                     # the reader never sees this process's own writes (make_foreign_reader)
 
     def latest(self) -> Sample | None:
         with self._lock:
@@ -829,8 +827,6 @@ class DdsLink:
             mc = m.motor_cmd[i]
             mc.mode, mc.q, mc.dq, mc.kp, mc.kd, mc.tau = 1, float(cmd.q[i]), 0.0, float(cmd.kp[i]), float(cmd.kd[i]), 0.0
         m.crc = self._crc.Crc(m)
-        with self._lock:
-            self._own_crc.append(int(m.crc))
         t0 = time.monotonic()
         self._pub.Write(m)
         d = time.monotonic() - t0

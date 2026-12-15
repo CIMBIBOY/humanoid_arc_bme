@@ -6,12 +6,14 @@
 #
 # 0. assets/web/ three.js for the simulation UI's 3D view, pinned and checksum-verified.
 #              Fetched first: it does not need IsaacLab.
-# 1. .deps/    numpy<2 overlay + onnxruntime for the sim detector (numpy 1.26, the version the Isaac scripts were
-#              tested with); scripts/launch.sh and standup/sim/py.sh put it
-#              first on PYTHONPATH.
-# 2. assets/   local copies of the NVIDIA assets the Isaac stand-in loads (Isaac
-#              Sim 5.1 content): the G1 29-DoF tri-hand USD and the AGILE
-#              lower-body policy.
+# 1. .deps/    numpy<2 overlay + onnxruntime. IsaacLab's pinned pinocchio (Pink IK) is built
+#              against numpy 1.x and segfaults under numpy 2.x; onnxruntime 1.19.2 (the newest
+#              for numpy 1.x) runs the sim's YOLO-seg detector. scripts/launch.sh and
+#              standup/sim/py.sh put this overlay first on PYTHONPATH.
+# 2. assets/   local copies of the NVIDIA assets (Isaac Sim 5.1 content): the G1 29-DoF
+#              tri-hand USD, the AGILE lower-body policy (Isaac stand-in legs and the
+#              IsaacLab envs), and IsaacLab's pretrained G1 flat-walking checkpoint
+#              converted to the rsl-rl-lib >= 5 format.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -64,8 +66,19 @@ curl -sf "$BUCKET/?prefix=Assets/Isaac/5.1/Isaac/Robots/Unitree/G1/" \
 echo "[INFO] AGILE lower-body locomotion policy"
 fetch "IsaacLab/Policies/Agile/agile_locomotion.pt" "$ASSETS/policies/agile/agile_locomotion.pt"
 
-echo "[INFO] verifying numpy through the overlay"
+echo "[INFO] G1 flat velocity policy (IsaacLab pretrained, converted to rsl-rl-lib 5 format)"
+VEL="$ASSETS/policies/g1_velocity_flat/checkpoint.pt"
+if [[ ! -s "$VEL" ]]; then
+  RAW="$(mktemp --suffix=.pt)"
+  rm -f "$RAW"
+  fetch "IsaacLab/PretrainedCheckpoints/rsl_rl/Isaac-Velocity-Flat-G1-v0/checkpoint.pt" "$RAW"
+  "$ISAACLAB_DIR/isaaclab.sh" -p "$REPO_ROOT/scripts/locomotion/convert_rsl_rl_checkpoint.py" "$RAW" "$VEL" | tail -1
+  rm -f "$RAW"
+fi
+
+echo "[INFO] verifying numpy, onnxruntime and pinocchio/pink through the overlay"
 PYTHONPATH="$REPO_ROOT/.deps" "$ISAACLAB_DIR/isaaclab.sh" -p -c \
-  "import numpy, onnxruntime; assert numpy.__version__.startswith('1.'), numpy.__version__; print('[OK] numpy', numpy.__version__, '| onnxruntime', onnxruntime.__version__)"
+  "import numpy, onnxruntime, pinocchio, pink; assert numpy.__version__.startswith('1.'), numpy.__version__; print('[OK] numpy', numpy.__version__, '| onnxruntime', onnxruntime.__version__, '| pinocchio', pinocchio.__version__)"
 
 echo "[OK] ready:  ISAACLAB_DIR=$ISAACLAB_DIR scripts/launch.sh scripts/isaac/g1_loco_gate.py --out /tmp/loco.json   (Isaac stand-in check)"
+echo "[OK]        ISAACLAB_DIR=$ISAACLAB_DIR scripts/launch.sh scripts/run_table_tour.py --headless --laps 1   (IsaacLab pick-place table tour)"

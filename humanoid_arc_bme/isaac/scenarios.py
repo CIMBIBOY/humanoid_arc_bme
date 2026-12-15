@@ -42,7 +42,7 @@ GUARD_PROFILES = {"stock": None, "fitted": {"corridor_half_width": 0.27, "inflat
 # 5 cm of the body origin) rejects the floor otherwise (ground_not_ok). MEASURED in Isaac under the real SONIC deploy: 0.789 (sonic_gate10 stand
 # phase), 0.787-0.789 (stand after arming).
 SONIC_PELVIS_HEIGHT_M = 0.788
-WBC_PELVIS_HEIGHT_M = 0.75  # Decoupled WBC (isaac/wbc.py, height_cmd 0.74): MuJoCo 0.747 (scratch_exp/x4); Isaac value measured 2026-11
+WBC_PELVIS_HEIGHT_M = 0.75  # Decoupled WBC (isaac/wbc.py, height_cmd 0.74): MuJoCo 0.747 (scratch_exp/x4); Isaac value: see notes_wbc.md
 S1_SETTLE_S = 3.0         # S1 under SONIC: the start transient after the hold release is measured over this long, then the 10 s drift window starts
 
 
@@ -233,7 +233,7 @@ class Bench:
         self.reset_times: list[float] = []
         self.sonic_reboot_on_reset, self._resets_done, self.reboot_info = True, 0, []
         self.role = role
-        self.render_pause_at_start = False      # OFF: nav_sonic_7 with it on fell at its first 3 starts (worse than without)
+        self.render_pause_at_start = False      # OFF: nav_sonic_7 with it on fell at its first 3 starts (worse than without); see notes_sim.md
         self.start_log: list = []                                   # sim artefact guard, see reset()
         self.sim.every(0.05, self._watch)
         if role == "render":
