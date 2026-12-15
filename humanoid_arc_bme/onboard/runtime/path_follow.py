@@ -443,7 +443,7 @@ class NavSessionAdapter:
                 if now < until:
                     self._sent.append((now, BACK_V, 0.0))
                     return (BACK_V, 0.0, 0.0)
-                if now - since >= BACK_AFTER_S and getattr(self, "_backs", 0) < MAX_BACKS:
+                if now - since >= BACK_AFTER_S and getattr(self, "_backs", 0) < MAX_BACKS and str(self.goal_reason).startswith("waiting"):   # only when no route was found (not while a map-blocked replan is running)
                     self._backs = getattr(self, "_backs", 0) + 1
                     self._back_until, self._hold_since = now + BACK_S, None
                     return (BACK_V, 0.0, 0.0)
