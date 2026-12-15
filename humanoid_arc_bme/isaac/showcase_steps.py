@@ -203,14 +203,14 @@ def in_box(x: float, y: float, o: dict, grow_m: float = 0.0) -> bool:
 
 
 def pick_stand(scene: dict, target: dict, stance_m: tuple[float, float] = (0.42, 0.18), standoff_m: float = 1.3, robot_r_m: float = 0.30,
-               n: int = 24) -> dict | None:
+               n: int = 24, stand_wall_m: float = 0.55) -> dict | None:
     """Where to stop so that the executor's own docking solves the top grasp: on the open side of the object's support, looking at the object.
 
     For each bearing from the object outward (n of them) the robot's final pelvis point P (stance reach |stance| from the object, the object
     `stance_m` = (ahead, toward the arm side) of the pelvis, as pick_object.STANCE_M) and the standing point S (`standoff_m` out) must be clear
     of every fixed object (grown by the robot's radius, the support included), inside the room, and the ray from the object must leave the
     support's footprint before P. Of those the bearing with the shortest way out of the support wins (the object is near that edge), then the
-    one nearest the robot's side. Returns {"stand": (x, y), "yaw": facing the object, "dock": (x, y) of P, "bearing", "edge_m": object-to-edge}
+    one nearest the robot's side (the standing point also `stand_wall_m` from the room's walls). Returns {"stand": (x, y), "yaw": facing the object, "dock": (x, y) of P, "bearing", "edge_m": object-to-edge}
     or None."""
     by_id = {o["id"]: o for o in scene["objects"]}
     sup = by_id[target["support"]]
@@ -229,7 +229,8 @@ def pick_stand(scene: dict, target: dict, stance_m: tuple[float, float] = (0.42,
             continue
         ok = True
         for name, (px, py) in pts.items():
-            if rect is not None and not (rect[0] + robot_r_m <= px <= rect[2] - robot_r_m and rect[1] + robot_r_m <= py <= rect[3] - robot_r_m):
+            wm = stand_wall_m if name == "S" else robot_r_m              # the standing point keeps the guard's turn clearance from the walls (a turn in place is held within ~0.3 m)
+            if rect is not None and not (rect[0] + wm <= px <= rect[2] - wm and rect[1] + wm <= py <= rect[3] - wm):
                 ok = False
             ok = ok and not any(in_box(px, py, o, robot_r_m if name == "S" or o["id"] != sup["id"] else 0.12) for o in fixed)
         # the free run in between (walking in from S)

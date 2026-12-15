@@ -33,6 +33,7 @@ if [[ -z ${SCENE:-} ]]; then : "${ARC_DATA_DIR:?set SCENE (scene folder) or ARC_
 SCENE=${SCENE:-$ARC_DATA_DIR/datasets/worldgen/scenes/wg0.2.0-house-001124}
 [[ -d $SCENE ]] || { echo "e2e.sh: scene folder $SCENE not found" >&2; exit 1; }
 mkdir -p "$OUT"
+[[ -z ${HAB_SIM_AUTONOMY_YAML:-} ]] && export HAB_SIM_AUTONOMY_YAML=$(python3 "$H/make_sim_autonomy.py" "$OUT/autonomy_sim.yaml")   # SIM ONLY: the robot's autonomy + lidar overlay + sim nav evidence keys
 rm -f "$OUT/link.json"
 export HUMANOID_ARC_DDS_DOMAIN=$((80 + 2 * IDX))
 export G1_SIM_ROBOT_CONFIG=${G1_SIM_ROBOT_CONFIG:-1}

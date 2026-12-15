@@ -6,7 +6,7 @@
 #
 # 0. assets/web/ three.js for the simulation UI's 3D view, pinned and checksum-verified.
 #              Fetched first: it does not need IsaacLab.
-# 1. .deps/    numpy<2 overlay (numpy 1.26, the version the Isaac scripts were
+# 1. .deps/    numpy<2 overlay + onnxruntime for the sim detector (numpy 1.26, the version the Isaac scripts were
 #              tested with); scripts/launch.sh and standup/sim/py.sh put it
 #              first on PYTHONPATH.
 # 2. assets/   local copies of the NVIDIA assets the Isaac stand-in loads (Isaac
@@ -45,6 +45,9 @@ fi
 
 echo "[INFO] numpy<2 overlay -> .deps/"
 "$ISAACLAB_DIR/isaaclab.sh" -p -m pip install -q --target "$REPO_ROOT/.deps" --no-deps --upgrade "numpy==1.26.4"
+echo "[INFO] onnxruntime (CPU) in the overlay: the YOLO-seg detector of the Isaac sessions (sim_ui.py --yolo / e2e.sh YOLO=)"
+"$ISAACLAB_DIR/isaaclab.sh" -p -m pip install -q --target "$REPO_ROOT/.deps" --no-deps --upgrade \
+  "onnxruntime==1.19.2" "coloredlogs==15.0.1" "humanfriendly==10.0" "flatbuffers==24.3.25"   # the newest onnxruntime built for numpy 1.x
 
 fetch() {  # fetch <cdn-relative-path> <local-path>
   [[ -s "$2" ]] && return 0
@@ -63,6 +66,6 @@ fetch "IsaacLab/Policies/Agile/agile_locomotion.pt" "$ASSETS/policies/agile/agil
 
 echo "[INFO] verifying numpy through the overlay"
 PYTHONPATH="$REPO_ROOT/.deps" "$ISAACLAB_DIR/isaaclab.sh" -p -c \
-  "import numpy; assert numpy.__version__.startswith('1.'), numpy.__version__; print('[OK] numpy', numpy.__version__)"
+  "import numpy, onnxruntime; assert numpy.__version__.startswith('1.'), numpy.__version__; print('[OK] numpy', numpy.__version__, '| onnxruntime', onnxruntime.__version__)"
 
 echo "[OK] ready:  ISAACLAB_DIR=$ISAACLAB_DIR scripts/launch.sh scripts/isaac/g1_loco_gate.py --out /tmp/loco.json   (Isaac stand-in check)"
