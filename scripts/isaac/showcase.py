@@ -179,8 +179,13 @@ def nav_mission(ses: Session, goals: list[tuple[float, float]], what: str, timeo
         raise StepFailed(f"{what}: not started ({c.get('reason') or c.get('detail') or code})")
     seen = {"running": False, "replans": 0}
 
+    last = {"t": -1e9}
+
     def done():
         st = ses.api("/nav/state", timeout=2.0)[1]
+        if ses.sim_t() - last["t"] >= 2.0:                        # a console trace of the walk (pose, nav state, replans)
+            last["t"], tt = ses.sim_t(), ses.state["truth"]
+            print(f"SHOWCASE   nav t_sim {last['t']:.1f} pose ({tt['x']:.2f}, {tt['y']:.2f}, {math.degrees(tt['yaw']):.0f} deg) {st.get('state')} leg {st.get('leg')}/{st.get('legs')} replans {st.get('replans')} safety {(ses.state.get('safety') or {}).get('label')}", flush=True)
         seen["running"] |= st.get("state") == "RUNNING"
         seen["replans"] = max(seen["replans"], int(st.get("replans") or 0))
         return st if st.get("state") in ("SUCCEEDED", "FAILED", "STOPPED") else None
@@ -241,7 +246,7 @@ def face(ses: Session, tx: float, ty: float, tol_deg: float = 8.0) -> str:
     return "facing"
 
 
-def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str, lead_in_m: float = 1.0) -> str:
+def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str, lead_in_m: float = 0.8) -> str:
     """Nav missions to the standing point through a lead-in point `lead_in_m` further out (so the last leg already points at the object: the
     camera-only safety stage often fails closed on a turn in place near a desk), then a turn only when the heading is still off by > 25 deg."""
     sx, sy = stand["stand"]
@@ -287,7 +292,7 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
             raise StepFailed(f"targets {ids}: not movable clutter on a fixed support in this scene")
         spot = place_spot(scene, dst["support"])
         me.update(pick=src, from_desk=src["support"], to_desk=dst["support"], place_spot=spot)
-        me["pick_stand"] = pick_stand(scene, src)
+        me["pick_stand"] = pick_stand(scene, src, standoff_m=args.standoff_m)
         me["place_stand"] = pick_stand(scene, {**dst, "xy": spot}) if spot else None
         if not me["pick_stand"] or not me["place_stand"]:
             raise StepFailed(f"no clear standing point for the pick {src['id']} or the place at {dst['support']}")
@@ -409,6 +414,7 @@ def main() -> int:
     ap.add_argument("--url", help="http://host:port/#token=... of the page (default: SIM_UI_READY in --out/log.txt)")
     ap.add_argument("--scene", default=os.environ.get("SCENE"), help="scene folder (its scene.json names the table and the object); default env SCENE")
     ap.add_argument("--targets", nargs="+", default=["obj_019", "obj_020"], help="ids of the mugs, one per cycle (cycle k picks targets[k] and places at the desk of targets[k+1]); default: the scene's two mugs on the r0 and r1 desks")
+    ap.add_argument("--standoff-m", type=float, default=0.9, help="how far from the object the pick starts: the head camera looks down 47 deg, a small object on a desk is seen from about 1 m (it must be in view for the detector)")
     ap.add_argument("--label", default="cup", help="the object word of the sentence (COCO class of the detector)")
     ap.add_argument("--cycles", type=int, default=2)
     ap.add_argument("--only", nargs="+", help="debug: run only these steps (names without the _cN suffix), e.g. ready targets getup arm to_pick pick")
