@@ -101,6 +101,7 @@ class LiveSim:
         self.b, self.det, self.head_det = bench, detector, head_detector
         self.ses, self.sim = bench.ses, bench.sim
         self.ses.external_heartbeat = True
+        self.ses.rt.sup.hb_clock = time.monotonic          # a human's hand: the deadman runs on the wall clock, the session may run slower than real time
         if os.environ.get("HAB_FINE_LOG"):
             self.sim.every(0.05, self._fine_cb)
         self._q: queue.Queue = queue.Queue()
