@@ -339,9 +339,9 @@ def main(out: dict) -> None:
             wait(lambda: (S["st"] or {}).get("plan") is not None, 30)
         n0 = len(W["msgs"])
         t_req = sim.t
-        for _ in range(10):                             # a refusal while the last deploy is still being terminated: retry
-            rep = request("getup", confirm_clear=True)
-            if rep.get("ok") or "still runs" not in str(rep.get("error")):
+        for _ in range(10):                             # retry a refusal while the last deploy is still being terminated, and (SIM ONLY: loaded host,
+            rep = request("getup", confirm_clear=True)  # the sim can fall under the runner's 100 lowstate/s precheck, wall time) a slow-sim one
+            if rep.get("ok") or not any(m in str(rep.get("error")) for m in ("still runs", "lowstate rate")):
                 break
             wait(lambda: False, 3.0)
         c["getup_reply"] = rep
