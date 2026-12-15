@@ -43,6 +43,8 @@ import threading
 import time
 from dataclasses import dataclass
 
+from humanoid_arc_bme.isaac import scene as SC          # stdlib only at import time
+
 
 @dataclass
 class RecorderConfig:
@@ -57,6 +59,12 @@ class RecorderConfig:
     orbit_focus_tau: float = 0.5           # orbit: time constant of the critically damped follow of the pelvis (s)
     orbit_radius_tau: float = 0.5          # orbit: time constant of the critically damped radius change near walls (s)
     orbit_look_ahead_s: float = 1.5        # orbit: the radius reacts to walls this far ahead along the orbit (s)
+    orbit_min_radius: float = 0.8          # orbit: the closest the eye comes to the robot (m); below this free radius the orbit slows and stops
+    orbit_slow_band: float = 0.7           # orbit: the orbit is at full speed when the free radius ahead is min_radius + this (m), slower below
+    orbit_stall_s: float = 4.0             # orbit: stood still this long because of a wall -> turn the other way (s)
+    orbit_seek_deg_s: float = 30.0         # orbit: the swing to a clear azimuth when the current one gets blocked (deg/s)
+    orbit_lift: float = 0.5                # orbit: eye height gained per metre of radius lost to a wall (m/m)
+    orbit_max_height: float = 2.2          # orbit: the eye never goes higher (below the ceilings of the generated houses, 2.4+ m)
     distance: float = 3.0                  # chase: horizontal distance eye <-> robot (m)
     height_m: float = 2.1                  # chase: eye height above the floor (m): above head height of the standing G1
     side_deg: float = 35.0                 # chase: the eye sits this many degrees to the side of straight behind the robot
@@ -64,7 +72,7 @@ class RecorderConfig:
     follow_tau: float = 0.6                # chase: position time constant (s)
     turn_tau: float = 1.5                  # chase: azimuth time constant (s)
     min_distance: float = 1.3
-    wall_margin: float = 0.35              # the eye keeps this far from any obstacle footprint (m)
+    wall_margin: float = 0.35              # the eye keeps this far from any obstacle / blocker (m)
     hfov_deg: float = 75.0
     fixed_eye: tuple = (0.0, -4.0, 2.2)
     fixed_look: tuple = (0.0, 0.0, 0.8)
@@ -242,49 +250,79 @@ def smooth_damp(x: float, v: float, target: float, tau: float, dt: float) -> tup
 
 
 class OrbitCamera:
-    """Cinematic camera: a slow orbit round the robot. `update(dt, pos, clearance)` -> (eye, look_at), once per VIDEO frame.
+    """Cinematic camera: a slow orbit round the robot. `update(dt, pos, blockers)` -> (eye, look_at), once per VIDEO frame.
 
-    Contract: the azimuth advances at a constant `orbit_deg_s` (never follows the robot's heading); the focus (smoothed pelvis, look-at =
-    focus + look_dz) and the radius are critically damped (`smooth_damp`), so the eye path is C1: no velocity jump, a bounded second
-    difference. The eye height and the field of view are fixed. Walls: `clearance(x, y)` (distance to the nearest obstacle) is probed along
-    the eye's own orbit `orbit_look_ahead_s` ahead; the radius TARGET is the free distance there (>= min_distance), and the damped radius
-    follows it, so a wall pulls the eye in smoothly and releases it smoothly, it never snaps to another side."""
+    Contract: without `blockers` the azimuth advances at a constant `orbit_deg_s` (never follows the robot's heading) at `orbit_radius` and
+    `orbit_height`. The focus (smoothed pelvis, look-at = focus + look_dz), the radius, the height and the azimuth RATE are critically damped
+    / low-passed (`smooth_damp`), so the eye path is C1: no velocity jump, a bounded second difference.
+    `blockers`: the scene's view blockers (`isaac.scene.view_blockers`: whole walls, tall objects, as rectangles). The eye must SEE the
+    robot: along the line focus -> eye the free radius is the distance to the first blocker minus `wall_margin` (and the eye keeps
+    `wall_margin` from every blocker), so a wall between the robot and the orbit position pulls the eye in (down to `orbit_min_radius`) and
+    raises it (`orbit_lift` m per m of lost radius, up to `orbit_max_height`: it looks down over the shrunken orbit). The radius target is the
+    smallest free radius `orbit_look_ahead_s` ahead along the orbit, so the eye is in before it reaches the wall. Where no orbit position is
+    clear (the free radius ahead falls below `orbit_min_radius` + a margin) the orbit slows down to a stop at the last clear azimuth; after
+    `orbit_stall_s` standing it turns the other way; if the robot moves so that the CURRENT azimuth is blocked, the eye swings (at most
+    `orbit_seek_deg_s`) to the nearest clear one. The camera never goes through a wall to show the robot."""
 
     def __init__(self, cfg: RecorderConfig):
         self.cfg = cfg
         self.focus = None
         self.vel = [0.0, 0.0, 0.0]
         self.theta = None                       # azimuth of the eye round the focus (rad)
+        self.omega = math.radians(cfg.orbit_deg_s)     # azimuth rate (rad/s), low-passed
+        self.dir = 1.0 if cfg.orbit_deg_s >= 0 else -1.0
+        self.stalled = 0.0                      # seconds the orbit has stood still because of a wall
         self.r, self.vr = cfg.orbit_radius, 0.0
+        self.h, self.vh = cfg.orbit_height, 0.0
 
-    def _target_radius(self, dt: float, clearance) -> float:
-        c = self.cfg
-        if clearance is None:
-            return c.orbit_radius
-        w, n = math.radians(c.orbit_deg_s), 4
-        best = c.orbit_radius
-        for k in range(n + 1):                 # now ... look-ahead along the orbit
-            th = self.theta + w * c.orbit_look_ahead_s * k / n
-            d = 0.0
-            while d + 0.15 <= c.orbit_radius + 1e-9:
-                if clearance(self.focus[0] + math.cos(th) * (d + 0.15), self.focus[1] + math.sin(th) * (d + 0.15)) < c.wall_margin:
-                    break
-                d += 0.15
-            best = min(best, d)
-        return max(best, c.min_distance)
+    def free_radius(self, theta: float, blockers) -> float:
+        """Largest radius <= orbit_radius at azimuth `theta` whose eye sees the focus (no blocker on the way) and keeps wall_margin from every blocker."""
+        c, f = self.cfg, self.focus
+        r = min(c.orbit_radius, SC.ray_hit(blockers, f[0], f[1], theta, c.orbit_radius + c.wall_margin) - c.wall_margin)
+        while r > 0.0 and SC.clearance(blockers, f[0] + math.cos(theta) * r, f[1] + math.sin(theta) * r) < c.wall_margin:
+            r -= 0.05
+        return max(r, 0.0)
 
-    def update(self, dt, pos, clearance=None):
+    def _plan(self, dt: float, blockers) -> tuple[float, float]:
+        """(radius target, azimuth rate target in rad/s) for this frame."""
         c = self.cfg
-        if self.focus is None:
+        rate = math.radians(abs(c.orbit_deg_s))
+        r_ok = c.orbit_min_radius + c.orbit_slow_band
+        n = 6
+        ahead = [self.free_radius(self.theta + self.dir * rate * c.orbit_look_ahead_s * k / n, blockers) for k in range(n + 1)]
+        if ahead[0] < c.orbit_min_radius:                             # the robot (or a door) moved: this azimuth is blocked. Swing to the nearest clear one
+            for k in range(1, 13):
+                for sgn in (self.dir, -self.dir):
+                    if self.free_radius(self.theta + sgn * math.radians(15.0) * k, blockers) >= r_ok:
+                        self.dir = sgn
+                        return c.orbit_min_radius, self.dir * math.radians(c.orbit_seek_deg_s)
+            return c.orbit_min_radius, 0.0
+        r_t = max(min(ahead), c.orbit_min_radius)
+        speed = min(1.0, max(0.0, (min(ahead) - c.orbit_min_radius) / max(c.orbit_slow_band, 1e-6)))
+        self.stalled = self.stalled + dt if speed < 0.05 else 0.0
+        if self.stalled > c.orbit_stall_s:                            # nothing clear this way for a while: try the other way round
+            self.dir, self.stalled = -self.dir, 0.0
+        return r_t, self.dir * rate * speed
+
+    def update(self, dt, pos, blockers=None):
+        c = self.cfg
+        first = self.focus is None
+        if first:
             self.focus = [float(v) for v in pos]
             self.theta = math.radians(-60.0)
         else:
             for i in range(3):
                 self.focus[i], self.vel[i] = smooth_damp(self.focus[i], self.vel[i], float(pos[i]), c.orbit_focus_tau, dt)
-            self.theta += math.radians(c.orbit_deg_s) * dt
-        self.r, self.vr = smooth_damp(self.r, self.vr, self._target_radius(dt, clearance), c.orbit_radius_tau, dt)
+        r_t, w_t = (c.orbit_radius, self.dir * math.radians(abs(c.orbit_deg_s))) if blockers is None else self._plan(dt, blockers)
+        self.omega += (w_t - self.omega) * (1.0 - math.exp(-dt / max(c.orbit_radius_tau, 1e-6)))
+        self.theta += self.omega * dt
+        h_t = min(c.orbit_max_height, c.orbit_height + c.orbit_lift * max(0.0, c.orbit_radius - r_t))
+        if first:                                                     # no history: start at the first target, not inside a wall
+            self.r, self.h = r_t, h_t
+        self.r, self.vr = smooth_damp(self.r, self.vr, r_t, c.orbit_radius_tau, dt)
+        self.h, self.vh = smooth_damp(self.h, self.vh, max(h_t, c.orbit_height), c.orbit_radius_tau, dt)
         f = self.focus
-        return ((f[0] + math.cos(self.theta) * self.r, f[1] + math.sin(self.theta) * self.r, c.orbit_height), (f[0], f[1], f[2] + c.look_dz))
+        return ((f[0] + math.cos(self.theta) * self.r, f[1] + math.sin(self.theta) * self.r, self.h), (f[0], f[1], f[2] + c.look_dz))
 
 
 class ChaseCamera:
@@ -353,10 +391,11 @@ class ChaseCamera:
 
 # -------------------------------------------------------------------------------------------------------- the recorder
 class Recorder:
-    def __init__(self, path: str, cfg: RecorderConfig | None = None, status_cb=None, clearance=None):
-        """`status_cb()` -> a string or list of strings drawn top-left; `clearance(x, y)` -> distance to the nearest obstacle (chase camera)."""
+    def __init__(self, path: str, cfg: RecorderConfig | None = None, status_cb=None, clearance=None, blockers=None):
+        """`status_cb()` -> a string or list of strings drawn top-left; `clearance(x, y)` -> distance to the nearest obstacle (chase camera);
+        `blockers`: rectangles that block the view (`isaac.scene.view_blockers`; orbit camera)."""
         self.path, self.cfg = str(path), cfg or RecorderConfig()
-        self.status_cb, self.clearance = status_cb, clearance
+        self.status_cb, self.clearance, self.blockers = status_cb, clearance, blockers
         self.hold_cb = None                                  # callable() -> bool: True = do not render now (the last picture is repeated, no stall)
         self._raw = None
         self._gains, self._wb_init = (1.0, 1.0, 1.0), False
@@ -495,7 +534,7 @@ class Recorder:
         else:
             tr = self.robot.truth()
             dt = self._overdue(sim.t + self._slice) / c.fps
-            self._pose(self.cam.update(dt, tr["pos"], self.clearance) if c.camera == "orbit"
+            self._pose(self.cam.update(dt, tr["pos"], self.blockers) if c.camera == "orbit"
                        else self.cam.update(dt, tr["pos"], heading_of(tr["quat"]), self.clearance))
         self._enable(True)
         self._t_render = time.perf_counter()
@@ -640,11 +679,12 @@ class Recorder:
         return self.stats()
 
 
-def attach(sim, robot, path: str, cfg: RecorderConfig | None = None, status_cb=None, clearance=None) -> Recorder:
-    """Create a recorder and hook it into `sim` (G1Sim). `clearance`: a callable(x, y) or the scene's obstacle footprint list
-    (isaac.scene.clearance is applied to it); None = the chase camera ignores walls."""
+def attach(sim, robot, path: str, cfg: RecorderConfig | None = None, status_cb=None, clearance=None, blockers=None) -> Recorder:
+    """Create a recorder and hook it into `sim` (G1Sim). `blockers`: the scene's view blockers (`isaac.scene.view_blockers`) for the orbit camera.
+    `clearance`: a callable(x, y) or the scene's obstacle footprint list (isaac.scene.clearance is applied to it; the chase camera); a list is
+    also the orbit camera's blockers when `blockers` is not given. None = the cameras ignore walls."""
     if clearance is not None and not callable(clearance):
-        from humanoid_arc_bme.isaac.scene import clearance as _cl
         obst = clearance
-        clearance = lambda x, y: _cl(obst, x, y)           # noqa: E731
-    return Recorder(path, cfg, status_cb, clearance).attach(sim, robot)
+        blockers = obst if blockers is None else blockers
+        clearance = lambda x, y: SC.clearance(obst, x, y)           # noqa: E731
+    return Recorder(path, cfg, status_cb, clearance, blockers).attach(sim, robot)

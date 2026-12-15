@@ -46,6 +46,7 @@ sys.path.insert(0, str(ROOT))
 for _p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep)):
     sys.path.insert(0, _p)
 from humanoid_arc_bme.isaac import recorder as REC  # noqa: E402  (stdlib only at import time)
+from humanoid_arc_bme.isaac import scene as SC  # noqa: E402  (the view blockers of the video camera; stdlib only at import time)
 from humanoid_arc_bme.isaac.app import make_app  # noqa: E402
 
 REC.add_args(ap)                                      # --record OUT.mp4 (+ --record-cam/size/fps/fixed/distance)
@@ -88,7 +89,7 @@ def main() -> None:
         print("SIM_UI_GUARD footprint (floor_plane on)", flush=True)
     live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode), grasp_assist=not args.finger_grasp)
     if args.record:                                                  # third-person video on its own frame schedule of sim time (isaac/recorder.py)
-        recorder_ = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), clearance=bench.obstacles,
+        recorder_ = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), clearance=bench.obstacles, blockers=SC.view_blockers(bench.man),
                                status_cb=lambda: [f"sim_ui  {args.controller}"])
         if recorder_.cfg.panel_width:                                # the pipeline panels from the page's own LiveSim (isaac/video_panels.py): no second perception path
             from humanoid_arc_bme.isaac.video_panels import PanelSource

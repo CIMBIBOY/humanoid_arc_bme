@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from humanoid_arc_bme.isaac import recorder as R
+from humanoid_arc_bme.isaac import scene as SC
 
 
 def _rot(q, v):
@@ -154,7 +155,7 @@ def test_orbit_camera_circles_at_a_constant_rate_and_ignores_the_heading():
     eyes = [cam.update(1 / 20, (0.0, 0.0, 0.75))[0] for _ in range(400)]           # 20 s at 20 fps, robot standing
     ang = np.unwrap([math.atan2(e[1], e[0]) for e in eyes])
     assert np.degrees(np.diff(ang)) == pytest.approx(8.0 / 20, abs=1e-6)             # 0.4 deg per frame, exactly constant
-    assert all(e[2] == cfg.orbit_height for e in eyes) and math.hypot(*eyes[-1][:2]) == pytest.approx(cfg.orbit_radius, abs=1e-6)
+    assert all(e[2] == pytest.approx(cfg.orbit_height, abs=1e-6) for e in eyes) and math.hypot(*eyes[-1][:2]) == pytest.approx(cfg.orbit_radius, abs=1e-6)
     _, look = cam.update(1 / 20, (0.0, 0.0, 0.75))
     assert look == pytest.approx((0.0, 0.0, 0.75 + cfg.look_dz), abs=1e-3)
 
@@ -173,22 +174,64 @@ def test_orbit_camera_has_no_velocity_jump_when_the_robot_starts_walking_or_jump
     assert looks[-1][0] == pytest.approx(10.5, abs=0.3)                               # and it has followed
 
 
-def test_orbit_camera_wall_changes_the_radius_smoothly_never_snaps():
-    wall_x = 1.5                                                                      # a wall plane at x = 1.5 m: clearance = distance to it
-    clearance = lambda x, y: abs(wall_x - x)                                          # noqa: E731
+def _box(x0, y0, x1, y1):
+    """An axis-aligned blocker rectangle (cx, cy, hx, hy, yaw) from its corners."""
+    return ((x0 + x1) / 2, (y0 + y1) / 2, abs(x1 - x0) / 2, abs(y1 - y0) / 2, 0.0)
+
+
+def _room(w=3.0, d=3.0, t=0.12):
+    """Four walls of a closed room [0, w] x [0, d] (outer faces at the lines)."""
+    return [_box(-t, -t, w + t, 0), _box(-t, d, w + t, d + t), _box(-t, 0, 0, d), _box(w, 0, w + t, d)]
+
+
+def _run(cam, blockers, pos, seconds=60.0, fps=20):
+    eyes, looks = [], []
+    for _ in range(int(seconds * fps)):
+        e, l = cam.update(1 / fps, pos, blockers)
+        eyes.append(e), looks.append(l)
+    return eyes, looks
+
+
+def test_orbit_camera_wall_between_robot_and_camera_pulls_the_eye_in_below_the_wall_distance():
+    wall = [_box(1.2, -5.0, 1.3, 5.0)]                                                # a wall 1.2 m from the robot at the origin, nothing else
     cfg = R.RecorderConfig()
     cam = R.OrbitCamera(cfg)
-    radii, eyes = [], []
-    for _ in range(1200):                                                             # 60 s: several full orbits past the wall
-        eye, look = cam.update(1 / 20, (0.0, 0.0, 0.75), clearance)
-        radii.append(math.hypot(eye[0] - look[0], eye[1] - look[1]))
-        eyes.append(eye)
-        assert eye[0] < wall_x - 0.05 or radii[-1] > 0 and eye[0] <= wall_x + 0.4     # the eye never goes far through the wall
-    assert min(radii) < cfg.orbit_radius - 0.5 and max(radii) == pytest.approx(cfg.orbit_radius, abs=0.05)   # it did pull in, and out again
-    assert min(radii) >= cfg.min_distance - 0.05
-    assert _second_diff_max(radii) < 0.01                                             # no snap
+    eyes, looks = _run(cam, wall, (0.0, 0.0, 0.75))
+    radii = [math.hypot(e[0] - l[0], e[1] - l[1]) for e, l in zip(eyes, looks)]
+    assert all(e[0] < 1.2 - cfg.wall_margin + 0.05 for e in eyes[40:])               # never at or beyond the wall's near face
+    assert min(radii) >= cfg.orbit_min_radius - 0.05 and max(radii) == pytest.approx(cfg.orbit_radius, abs=0.1)   # in on the wall side, out again on the free side
+    assert max(e[2] for e in eyes) > cfg.orbit_height + 0.2                           # and higher where it is pulled in
+    assert _second_diff_max(radii) < 0.02 and _second_diff_max([e[2] for e in eyes]) < 0.02      # no snap (a jump of 0.5 m would show as ~0.5)
     for ax in range(2):
         assert _second_diff_max([e[ax] for e in eyes]) < 0.02
+
+
+def test_orbit_camera_stays_inside_a_small_room_always_sees_the_robot_and_never_snaps():
+    blockers = _room()                                                                # 3 m x 3 m, the robot 0.6 m from the west wall
+    cam = R.OrbitCamera(R.RecorderConfig())
+    pos = (0.6, 1.5, 0.75)
+    eyes, looks = _run(cam, blockers, pos, seconds=90.0)
+    for e, l in zip(eyes[40:], looks[40:]):
+        assert 0.0 < e[0] < 3.0 and 0.0 < e[1] < 3.0                                  # the eye is inside the room
+        assert SC.ray_hit(blockers, l[0], l[1], math.atan2(e[1] - l[1], e[0] - l[0]), 10.0) > math.hypot(e[0] - l[0], e[1] - l[1])   # nothing between it and the robot
+    for ax in range(3):
+        assert _second_diff_max([e[ax] for e in eyes]) < 0.03
+
+
+def test_orbit_camera_stops_at_the_last_clear_azimuth_when_the_way_round_is_blocked_and_resumes_the_other_way():
+    cfg = R.RecorderConfig(orbit_stall_s=3.0)
+    cam = R.OrbitCamera(cfg)
+    wall = [_box(0.9, -5.0, 1.0, 5.0)]                                                # 0.9 m east of the robot: the free radius there is 0.55 m < min radius
+    eyes, looks = _run(cam, wall, (0.0, 0.0, 0.75), seconds=60.0)
+    ang = np.unwrap([math.atan2(e[1] - l[1], e[0] - l[0]) for e, l in zip(eyes, looks)])
+    assert np.degrees(np.ptp(ang)) > 150.0 and abs(np.degrees(ang[-1])) < 400.0       # it kept going (turned back) instead of freezing for good
+    assert all(e[0] < 0.9 for e in eyes)                                              # and never crossed the wall
+
+
+def test_orbit_camera_with_no_blockers_keeps_the_free_orbit():
+    cam = R.OrbitCamera(R.RecorderConfig())
+    eyes, _ = _run(cam, [], (0.0, 0.0, 0.75), seconds=30.0)
+    assert all(math.hypot(e[0], e[1]) == pytest.approx(3.0, abs=1e-6) and e[2] == pytest.approx(1.6, abs=1e-6) for e in eyes)
 
 
 def test_smooth_damp_converges_without_overshoot_and_keeps_velocity_continuous():
@@ -220,3 +263,16 @@ def test_schedule_at_the_slice_rate_gives_one_frame_per_render_and_no_repeats():
         assert rec._overdue(t) == 1
         rec._put(b"x", rec._overdue(t))
     assert rec.n == 40
+
+
+def test_scene_ray_hit_and_view_blockers():
+    man = {"structure": {"walls": [{"id": "w", "a": [0.0, 0.0], "b": [4.0, 0.0], "thickness": 0.1}],
+                         "openings": [{"wall": "w", "kind": "door", "offset": 2.0, "width": 1.0}]},
+           "objects": [{"class": "cabinet", "aabb": [[-0.3, -0.2, 0.0], [0.3, 0.2, 1.8]], "pose": [1.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0]},
+                       {"class": "table", "aabb": [[-0.3, -0.2, 0.0], [0.3, 0.2, 0.7]], "pose": [3.0, 2.0, 0.0, 1.0, 0.0, 0.0, 0.0]}]}
+    assert len(SC.wall_rects(man)) == 2 and len(SC.wall_rects(man, open_doors=False)) == 1        # the floor sees the door gap, the camera does not
+    assert len(SC.view_blockers(man)) == 2                                                          # the whole wall + the tall cabinet, not the table
+    assert SC.ray_hit(SC.view_blockers(man), 2.0, 1.0, -math.pi / 2, 10.0) == pytest.approx(0.95, abs=1e-6)   # through the door gap: the wall is still there
+    assert SC.ray_hit(SC.view_blockers(man), 2.0, 1.0, math.pi / 2, 10.0) == 10.0                  # nothing north of it
+    assert SC.ray_hit([(0.0, 0.0, 1.0, 1.0, 0.0)], 0.0, 0.0, 0.0, 5.0) == 5.0                      # a rectangle holding the start is ignored
+    assert SC.ray_hit([(2.0, 0.0, 0.5, 0.5, math.pi / 4)], 0.0, 0.0, 0.0, 5.0) == pytest.approx(2.0 - 0.5 * math.sqrt(2), abs=1e-6)   # rotated box

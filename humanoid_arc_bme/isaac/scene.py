@@ -47,32 +47,51 @@ def spawn_pose(man: dict, spawn_id: str | None = None) -> tuple[float, float, fl
 
 
 # ------------------------------------------------------------------ plan-view geometry from the manifest (scoring and test set-up)
-def obstacles_2d(man: dict) -> list[tuple]:
-    """Floor-blocking obstacles as oriented rectangles (cx, cy, half_x, half_y, yaw): wall pieces (door openings left out, windows
-    kept) and every object that stands on the floor. Clutter on furniture and doors (they swing) are not included."""
+def wall_rects(man: dict, open_doors: bool = True) -> list[tuple]:
+    """The structure's wall pieces as oriented rectangles (cx, cy, half_x, half_y, yaw). With `open_doors` the door openings are left out
+    (the robot's view of what blocks the floor); without, every wall is whole (a closed room: what blocks the VIEW)."""
     import math
 
     out = []
     for w in man["structure"]["walls"]:
         (ax, ay), (bx, by) = w["a"], w["b"]
         length, yaw = math.dist(w["a"], w["b"]), math.atan2(by - ay, bx - ax)
-        cuts = sorted((o["offset"] - o["width"] / 2, o["offset"] + o["width"] / 2) for o in man["structure"]["openings"] if o["wall"] == w["id"] and o["kind"] == "door")
+        cuts = sorted((o["offset"] - o["width"] / 2, o["offset"] + o["width"] / 2) for o in man["structure"]["openings"]
+                      if open_doors and o["wall"] == w["id"] and o["kind"] == "door")
         s0 = 0.0
         for c0, c1 in cuts + [(length, length)]:
             if c0 - s0 > 1e-3:
                 m = (s0 + c0) / 2
                 out.append((ax + math.cos(yaw) * m, ay + math.sin(yaw) * m, (c0 - s0) / 2, w["thickness"] / 2, yaw))
             s0 = c1
+    return out
+
+
+def obstacles_2d(man: dict, open_doors: bool = True, min_top: float = 0.0) -> list[tuple]:
+    """Floor-blocking obstacles as oriented rectangles (cx, cy, half_x, half_y, yaw): wall pieces (door openings left out, windows
+    kept; `open_doors` False: whole) and every object that stands on the floor and reaches at least `min_top` m high. Clutter on
+    furniture and doors (they swing) are not included."""
+    import math
+
+    out = wall_rects(man, open_doors)
     for o in man["objects"]:
         if o.get("support") or o["class"] in ("door", "window"):
             continue
-        (x0, y0, _), (x1, y1, _) = o["aabb"]
+        (x0, y0, _), (x1, y1, z1) = o["aabb"]
+        if o["pose"][2] + z1 < min_top:
+            continue
         qw, qz = o["pose"][3], o["pose"][6]
         yaw = 2.0 * math.atan2(qz, qw)
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         out.append((o["pose"][0] + math.cos(yaw) * cx - math.sin(yaw) * cy, o["pose"][1] + math.sin(yaw) * cx + math.cos(yaw) * cy,
                     (x1 - x0) / 2, (y1 - y0) / 2, yaw))                # aabb_rest is already scaled by the physicalizer
     return out
+
+
+def view_blockers(man: dict, min_top: float = 1.5) -> list[tuple]:
+    """What blocks a camera's VIEW at head height, as rectangles: every wall whole (doors closed: the camera stays in the robot's room) and the
+    objects that stand at least `min_top` m high (wardrobes; a table is below the camera and does not block)."""
+    return obstacles_2d(man, open_doors=False, min_top=min_top)
 
 
 def clearance(obstacles: list[tuple], x: float, y: float) -> float:
@@ -95,3 +114,29 @@ def free_run(obstacles: list[tuple], x: float, y: float, yaw: float, radius: flo
     while d < max_m and clearance(obstacles, x + math.cos(yaw) * d, y + math.sin(yaw) * d) > radius:
         d += step
     return d
+
+
+def ray_hit(obstacles: list[tuple], x: float, y: float, yaw: float, max_m: float = 10.0) -> float:
+    """Distance from (x, y) along `yaw` to the first obstacle rectangle, `max_m` if none is hit within it. A rectangle that contains the
+    start point is ignored (the ray starts inside it: the caller is standing in it, e.g. a door frame)."""
+    import math
+
+    dx, dy = math.cos(yaw), math.sin(yaw)
+    best = max_m
+    for cx, cy, hx, hy, ry in obstacles:
+        c, s = math.cos(-ry), math.sin(-ry)
+        ox, oy = c * (x - cx) - s * (y - cy), s * (x - cx) + c * (y - cy)           # the ray in the rectangle's frame
+        ux, uy = c * dx - s * dy, s * dx + c * dy
+        if abs(ox) <= hx and abs(oy) <= hy:
+            continue
+        t0, t1 = 0.0, best
+        for o, u, h in ((ox, ux, hx), (oy, uy, hy)):                                 # slab method
+            if abs(u) < 1e-12:
+                if abs(o) > h:
+                    t1 = -1.0
+                continue
+            a, b = (-h - o) / u, (h - o) / u
+            t0, t1 = max(t0, min(a, b)), min(t1, max(a, b))
+        if t0 <= t1:
+            best = min(best, t0)
+    return best
