@@ -5,7 +5,7 @@ contact reports), rt/lowstate at 200 Hz on a private loopback DDS domain, and th
 The supervisor is a separate process (`python -m humanoid_arc_bme.behaviour run --sim-loopback`): it spawns the real patched SONIC deploy
 behind its gates, runs the get-up plan, the hand-over, the fall guard and the reflex; nothing of it runs in here.
 The harness plays the operator (getup with confirm_clear on the control socket), the runtime (slow walk messages to the gateway input,
-the `grab` sub-mode) and the world (a push = a horizontal velocity step of the root, with a ladder if the robot stays up).
+the `grab` sub-mode) and the world (a push = a horizontal velocity step of the root in --push-dir, with a ladder if the robot stays up).
 
 Cycle k: robot lying -> operator getup -> GETUP -> HANDOVER -> SONIC (stand 3 s, walk ~1 m, idle, sub-mode grab) -> push -> FALL_REFLEX
 -> SETTLE; then one more get-up at the end. SIM-ONLY: a robot that lands on its side (no plan) is turned onto its back in place
@@ -14,7 +14,7 @@ Cycle k: robot lying -> operator getup -> GETUP -> HANDOVER -> SONIC (stand 3 s,
 Per cycle, from a DDS tap on rt/lowcmd (writer = publication handle; the first writer is the supervisor, every other handle a SONIC
 deploy) and from simulator truth: stood, pitch-gyro peak in the 3 s after SONIC's first command, guard latency (fall onset = last
 instant with tilt < 12 deg before the pelvis drops below 0.5 m, to the supervisor's first command after SONIC), the silent gap at the
-fire (SONIC's last command to the guard's first), landed pose, hand-floor contacts during the reflex, writer switches (a clean cycle
+fire (SONIC's last command to the guard's first), landed pose, hand-floor and head-floor contacts and the head's lowest point during the reflex, writer switches (a clean cycle
 has 2: supervisor -> SONIC, SONIC -> supervisor; more = two writers interleaved).
 
 Run: standup/sim/run_instance.sh NAME IDX SEED CYCLES (sup_chain.py is its default script; env in py.sh and run_instance.sh)
@@ -49,7 +49,9 @@ ap.add_argument("--cycles", type=int, default=2, help="full cycles (get-up .. fa
 ap.add_argument("--zmq-out-port0", type=int, default=5900, help="port base: deploy output, control, gateway input, SONIC input")
 ap.add_argument("--deploy-dir", default=os.environ.get("DEPLOY", ""))
 ap.add_argument("--deploy-ld", default=os.environ.get("LDP", ""))
-ap.add_argument("--push-ladder", type=float, nargs="+", default=[1.4, 1.7, 2.0, 2.4], help="m/s velocity steps, against the heading")
+ap.add_argument("--push-ladder", type=float, nargs="+", default=[1.4, 1.7, 2.0, 2.4], help="m/s velocity steps (direction: --push-dir)")
+ap.add_argument("--push-dir", choices=("backward", "forward", "left", "right"), default="backward",
+                help="push direction in the robot's heading frame (the robot falls that way): backward -> supine, forward -> prone")
 ap.add_argument("--walk-s", type=float, default=3.0)
 ap.add_argument("--walk-speed", type=float, default=0.35)
 ap.add_argument("--getup-timeout", type=float, default=420.0, help="wall s from the getup request to SONIC (includes the deploy load)")
@@ -131,7 +133,7 @@ def main(out: dict) -> None:
     # ------------------------------------------------------------ contacts (hands vs floor), the rt/lowcmd tap, truth
     bn = list(art.body_names)
     HAND = {n for n in bn if "hand" in n or "wrist" in n}
-    cont = {"on": False, "n": 0, "pairs": {}}
+    cont = {"on": False, "n": 0, "pairs": {}, "head": 0}
     from omni.physx import get_physx_simulation_interface
     from pxr import PhysicsSchemaTools
 
@@ -142,18 +144,43 @@ def main(out: dict) -> None:
             if h.type.name.endswith("LOST"):
                 continue
             a0, a1 = str(PhysicsSchemaTools.intToSdfPath(h.actor0)), str(PhysicsSchemaTools.intToSdfPath(h.actor1))
-            for a, b in ((a0, a1), (a1, a0)):
-                if a.startswith(robot.prim_path) and a.split("/")[-1] in HAND and "/floors/" in b.lower():
+            c0, c1 = str(PhysicsSchemaTools.intToSdfPath(h.collider0)), str(PhysicsSchemaTools.intToSdfPath(h.collider1))
+            for a, b, col in ((a0, a1, c0), (a1, a0, c1)):
+                if not (a.startswith(robot.prim_path) and "/floors/" in b.lower()):
+                    continue
+                if a.split("/")[-1] in HAND:
                     cont["n"] += 1
                     k = a.split("/")[-1]
                     cont["pairs"][k] = cont["pairs"].get(k, 0) + 1
+                if "head_link" in col:                  # the head shell is part of the torso body: told apart by its collider
+                    cont["head"] += 1
     _csub = get_physx_simulation_interface().subscribe_contact_report_events(on_contact)  # noqa: F841 (kept alive)
 
     from cyclonedds.qos import Policy, Qos
     from cyclonedds.sub import DataReader
     tap = DataReader(bench.link._dp, bench.link._topics["rt/lowcmd"], qos=Qos(Policy.History.KeepLast(512)))
     W = {"sup": None, "last": None, "msgs": []}        # msgs: (sim t, 'sup'|'sonic', handle)
-    TR: list = []                                       # (sim t, z, tilt, gyro_y)
+    TR: list = []                                       # (sim t, pelvis z, tilt, gyro_y, head z min)
+    # the head: its shell mesh points in the torso_link frame (fixed joint), so its lowest point follows from the torso pose alone
+    from pxr import Usd, UsdGeom
+    xc = UsdGeom.XformCache(0)
+    torso_m = xc.GetLocalToWorldTransform(stage.GetPrimAtPath(f"{robot.prim_path}/torso_link"))
+    head_pts = []
+    for d in Usd.PrimRange(stage.GetPrimAtPath(f"{robot.prim_path}/torso_link/visuals/head_link"), Usd.TraverseInstanceProxies()):
+        if d.GetTypeName() == "Mesh" and d.GetAttribute("points").Get() is not None:
+            m = xc.GetLocalToWorldTransform(d) * torso_m.GetInverse()           # row-vector convention: p_torso = p_mesh * m
+            P_ = np.asarray(d.GetAttribute("points").Get(), float)
+            head_pts.append((np.c_[P_, np.ones(len(P_))] @ np.asarray(m))[:, :3])
+    head_pts = np.concatenate(head_pts)[::max(1, sum(len(x) for x in head_pts) // 20000)]
+    i_torso = bn.index("torso_link")
+
+    def head_min_z() -> float:
+        T = np.asarray(art._physics_view.get_link_transforms())[0][i_torso]       # x y z qx qy qz qw
+        qx, qy, qz, qw = T[3:7]
+        R = np.array([[1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)],
+                      [2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)],
+                      [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)]])
+        return float(T[2] + (head_pts @ R[2]).min())
     push = {"dv": None, "t": None}
 
     def phys_cb(_s):
@@ -173,7 +200,7 @@ def main(out: dict) -> None:
     def truth_cb(_s):
         t = robot.truth()
         g = 0.0 if sim.state is None else float(sim.state.gyro[1])
-        TR.append((sim.t, t["pos"][2], t["tilt_deg"], g))
+        TR.append((sim.t, t["pos"][2], t["tilt_deg"], g, head_min_z()))
     sim.every(0.02, truth_cb)
 
     # ------------------------------------------------------------ spawn lying on the back
@@ -349,8 +376,9 @@ def main(out: dict) -> None:
         n1 = len(W["msgs"])
         for dv in args.push_ladder:
             hd = robot.truth()["yaw"]
-            push["dv"] = -dv * np.array([math.cos(hd), math.sin(hd), 0.0])       # against the heading: the robot falls backwards
-            cont.update(n=0, pairs={})
+            fwd = np.array([math.cos(hd), math.sin(hd), 0.0])
+            push["dv"] = dv * {"backward": -fwd, "forward": fwd, "left": np.array([-fwd[1], fwd[0], 0.0]), "right": np.array([fwd[1], -fwd[0], 0.0])}[args.push_dir]
+            cont.update(n=0, pairs={}, head=0)
             sim.advance(0.04)
             c["push_dv"], c["push_t"] = dv, push["t"]
             if wait(lambda: state() not in ("SONIC",), 3.0):
@@ -362,6 +390,8 @@ def main(out: dict) -> None:
         st = S["st"]
         c["landed_pose"], c["next_plan"], c["state_end"] = st["pose"], st["plan"], st["state"]
         c["hand_floor_contacts"], c["hand_floor_pairs"] = cont["n"], dict(cont["pairs"])
+        c["head_floor_contacts"] = cont["head"]
+        c["head_min_z"] = round(min(x[4] for x in TR if x[0] >= c["push_t"]), 3)        # lowest point of the head shell from the push on
         msgs = W["msgs"][n1:]
         t_g = next((t for t, w, _ in msgs if w == "sup"), None)
         if t_g is not None:
@@ -383,7 +413,7 @@ def main(out: dict) -> None:
         c["sonic_handles"] = len({hh for _, w, hh in allm if w == "sonic"})
         c["events"] = st.get("events")
         print("[sup_chain] CYCLE", json.dumps({kk: c.get(kk) for kk in ("k", "stood", "swap_pitch_gyro_peak", "guard_latency_s", "fire_gap_s", "landed_pose",
-                                                                       "hand_floor_contacts", "writer_switches", "sonic_msgs_after_guard", "notes")}), flush=True)
+                                                                       "hand_floor_contacts", "head_floor_contacts", "head_min_z", "writer_switches", "sonic_msgs_after_guard", "notes")}), flush=True)
         Path(args.out).write_text(json.dumps(out, default=str))
         wait(lambda: state() in ("SETTLE", "LYING"), 10)
     out["wall_s"] = round(time.time() - t_wall0, 1)
