@@ -167,6 +167,9 @@ class RobotSession:
         if not lidar:
             cfg["lidar"]["enabled"] = False                            # else build_autonomy falls back to the robot's ROS LivoxSource
             cfg.setdefault("runner", {})["camera_obstacles"] = True    # a rig without lidar is camera-only: the camera is then the obstacle sensor (the runner refuses to build with neither)
+        print(f"[session] SAFETY obstacle sensors: {'lidar + camera' if lidar else 'camera only (this rig has no lidar)'}; operator runtime config: "
+              f"{'config/robot_runtime.yaml (as the robot)' if os.environ.get('G1_SIM_ROBOT_CONFIG') == '1' else 'sim defaults (G1_SIM_ROBOT_CONFIG=1: robot_runtime.yaml)'}; "
+              f"limits: {os.environ.get('G1_SIM_LIMITS') or DEFAULT_LIMITS}", flush=True)
         if behaviour_endpoint:                                          # the behaviour supervisor runs: the stack reports grab / walk to it (autonomy config `behaviour`)
             cfg["behaviour"] = {"endpoint": behaviour_endpoint}
         self.cfg = cfg
