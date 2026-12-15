@@ -211,10 +211,10 @@ class RemoteG1Sim(G1Sim):
     """G1Sim whose robot is driven by the physics process: every physics step the robot is posed from the newest state. Nothing is simulated for
     the robot here; the sensors, the stack and the UI see it where the physics process has it. Simulated time runs on this process's own clock
     (wall-paced when `realtime`, `G1Sim._pace`); the stack's state goes stale (None) when the physics process stops sending.
-    The shown robot is the physics process's state INTERPOLATED to this process's own simulation time (`pose_interp.SampleBuffer`, `delay_s` behind
-    the newest sample; 0 = the newest sample as it is): the motion in a recorded video is then continuous whatever the sample phase or a render stall."""
+    The shown robot is the NEWEST physics sample (`pose_interp.SampleBuffer`, `delay_s` 0): a slow render process drops frames, it never plays old ones
+    (a stack walking on a stale pose overshoots); smooth video comes from replaying the logged physics states offline."""
 
-    def __init__(self, world, robot, remote: RemoteDeploy, rig=None, physics_hz=None, control_hz=None, realtime: bool = False, delay_s: float = 0.04):
+    def __init__(self, world, robot, remote: RemoteDeploy, rig=None, physics_hz=None, control_hz=None, realtime: bool = False, delay_s: float = 0.0):
         kw = {k: v for k, v in (("physics_hz", physics_hz), ("control_hz", control_hz)) if v is not None}
         super().__init__(world, robot, link=LoopbackLink(), controller=None, rig=rig, realtime=realtime, **kw)
         self.remote = remote
