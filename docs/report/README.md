@@ -2,10 +2,6 @@
 
 Main file: `report.tex`. Chapters in `chapters/`, figures in `figures/`, bibliography in `references.bib`.
 
-**Frozen (2026-12):** the report describes the tree of the semester. Paths it cites to scripts, notes and demos that were
-removed in the 2026-12 cleanup (`docs/project_notes/`, `results.md`, the IsaacLab demos, the Isaac experiment scripts) are in the
-git history, not in the current tree.
-
 ## Build
 
 ```
@@ -26,7 +22,7 @@ Bibliography style: `unsrtnat` (comes with natbib). No other styles or fonts nee
 ## Figures
 
 PDF plots in `figures/` are made by `figures/make_figures.py` (matplotlib) from numbers copied from
-`docs/click_to_go_experiments.md` and two files now in the git history only; PNG previews sit
+`docs/click_to_go_experiments.md`, `results.md` and `docs/project_notes/notes_sim.md`; PNG previews sit
 next to them (not used by LaTeX). Architecture, data-flow and timeline diagrams are TikZ inside the chapters.
 
 ## What the authors must still do

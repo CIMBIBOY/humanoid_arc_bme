@@ -136,7 +136,7 @@ def test_sim_case_old_vs_smooth():
 def test_three_leg_polyline_no_intermediate_stop_and_corner_rounded():
     """Written for the 0.61 rad diagonal. Since the user decision of 2026-11-30 (commit c360536: path_diag_max_rad 0.61 -> 0.2, forward + yaw only)
     the robot swings 0.35-0.36 m wide at the 90 degree corner, which this test's constant-length mock planner turns into an off-path replan
-    ("no progress"). The test therefore sets the diagonal it was designed for explicitly (as the three closed-loop avoidance tests did)."""
+    ("no progress"). The test therefore sets the diagonal it was designed for explicitly (as the three closed-loop avoidance tests did, handoff.md)."""
     pl, svc = run(True, THREE, THREE[0], 0.0, cfg=ExecutorConfig(min_walk_mps=0.3, path_diag_max_rad=0.61, path_diag_wide_rad=0.61))
     m = metrics(pl, THREE)
     print("three-leg", {a: (round(b, 2) if isinstance(b, float) else b) for a, b in m.items()})

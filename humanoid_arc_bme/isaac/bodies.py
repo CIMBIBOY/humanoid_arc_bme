@@ -34,7 +34,7 @@ class TensorBody:
             orientation = self.get_world_pose()[1]
         pos, quat = np.asarray(position, float)[None], np.asarray(orientation, float)[None]
         self.rp.set_world_poses(pos, quat)
-        if self._kin:      # a kinematic body's set_world_poses is undone at the next step (measured in Isaac): it follows kinematic targets
+        if self._kin:      # a kinematic body's set_world_poses is undone at the next step (measured, scripts/isaac/kin_table_test.py): it follows kinematic targets
             tg = np.concatenate([pos, quat[:, 1:], quat[:, :1]], axis=1).astype(np.float32)        # (x y z, qx qy qz qw)
             self.rp._physics_view.set_kinematic_targets(tg, np.array([0], dtype=np.int32))
 
