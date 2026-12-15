@@ -1,0 +1,157 @@
+"""The showcase take's step sequencer and the SIM-ONLY push trigger (no Isaac, no HTTP)."""
+from __future__ import annotations
+
+import json
+import math
+
+import pytest
+
+from humanoid_arc_bme.isaac import sim_push as SP
+from humanoid_arc_bme.isaac.showcase_steps import Step, StatusFile, StepFailed, StepTimeout, run_steps, wait_until
+
+
+class Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.t += s
+
+
+def test_wait_until_returns_value_and_times_out():
+    c = Clock()
+    n = {"i": 0}
+
+    def pred():
+        n["i"] += 1
+        return "up" if n["i"] == 4 else None
+    assert wait_until(pred, 10, "x", poll_s=1, clock=c, sleep=c.sleep) == "up"
+    with pytest.raises(StepTimeout, match="not within 3 s"):
+        wait_until(lambda: None, 3, "state", poll_s=1, clock=c, sleep=c.sleep)
+
+
+def test_wait_until_fail_if_ends_at_once():
+    c = Clock()
+    with pytest.raises(StepFailed, match="fault") as ei:
+        wait_until(lambda: None, 100, "walk", poll_s=1, clock=c, sleep=c.sleep, fail_if=lambda: "fault" if c.t >= 2 else None)
+    assert not isinstance(ei.value, StepTimeout) and c.t == 2
+
+
+def ok(_ctx):
+    return "fine"
+
+
+def boom(_ctx):
+    raise StepFailed("no")
+
+
+def timeout(_ctx):
+    raise StepTimeout("late")
+
+
+def bug(_ctx):
+    raise KeyError("k")
+
+
+def test_run_steps_logs_results_and_continues(tmp_path):
+    c, lines = Clock(), []
+    st = StatusFile(tmp_path / "s" / "status.json")
+    steps = [Step("a", "A", ok), Step("b", "B", boom), Step("c", "C", timeout), Step("d", "D", bug), Step("e", "E", ok)]
+    tl = run_steps(steps, None, c, st, log=lines.append, wall=c)
+    assert [e["result"] for e in tl.entries] == ["ok", "failed", "timeout", "failed", "ok"]
+    assert tl.entries[3]["detail"].startswith("KeyError")
+    assert tl.ok("a") and not tl.ok("b")
+    last = json.loads((tmp_path / "s" / "status.json").read_text())
+    assert last["state"] == "done" and last["of"] == 5
+    assert (tmp_path / "s" / "status.json.txt").read_text() == "[5/5] Take finished (done)"
+    assert any("SHOWCASE 2/5 b failed" in ln for ln in lines)
+
+
+def test_abort_skips_the_rest(tmp_path):
+    seen = []
+    steps = [Step("a", "A", lambda _c: seen.append("a")), Step("b", "B", boom, on_fail="abort"), Step("c", "C", lambda _c: seen.append("c"))]
+    tl = run_steps(steps, None, Clock(), log=lambda *_: None)
+    assert seen == ["a"] and [e["result"] for e in tl.entries] == ["ok", "failed", "skipped"]
+    assert tl.entries[2]["detail"] == "after b failed"
+
+
+def test_status_text_while_running(tmp_path):
+    p = tmp_path / "st.json"
+    seen = []
+    steps = [Step("a", "Doing A", lambda _c: seen.append(json.loads(p.read_text())))]
+    run_steps(steps, None, Clock(), StatusFile(p), log=lambda *_: None)
+    assert seen[0]["state"] == "running" and seen[0]["text"] == "Doing A" and p.with_name("st.json.txt").exists()
+
+
+def test_bad_on_fail():
+    with pytest.raises(ValueError):
+        Step("a", "A", ok, on_fail="retry")
+
+
+# ----------------------------------------------------------------------------------------------------------- the SIM-ONLY push
+def test_push_vector_directions():
+    for yaw in (0.0, math.pi / 2, 2.0):
+        fx, fy = math.cos(yaw), math.sin(yaw)
+        assert SP.push_vector(yaw, "forward", 2.0) == pytest.approx((2 * fx, 2 * fy, 0.0))
+        assert SP.push_vector(yaw, "backward", 2.0) == pytest.approx((-2 * fx, -2 * fy, 0.0))
+        assert SP.push_vector(yaw, "left", 1.0) == pytest.approx((-fy, fx, 0.0))
+        assert SP.push_vector(yaw, "right", 1.0) == pytest.approx((fy, -fx, 0.0))
+    with pytest.raises(ValueError):
+        SP.push_vector(0.0, "up", 1.0)
+
+
+def test_push_file_roundtrip_and_refusals(tmp_path):
+    f = tmp_path / "push.json"
+    pf = SP.PushFile(f)
+    assert pf.take() is None
+    SP.drop_push(f, "backward", 2.4)
+    assert pf.take() == {"dir": "backward", "speed": 2.4} and not f.exists() and pf.take() is None
+    SP.drop_push(f, "up", 1.0)
+    assert "error" in pf.take()
+    SP.drop_push(f, "left", 9.0)
+    assert "error" in pf.take()
+    f.write_text("{}")
+    assert "error" in pf.take()
+    f.write_text("not json")
+    assert "error" in pf.take() and not f.exists()
+
+
+# ----------------------------------------------------------------------------------------------------------- scene goals
+SCENE = {"rooms": [{"id": "r0", "rect": [0, 0, 6, 4]}, {"id": "r1", "rect": [6, 0, 9, 4]}],
+         "objects": [{"id": "t0", "class": "desk", "mobility": "fixed"}, {"id": "t1", "class": "desk", "mobility": "fixed"},
+                     {"id": "c0", "class": "clutter", "mobility": "movable", "role": "can", "support": "t0", "room": "r0", "pose": [1.0, 2.0, 0.6]},
+                     {"id": "c1", "class": "clutter", "mobility": "movable", "role": "book", "support": "t1", "room": "r1", "pose": [8.0, 1.0, 0.6]},
+                     {"id": "c2", "class": "clutter", "mobility": "movable", "role": "cup", "support": None, "room": "r1", "pose": [7.0, 1.0, 0.0]},
+                     {"id": "chair", "class": "chair", "mobility": "movable", "support": "t1", "room": "r1", "pose": [7.0, 2.0, 0.0]}]}
+
+
+def test_pick_target_prefers_another_room():
+    from humanoid_arc_bme.isaac.showcase_steps import pick_target, room_of
+    assert room_of(SCENE["rooms"], 4.0, 3.0) == "r0" and room_of(SCENE["rooms"], 20, 20) is None
+    t = pick_target(SCENE, (4.0, 3.0))
+    assert t["id"] == "c1" and t["role"] == "book" and not t["same_room"] and t["support"] == "t1"
+    assert pick_target(SCENE, (8.0, 3.0))["id"] == "c0"                   # robot in r1: the other room is r0
+    assert pick_target({"rooms": [], "objects": []}, (0, 0)) is None
+
+
+def test_ring_goals_start_with_the_robot_side_and_the_sentences_parse():
+    from humanoid_arc_bme.isaac.showcase_steps import ring_goals
+    from humanoid_arc_bme.onboard.command.grammar import LocalGrammarParser
+    parse = LocalGrammarParser().parse
+    from humanoid_arc_bme.onboard.command.types import Move, Pick, Place
+    g = ring_goals((0.0, 0.0), (5.0, 0.0))
+    assert len(g) == 48 and g[0] == pytest.approx((1.0, 0.0)) and all(math.hypot(*p) in (pytest.approx(1.0), pytest.approx(1.2), pytest.approx(0.85)) for p in g)
+    assert isinstance(parse("go forward 1 meter"), Move) and isinstance(parse("pick up the can"), Pick) and isinstance(parse("place it on the front"), Place)
+
+
+def test_push_direction_picks_the_longer_free_run():
+    from humanoid_arc_bme.isaac.showcase_steps import push_direction
+    rooms = [{"id": "r0", "rect": [0.0, 0.0, 6.0, 4.0]}]
+    assert push_direction(rooms, 5.0, 2.0, 0.0)[0] == "backward"          # facing the east wall: back is open
+    assert push_direction(rooms, 1.0, 2.0, 0.0)[0] == "forward"
+    d, runs = push_direction(rooms, 3.0, 2.0, math.pi / 2)                  # facing north, 2 m of room each way
+    assert runs == {"forward": 2.0, "backward": 2.0}
+    assert push_direction(rooms, 50.0, 50.0, 0.0)[0] == "backward"

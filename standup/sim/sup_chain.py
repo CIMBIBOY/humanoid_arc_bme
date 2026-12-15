@@ -70,6 +70,7 @@ def main(out: dict) -> None:
     import numpy as np
     from humanoid_arc_bme.behaviour.standup_core import SS
     from humanoid_arc_bme.isaac import scene as SC
+    from humanoid_arc_bme.isaac import sim_push as SP
     from humanoid_arc_bme.isaac import supervised as SV
     from humanoid_arc_bme.isaac.scenarios import Bench
     from humanoid_arc_bme.onboard.runtime.groot_controller import build_planner_message
@@ -157,9 +158,7 @@ def main(out: dict) -> None:
             W["sup"] = W["sup"] if W["sup"] is not None else h
             W["msgs"].append((sim.t, "sup" if h == W["sup"] else "sonic", h))
         if push["dv"] is not None:
-            v = np.asarray(art.get_velocities())[0].copy()
-            v[:3] += push["dv"]
-            art.set_velocities(v[None])
+            SP.apply_root_velocity_step(art, push["dv"])
             push["t"], push["dv"] = sim.t, None
     sim.every(sim.dt, phys_cb)
 
@@ -281,9 +280,7 @@ def main(out: dict) -> None:
         c["stood_before_push"] = bool(TR[-1][1] > 0.6 and state() == "SONIC")
         n1 = len(W["msgs"])
         for dv in args.push_ladder:
-            hd = robot.truth()["yaw"]
-            fwd = np.array([math.cos(hd), math.sin(hd), 0.0])
-            push["dv"] = dv * {"backward": -fwd, "forward": fwd, "left": np.array([-fwd[1], fwd[0], 0.0]), "right": np.array([fwd[1], -fwd[0], 0.0])}[args.push_dir]
+            push["dv"] = SP.push_vector(robot.truth()["yaw"], args.push_dir, dv)
             cont.update(n=0, pairs={}, head=0)
             sim.advance(0.04)
             c["push_dv"], c["push_t"] = dv, push["t"]
