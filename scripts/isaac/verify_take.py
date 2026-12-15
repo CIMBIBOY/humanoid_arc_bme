@@ -49,9 +49,10 @@ def main() -> int:
     ap.add_argument("--run", required=True, help="the e2e.sh run folder")
     ap.add_argument("--video", default=None, help="the rendered take (replay_render.py output)")
     ap.add_argument("--cycles", type=int, default=2)
+    ap.add_argument("--t1", type=float, default=None, help="the render's end in robot-log time (replay_render.py --t1): the robot must stand there")
     ap.add_argument("--json", default=None, help="also write the results here")
     args = ap.parse_args()
-    results = TC.check_take(Path(args.run), args.cycles)
+    results = TC.check_take(Path(args.run), args.cycles, args.t1)
     if args.video:
         results += video_checks(Path(args.video))
     for name, ok, msg in results:

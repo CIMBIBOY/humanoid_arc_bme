@@ -26,8 +26,14 @@ SUB_MODE = re.compile(r"sub-mode (walk|grab)\b")
 
 
 def transitions(log_text: str) -> list[tuple[str, str]]:
-    """(from, to) of every supervisor state change, in order."""
-    return [(m.group(2), m.group(3)) for m in TRANSITION.finditer(log_text)]
+    """(from, to) of every supervisor state change of the take, in order. The take ends at the operator's stop (the session's
+    shutdown: "-> POLICY_HOLD (operator stop ..." and what follows is not part of it)."""
+    out = []
+    for m in TRANSITION.finditer(log_text):
+        if log_text[m.end():m.end() + 16].startswith(" (operator stop"):
+            break
+        out.append((m.group(2), m.group(3)))
+    return out
 
 
 def sub_modes(log_text: str) -> list[str]:
@@ -84,9 +90,11 @@ def check_objects(moves: list[dict], cycles: int, support_min_z: float = 0.55, m
     return len(placed) >= cycles, f"placed upright on a support {len(placed)} (need {cycles}): {desc}"
 
 
-def check_standing_end(robot_rows: np.ndarray, min_z: float = 0.65) -> tuple[bool, str]:
-    z = float(robot_rows[-1, 2])
-    return z >= min_z, f"pelvis height at the end {z:.2f} m (standing >= {min_z})"
+def check_standing_end(robot_t: np.ndarray, robot_rows: np.ndarray, t_end: float | None = None, min_z: float = 0.65) -> tuple[bool, str]:
+    """The robot stands at `t_end` (the video's last frame; default: the last logged sample)."""
+    k = len(robot_t) - 1 if t_end is None else int(np.clip(np.searchsorted(robot_t, t_end), 0, len(robot_t) - 1))
+    z = float(robot_rows[k, 2])
+    return z >= min_z, f"pelvis height at t={robot_t[k]:.1f} s (the end) {z:.2f} m (standing >= {min_z})"
 
 
 def check_timeline(timeline: list[dict]) -> tuple[bool, str]:
@@ -102,7 +110,7 @@ def load_track(folder: Path, name: str):
     return tr.t, tr.rows, tr.meta
 
 
-def check_take(run: Path, cycles: int = 2) -> list[tuple[str, bool, str]]:
+def check_take(run: Path, cycles: int = 2, t_end: float | None = None) -> list[tuple[str, bool, str]]:
     """All checks of one run folder: [(name, ok, message)]. A missing log fails its checks (named), it does not raise."""
     run = Path(run)
     out: list[tuple[str, bool, str]] = []
@@ -118,9 +126,9 @@ def check_take(run: Path, cycles: int = 2) -> list[tuple[str, bool, str]]:
         return [("supervisor chain", *check_supervisor(transitions(log), cycles)), ("grab sub-mode", *check_grab(sub_modes(log), cycles))]
 
     def tracks():
-        _, rrows, _ = load_track(run / "replay", "robot")
+        rt, rrows, _ = load_track(run / "replay", "robot")
         st, srows, smeta = load_track(run / "replay", "scene")
-        return [("pick and place", *check_objects(object_moves(st, srows, smeta["objects"]), cycles)), ("standing at the end", *check_standing_end(rrows))]
+        return [("pick and place", *check_objects(object_moves(st, srows, smeta["objects"]), cycles)), ("standing at the end", *check_standing_end(rt, rrows, t_end))]
 
     def steps():
         return [("driver steps + reroute", *check_timeline(json.loads((run / "showcase_timeline.json").read_text())["timeline"]))]

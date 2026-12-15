@@ -64,3 +64,9 @@ def test_timeline_needs_every_step_ok_and_a_replan():
     assert TC.check_timeline(tl)[0]
     assert not TC.check_timeline([{"step": "nav_c1", "result": "ok", "detail": "SUCCEEDED, replans 0"}])[0]
     assert not TC.check_timeline(tl + [{"step": "place_c1", "result": "failed", "detail": ""}])[0]
+
+
+def test_the_session_shutdown_after_the_take_is_not_part_of_it():
+    log = GOOD_LOG + "[behaviour POLICY_HOLD] SONIC -> POLICY_HOLD (operator stop: runtime commands no longer forwarded)\n" \
+                     "[behaviour DAMP] POLICY_HOLD -> DAMP (operator damp: SONIC stop-gated)\n"
+    assert TC.check_supervisor(TC.transitions(log), 2)[0]
