@@ -40,6 +40,7 @@ class PalmGlue:
         self._rel: tuple | None = None            # (R, p) of the object in the hand's frame, taken at the capture
         self._declined = False                    # this close was judged (the hand missed): not judged again until the phase ends
         self.events: list = []
+        self._z0 = self._zmax = 0.0               # the glued object's height at the capture and its highest since (the lift, for the take's verification)
 
     def step(self) -> None:
         phase = self.ex.status.phase
@@ -64,6 +65,7 @@ class PalmGlue:
         pos, quat = self.bodies[key].get_world_pose()
         Ro = quat_to_matrix(quat)
         self.glued, self._rel = key, (R.T @ Ro, R.T @ (np.asarray(pos, float) - p))
+        self._z0 = self._zmax = float(pos[2])
         self._note({"event": "glued", "object": key, "distance_m": round(near[key], 3), **self._rel_info(key, R, p), "note": NOTE})
 
     def _rel_info(self, key, R, p) -> dict:
@@ -77,11 +79,12 @@ class PalmGlue:
         rel_R, rel_p = self._rel
         body = self.bodies[self.glued]
         body.set_world_pose(p + R @ rel_p, np.asarray(matrix_to_quat(R @ rel_R)))
+        self._zmax = max(self._zmax, float((p + R @ rel_p)[2]))
         body.set_linear_velocity(np.zeros(3))
 
     def _release(self) -> None:
         self.bodies[self.glued].set_linear_velocity(np.zeros(3))
-        self._note({"event": "released", "object": self.glued})
+        self._note({"event": "released", "object": self.glued, "lift_m": self.lift_m()})
         self.glued, self._rel = None, None
 
     def _note(self, ev: dict) -> None:
@@ -89,9 +92,13 @@ class PalmGlue:
         self.events.append(ev)
         self._log("SIM_ONLY_GRASP_ASSIST", ev, flush=True)
 
+    def lift_m(self) -> float:
+        """How far the glued object rose above its place at the capture (m, the highest point so far)."""
+        return round(self._zmax - self._z0, 3)
+
     def status(self) -> dict:
-        """What the page shows: the assist is on, which object is glued, the last event."""
-        return {"note": NOTE, "glued": self.glued, "last": self.events[-1] if self.events else None}
+        """What the page shows: the assist is on, which object is glued, how far it was lifted, the last event."""
+        return {"note": NOTE, "glued": self.glued, "lift_m": self.lift_m() if self.glued else None, "last": self.events[-1] if self.events else None}
 
 
 class GraspAssist(PalmGlue):
