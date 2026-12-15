@@ -7,6 +7,8 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
+import sys
+
 import pytest
 
 import onnx_bench as ob
@@ -96,8 +98,15 @@ def test_absent_providers_and_models_are_reported_not_fatal(image_model, tmp_pat
 
 
 def test_exit_1_when_nothing_could_be_measured(tmp_path, capsys):
+    pytest.importorskip("onnxruntime")                    # without it the bench stops before any model (exit 2, next test)
     assert ob.main([str(tmp_path / "nope.onnx"), "--providers", "cpu"]) == 1
     assert "not found" in capsys.readouterr().out
+
+
+def test_exit_2_without_onnxruntime(tmp_path, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)   # import onnxruntime -> ImportError
+    assert ob.main([str(tmp_path / "nope.onnx"), "--providers", "cpu"]) == 2
+    assert "onnxruntime is not installed" in capsys.readouterr().err
 
 
 def test_bad_arguments_exit_2(image_model):
