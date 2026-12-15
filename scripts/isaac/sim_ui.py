@@ -3,6 +3,9 @@
     python.sh scripts/isaac/sim_ui.py --scene <scene dir> --host <127.0.0.1 or a Tailscale address> --port 8765 \
         [--yolo yolo11n-seg.onnx] [--token <token>] [--seconds 3600]
 
+Behind a supervised physics process (`sim_physics.py --behaviour`, see scripts/isaac/e2e.sh) the page's behaviour panel drives the real chain
+(get-up -> hand-over -> SONIC -> fall guard -> reflex) and its commands reach SONIC through the supervisor's gateway; the link file says so.
+
 Real time, headless. The page shows the lidar map and the pose, both RGB-D cameras, the detector's masks, and takes operator input
 (arm, hold-to-run, velocity, map goal, stop) and sentences (the stack's command gateway, with the Jev fake selectable). Prints the
 address with the token. Stand-ins are named on the page: locomotion policy, pose source (no DLIO), Jev (fake).
@@ -13,7 +16,9 @@ from __future__ import annotations
 import argparse
 import os
 import secrets
+import signal
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -45,6 +50,7 @@ from humanoid_arc_bme.isaac.app import make_app  # noqa: E402
 REC.add_args(ap)                                      # --record OUT.mp4 (+ --record-cam/size/fps/fixed/distance)
 args, _ = ap.parse_known_args()
 app = make_app("sim_ui", lidar=True)
+STOP = threading.Event()
 
 
 def main() -> None:
@@ -112,7 +118,7 @@ def main() -> None:
         with socket.socket() as sk:
             sk.bind((args.host, 0))
             port = sk.getsockname()[1]
-    serve(live, token, args.host, port, nav_planner=nav_planner)
+    serve(live, token, args.host, port, nav_planner=nav_planner, behaviour_endpoint=bench.supervisor.control_endpoint if bench.supervisor else None)
     time.sleep(1.0)
     with socket.socket() as probe:                                   # the server thread logs a bind error and dies: check it listens
         if probe.connect_ex((args.host, port)) != 0:
@@ -120,11 +126,21 @@ def main() -> None:
     if args.controller == "sonic":                                   # the web server is up first: the deploy is stopped by 0.5 s without stepping
         settle()
     print(f"SIM_UI_READY http://{args.host}:{port}/#token={token}", flush=True)
-    t_end = time.time() + args.seconds
-    while time.time() < t_end:
+    signal.signal(signal.SIGTERM, lambda *_: STOP.set())              # a stop request ends the loop; the cleanup below runs
+    signal.signal(signal.SIGINT, lambda *_: STOP.set())
+    t_end, wall0, sim0 = time.time() + args.seconds, time.perf_counter(), bench.sim.t
+    while time.time() < t_end and not STOP.is_set():
         bench.sim.step()
         live.after_step()
+    report_run(bench, live, bench.sim.t - sim0, time.perf_counter() - wall0)
     print("SIM_UI_DONE", flush=True)
+
+
+def report_run(bench, live, sim_s: float, wall_s: float) -> None:
+    """Real-time factor of the serving loop (simulated s per wall s; below 1 = the session fell behind, see G1Sim._pace), the simulated time that slipped
+    (not caught up after stalls) and the sensor frame rate."""
+    print(f"SIM_UI_PERF rtf {sim_s / max(wall_s, 1e-9):.3f} sim_s {sim_s:.0f} slipped_s {bench.sim.slipped_s:.2f} sensor_frames {live.snap['frame']} "
+          f"sensor_hz {live.snap['frame'] / max(sim_s, 1e-9):.2f}", flush=True)
 
 
 FAILED = False

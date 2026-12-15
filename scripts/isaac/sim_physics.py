@@ -3,13 +3,16 @@
     python.sh scripts/isaac/sim_physics.py --scene <scene dir> --deploy-dir <gear_sonic_deploy> --deploy-ld <LD_LIBRARY_PATH> --link-file <path>
 
 The scene, the simulated G1 and NVIDIA's real deploy (DDS on loopback, started here, root held until the operator arms), no sensors and no
-rendering, so the physics is smooth in wall-clock time. It publishes the robot's state for the render process (`sim_ui.py --physics-link
+rendering, so the physics is smooth in wall-clock time. With --behaviour the behaviour supervisor owns SONIC instead (isaac/supervised.py,
+docs/behaviour_chain.md): the robot starts lying on its back, this process starts the supervisor, and the operator's get-up, stop and damp
+come from the page in the render process through the supervisor's control socket. It publishes the robot's state for the render process (`sim_ui.py --physics-link
 <path>`) and takes planner messages, reset and restart from it. Runs until killed or --seconds.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import sys
@@ -19,13 +22,20 @@ from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--scene", required=True)
-ap.add_argument("--deploy-dir", required=True)
-ap.add_argument("--deploy-ld", default=os.environ.get("LD_LIBRARY_PATH", ""))
+ap.add_argument("--deploy-dir", default=os.environ.get("DEPLOY"), help="the gear_sonic_deploy folder; default env DEPLOY")
+ap.add_argument("--deploy-ld", default=os.environ.get("LDP") or os.environ.get("LD_LIBRARY_PATH", ""), help="LD_LIBRARY_PATH of the deploy; default env LDP, else LD_LIBRARY_PATH")
 ap.add_argument("--link-file", required=True, help="written here (mode 600) with the ports and the token for the render process")
 ap.add_argument("--seconds", type=float, default=3600.0)
 ap.add_argument("--run-dir", default=None)
+ap.add_argument("--behaviour", action="store_true", help="the behaviour supervisor owns SONIC (it is started here); the robot starts lying on its back")
+ap.add_argument("--port-base", type=int, default=5900, help="--behaviour: four consecutive loopback TCP ports (deploy output, supervisor control, gateway input, SONIC input)")
+ap.add_argument("--overrun-factor", type=float, default=0.0, help="--behaviour, SIM ONLY on a loaded shared PC: the get-up runner's loop-overrun factor (0 = the layout as pinned)")
+ap.add_argument("--floor-thick", type=float, default=1.0, help="--behaviour: floor slab thickness (m), so a fast fall does not tunnel")
+ap.add_argument("--seed", type=int, default=1, help="--behaviour: the lying start pose's joint jitter")
 ap.add_argument("--add-obstacles", default="", help="test boxes 'x,y,w,d,h;...' (the same as the render process shows)")
 args, _ = ap.parse_known_args()
+if not args.deploy_dir:
+    sys.exit("sim_physics.py: --deploy-dir (or env DEPLOY) is required")
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -37,8 +47,10 @@ app = make_app("sim_physics", lidar=False)
 
 
 def main() -> None:
+    global bench
     import numpy as np
     from humanoid_arc_bme.isaac import g1_model
+    from humanoid_arc_bme.isaac import supervised as SV
     from humanoid_arc_bme.isaac.remote import StatePublisher
     from humanoid_arc_bme.isaac.scenarios import Bench
 
@@ -50,13 +62,29 @@ def main() -> None:
         for i, (ox, oy, ow, od, oh) in enumerate(boxes):
             FixedCuboid(f"/World/TestBox{i}", position=np.array([ox, oy, oh / 2.0]), scale=np.array([ow, od, oh]))
 
+    ports = SV.Ports.from_base(args.port_base) if args.behaviour else None
+    if ports and ports.busy():
+        raise SystemExit(f"--behaviour: ports in use: {ports.busy()}")
+    hooks = [h for h in (add_boxes if boxes else None, SV.stage_hook(args.floor_thick) if ports else None) if h]
     bench = Bench(args.scene, run_dir, realtime=True, controller="sonic", role="physics", deploy_dir=args.deploy_dir, deploy_ld=args.deploy_ld,
-                  defer_boot=True, setup_hook=(add_boxes if boxes else None))
-    server = StatePublisher(bench.robot, args.link_file)
+                  defer_boot=True, setup_hook=(lambda b: [h(b) for h in hooks]) if hooks else None, supervisor=ports)
+    if ports:
+        SV.finish_world(bench)
+    server = StatePublisher(bench.robot, args.link_file, supervisor=ports)
     sim, robot, deploy = bench.sim, bench.robot, bench.deploy
     sim.every(0.02, lambda s: server.publish(s.t, deploy))                 # 50 Hz, in the physics callback
     print("SIM_PHYSICS_BOOTING", flush=True)
-    bench.boot_info = deploy.boot()                                         # steps the simulation (root held) until the deploy has initialised
+    sup_dir = Path(run_dir) / "sup"
+    if ports:                                                               # the supervisor starts SONIC at the operator's get-up
+        x, y, yaw = bench.home
+        SV.spawn_lying(bench, (x, y), yaw, np.random.default_rng(args.seed))
+        sim.advance(2.0)
+        SUPERVISOR["proc"] = SV.start_supervisor(SV.sim_config(ports, sup_dir, bench.link.domain, args.deploy_dir, args.deploy_ld, args.overrun_factor),
+                                                 Path(run_dir), os.environ["ISAAC_PYSH"])
+        SUPERVISOR.update(link=deploy.link, port=ports.sonic, dir=sup_dir)
+        print(f"SIM_PHYSICS_SUPERVISOR pid {SUPERVISOR['proc'].pid} control {ports.control_endpoint} gateway {ports.input_endpoint}", flush=True)
+    else:
+        bench.boot_info = deploy.boot()                                     # steps the simulation (root held) until the deploy has initialised
     print("SIM_PHYSICS_READY", bench.boot_info, flush=True)
 
     def put_robot(x: float, y: float, yaw: float) -> None:
@@ -93,10 +121,17 @@ def main() -> None:
             put_robot(*bench.home)
             deploy.restart()
             server.epoch += 1                                              # the UI process learns of it through the state head and disarms / resets its facing
+    if SUPERVISOR:                                                          # damp, wait until it settles, end the supervisor; the simulation keeps stepping meanwhile
+        SV.shutdown_supervisor(SUPERVISOR["proc"], SUPERVISOR["link"], lambda: sim.advance(0.05))
+        print("SIM_PHYSICS_SUPERVISOR_SUMMARY", json.dumps({k: v for k, v in SV.supervisor_summary(SUPERVISOR["dir"]).items()
+                                                            if k in ("loop", "unsafe_writes", "counters", "state")}), flush=True)
+    prof = sim.prof_snapshot()
+    print(f"SIM_PHYSICS_PERF sim_s {sim.t:.0f} slipped_s {sim.slipped_s:.2f} lag_max_s {prof['lag_max']:.3f} lag_gt50ms {prof.get('lag_gt50ms', 0)}", flush=True)
     print("SIM_PHYSICS_DONE", flush=True)
     server.close()
 
 
+SUPERVISOR: dict = {}              # --behaviour: proc, link, port, dir of the supervisor this process started
 FAILED = False
 try:
     main()
@@ -105,6 +140,10 @@ except Exception:
     FAILED = True
 finally:
     try:
+        if SUPERVISOR:                                              # only what this process started: the supervisor group and the deploys it reported
+            from humanoid_arc_bme.isaac import supervised as SV
+            SV.stop_supervisor(SUPERVISOR["proc"])
+            SV.kill_deploys(SUPERVISOR["link"].pids, SUPERVISOR["port"])
         if "bench" in globals() and hasattr(bench.deploy, "close"):
             bench.deploy.close()
     except Exception:  # noqa: BLE001

@@ -115,6 +115,27 @@ IgnoreLocal.Process (`getup_runner.make_foreign_reader`); `tests/behaviour/test_
 The harness (`sup_chain.py`) is physics + world only; it starts the supervisor (`--sim-loopback`) as a separate process, plays the
 operator, the runtime and the pushes, and writes `result.json` (per cycle: stood, guard latency, writer switches, hand contacts).
 
+## Isaac with the operator web page (supervised UI session)
+
+    export ISAACLAB_DIR=... ARC_DATA_DIR=... SONIC_ENV=...   # as above; SONIC_ENV/env.sh sets DEPLOY and LDP
+    IDX=1 scripts/isaac/e2e.sh NAME
+
+Two Isaac processes, so that no sensor render can delay rt/lowstate (the get-up runner faults on 0.1 s of silence): the physics process
+(`sim_physics.py --behaviour`: world, robot, rt/lowstate, motors, and the supervisor as its child, `isaac/supervised.py`, the same code as
+`sup_chain.py`) and the render process (`sim_ui.py --physics-link`: sensors, onboard stack, the page; the robot is posed from the physics
+process, `isaac/remote.py`). The robot starts lying on its back; the page's behaviour panel (Get up with the "area is clear" confirm, Stop,
+Damp, Resume, walk / grab) drives the real chain, and arm, hold-to-run, velocity, click-to-go (`--nav`, on in e2e.sh) and sentences reach SONIC
+through the gateway (forwarded only in state SONIC). Every deploy the supervisor starts is a new heading frame: the page disarms and shows a
+notice; arm again once the state is SONIC. "Reset robot" is refused in this mode. Ctrl-C / SIGTERM on e2e.sh damps the robot, ends the
+supervisor and prints `SIM_UI_PERF` (real-time factor, slipped simulated seconds, sensor Hz), `SIM_PHYSICS_PERF` and
+`SIM_PHYSICS_SUPERVISOR_SUMMARY` (the supervisor's loop: max_period_s, n_over_2dt, unsafe_writes).
+Isaac Sim 5.x has no RTX lidar: the rig is camera-only and the camera is the obstacle sensor (session.py). MEASURED 2026-12-15: that reading
+is not trustworthy near the robot (about 0.4 m on open floor: the camera's blind zone, own legs), so forward teleop in this session is
+often stopped by the obstacle stage ("blocked", CLEAR MEMORY does not help); turning, arm / hand tasks and everything on the get-up side work.
+A lidar for Isaac Sim 5.x (isaacsim.sensors.rtx) is the fix.
+A realtime session never runs faster than the wall clock (`G1Sim._pace`): after a stall it slips instead of sprinting, so the runtime's
+deadman (on the session clock) never sees time race ahead of the operator's heartbeat.
+
 ## Isaac rerun after the audit fixes (2026-12-15, run sup_chain_r4, 1 cycle, `--overrun-factor 4`, host load ~60)
 
 2 back get-ups (deploy readiness lines seen, fall guard armed over the runner's HOLD_FOR_SONIC / GATE_OPEN without a false fire), 1 push,

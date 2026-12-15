@@ -187,7 +187,8 @@ class LiveSim:
         self._publish()
 
     def _check_deploy_restart(self) -> None:
-        """Two-process mode: the physics process restarted the SONIC deploy by itself (DEPLOY_LOST) and put the robot home. The new deploy has a new
+        """Two-process mode: the physics process restarted the SONIC deploy by itself (DEPLOY_LOST) and put the robot home; supervised mode: the
+        supervisor started a deploy (`SupervisedDeploy.epoch`). The new deploy has a new
         heading frame and the robot stands elsewhere: disarm, drop the goal and the runner's state, reset the controller's integrated facing
         (as a scenario reset does) and tell the page to re-arm. Without this the controller's old facing turned the robot by the leftover angle."""
         ep = getattr(self.b.deploy, "epoch", None)
@@ -209,7 +210,8 @@ class LiveSim:
                 ses.ctrl.confirm_deploy_restarted()
             ses.stack.runner.reset()
         finally:
-            self.notice = {"text": "deploy restarted: the robot was put back at home. Re-arm before commanding it.", "t": round(self.sim.t, 2), "n": ep}
+            self.notice = {"text": getattr(self.b.deploy, "restart_notice", "deploy restarted: the robot was put back at home. Re-arm before commanding it."),
+                           "t": round(self.sim.t, 2), "n": ep}
 
     _fine_t = -1.0
 

@@ -21,12 +21,17 @@ from humanoid_arc_bme.isaac.lowlevel import LoopbackLink
 from humanoid_arc_bme.isaac.rates import CONTROL_HZ, PHYSICS_HZ
 
 
+MAX_CATCHUP_S = 0.02     # a realtime session may run this far (simulated s) behind the wall clock and catch up; further behind it slips instead
+
+
 class G1Sim:
     def __init__(self, world, robot, link=None, controller=None, rig=None, physics_hz: int = PHYSICS_HZ, control_hz: int = CONTROL_HZ,
                  realtime: bool = False):
         self.world, self.robot, self.link, self.controller, self.rig = world, robot, link if link is not None else LoopbackLink(), controller, rig
         self.dt, self.decim = 1.0 / physics_hz, physics_hz // control_hz
         self.realtime, self._wall0 = realtime, None
+        self.slipped_s = 0.0                   # realtime: simulated time that was NOT caught up after a stall (the session fell behind the wall clock)
+        self._clock, self._sleep = time.perf_counter, time.sleep       # injectable for tests
         self.t, self.n = 0.0, 0
         self.state = self.sim_state = None
         self._last_cmd = None
@@ -83,18 +88,32 @@ class G1Sim:
         self.n += 1
         self.t = self.n * self.dt
         if self.realtime:
-            self._wall0 = self._wall0 or (time.perf_counter() - self.t)
-            lag = self.t - (time.perf_counter() - self._wall0)
-            if lag > 0:
-                _a = _pc()
-                time.sleep(lag)
+            _a = _pc()
+            lag = self._pace()
+            if lag <= 0:
                 prof["sleep"] += _pc() - _a
             else:
-                prof["lag_max"] = max(prof["lag_max"], -lag)
-                if -lag > 0.05:
+                prof["lag_max"] = max(prof["lag_max"], lag)
+                if lag > 0.05:
                     prof["lag_gt50ms"] = prof.get("lag_gt50ms", 0) + 1
-                if -lag > 0.1:
+                if lag > 0.1:
                     prof["lag_gt100ms"] = prof.get("lag_gt100ms", 0) + 1
+
+    def _pace(self) -> float:
+        """Realtime sessions: hold simulated time to the wall clock. Ahead of it: sleep. Behind it: never sprint to catch up. A stall (a render,
+        a busy machine) leaves the session behind; the clocks of everything in it (the runtime's heartbeat deadman, the stack, the deploy's
+        view of rt/lowstate) must not see simulated time race ahead of the wall clock, so beyond MAX_CATCHUP_S the wall anchor slips to now and
+        the lost time is counted in `slipped_s` (the session's real-time factor is simulated s over wall s; it falls below 1 by what slipped).
+        Returns the lag behind the wall clock before the correction (s, > 0 = behind)."""
+        now = self._clock()
+        self._wall0 = self._wall0 or (now - self.t)
+        lag = (now - self._wall0) - self.t
+        if lag <= 0:
+            self._sleep(-lag)
+        elif lag > MAX_CATCHUP_S:
+            self._wall0 += lag
+            self.slipped_s += lag
+        return lag
 
     def step(self) -> None:
         """One outer step: a physics step (no sensors), or one lidar slice = several physics steps and a render (with sensors)."""

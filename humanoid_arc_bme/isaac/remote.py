@@ -27,6 +27,7 @@ import numpy as np
 
 from humanoid_arc_bme.isaac.lowlevel import LoopbackLink
 from humanoid_arc_bme.isaac.sim import G1Sim
+from humanoid_arc_bme.isaac.supervised import RESTART_NOTICE, Ports
 
 HEAD = 20           # t, running, passive, ready, exited, pos(3), quat(4), vel(6) = 1+4+3+4+6 -> 18, [18] = deploy epoch, padded to 20
 STALE_S = 0.5       # R: no state from P for this long (wall) = the robot's state is lost
@@ -42,7 +43,8 @@ def _bind_port(sock, port: int | None = None) -> int:
 class StatePublisher:
     """P side: PUB socket for the robot state, PULL socket for control messages (token checked)."""
 
-    def __init__(self, robot, link_file: str):
+    def __init__(self, robot, link_file: str, supervisor=None):
+        """`supervisor`: the `supervised.Ports` when the behaviour supervisor owns SONIC in this process; the link file tells the render process."""
         import zmq
         self.ctx = zmq.Context.instance()
         self.pub = self.ctx.socket(zmq.PUB)
@@ -52,7 +54,8 @@ class StatePublisher:
         self.state_port, self.ctrl_port = _bind_port(self.pub), _bind_port(self.pull)
         self.token = secrets.token_urlsafe(16)
         self.robot = robot
-        info = {"state_port": self.state_port, "ctrl_port": self.ctrl_port, "token": self.token, "n_dof": len(robot.dof_names)}
+        info = {"state_port": self.state_port, "ctrl_port": self.ctrl_port, "token": self.token, "n_dof": len(robot.dof_names),
+                "supervisor": None if supervisor is None else supervisor.to_dict()}
         fd = os.open(link_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             json.dump(info, f)
@@ -67,7 +70,7 @@ class StatePublisher:
         st = deploy.status()
         head = np.zeros(HEAD)
         head[0:5] = (t, float(st["running"]), float(self.robot.passive), float(getattr(deploy, "booted", False)), float(st["exited"]))
-        head[18] = float(self.epoch)
+        head[18] = float(self.epoch + int(getattr(deploy, "epoch", 0)))      # + the deploys a supervisor has started (SupervisedDeploy.epoch)
         head[5:8], head[8:12], head[12:18] = np.asarray(pos[0], float), np.asarray(quat[0], float), np.asarray(vel, float)
         self.pub.send(np.concatenate([head, np.asarray(q, float), np.asarray(dq, float)]).astype("<f8").tobytes(), 0)
 
@@ -116,6 +119,9 @@ class RemoteDeploy:
         self.push.setsockopt(zmq.LINGER, 0)
         self.push.connect(f"tcp://127.0.0.1:{info['ctrl_port']}")
         self.n_dof = int(info["n_dof"])
+        self.supervisor = None if not info.get("supervisor") else Ports(**info["supervisor"])     # the supervisor owns SONIC in the physics process
+        if self.supervisor is not None:
+            self.restart_notice = RESTART_NOTICE
         self.last = None             # (array, wall receive time)
         self.sent = 0
 
@@ -203,7 +209,7 @@ class RemoteDeploy:
 class RemoteG1Sim(G1Sim):
     """G1Sim whose robot is driven by the physics process: every physics step the robot is posed from the newest state. Nothing is simulated for
     the robot here; the sensors, the stack and the UI see it where the physics process has it. Simulated time runs on this process's own clock
-    (wall-paced when `realtime`); the stack's state goes stale (None) when the physics process stops sending."""
+    (wall-paced when `realtime`, `G1Sim._pace`); the stack's state goes stale (None) when the physics process stops sending."""
 
     def __init__(self, world, robot, remote: RemoteDeploy, rig=None, physics_hz=None, control_hz=None, realtime: bool = False):
         kw = {k: v for k, v in (("physics_hz", physics_hz), ("control_hz", control_hz)) if v is not None}
@@ -243,7 +249,4 @@ class RemoteG1Sim(G1Sim):
         self.n += 1
         self.t = self.n * self.dt
         if self.realtime:
-            self._wall0 = self._wall0 or (time.perf_counter() - self.t)
-            lag = self.t - (time.perf_counter() - self._wall0)
-            if lag > 0:
-                time.sleep(lag)
+            self._pace()                                            # the same wall pacing as G1Sim: sleeps when ahead, slips (never sprints) when behind

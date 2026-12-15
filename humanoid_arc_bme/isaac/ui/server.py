@@ -241,15 +241,16 @@ def create_ui_app(live, token: str, nav_planner=None, t_gmap_odom=lambda: (0.0, 
     return app
 
 
-def serve(live, token: str, host: str, port: int, nav_planner=None) -> threading.Thread:
-    """Run the app with uvicorn in a daemon thread. `host` must be loopback or a Tailscale address."""
+def serve(live, token: str, host: str, port: int, nav_planner=None, behaviour_endpoint: str | None = None) -> threading.Thread:
+    """Run the app with uvicorn in a daemon thread. `host` must be loopback or a Tailscale address. `behaviour_endpoint`: the supervisor's control
+    socket; default config/behaviour.yaml (or G1_BEHAVIOUR_ENDPOINT)."""
     import uvicorn
 
     from humanoid_arc_bme.behaviour.endpoint import resolve
     from humanoid_arc_bme.onboard.runtime.command_gateway import check_bind_host
 
     check_bind_host(host)
-    sup_ep, sup_err = resolve()                                      # config/behaviour.yaml control_endpoint, as on the robot
+    sup_ep, sup_err = resolve(behaviour_endpoint)                    # config/behaviour.yaml control_endpoint, as on the robot
     print(f"[ui] behaviour supervisor: {sup_ep}" if sup_ep else f"[ui] behaviour panel OFF ({sup_err})", flush=True)
     app = create_ui_app(live, token, nav_planner, behaviour=BehaviourProxy(sup_ep, error=sup_err))
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning", access_log=False))
