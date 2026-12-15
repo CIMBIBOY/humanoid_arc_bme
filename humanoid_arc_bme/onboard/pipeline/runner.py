@@ -79,6 +79,7 @@ from typing import Callable
 import numpy as np
 
 from humanoid_arc_bme.onboard.nav.obstacle import SpeedSeparationGuard
+from humanoid_arc_bme.onboard.nav.turn_sides import radial_sides
 from humanoid_arc_bme.onboard.pipeline.perception.costmap import CostmapConfig, LocalCostmap
 from humanoid_arc_bme.onboard.pipeline.perception.ground import analyze_corridor, fit_ground, gravity_align
 from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame, lidar_clearance, self_exclusion_keep
@@ -222,6 +223,28 @@ class PipelineRunner:
                 return None
             cells = np.vstack([cells, np.asarray(hit[:2], dtype=float).reshape(1, 2)])
         return free_run(cells, theta, half_width, max_len)
+
+    def turn_sides(self, now: float):
+        """(left, right) RADIAL distance from the body axis to the nearest obstacle ahead on each side (nav/turn_sides), for the obstacle
+        stage's turn in place: a cell beside the robot reads centimetres "ahead" in the forward corridor but is outside the swept circle.
+        From the RAW (un-inflated, un-filtered) cost-map cells and the remembered obstacle, so a stale but real cell still counts, like
+        `_turn_wz`. None = unknown (no valid reading, an unhealthy map, a camera distance that has no sideways position): the stage then
+        keeps the forward corridor rule."""
+        if self.clearance_why(now) or self.cfg.camera_obstacles:
+            return None
+        cm, stamp = self.costmap, self._last_stamp
+        if stamp is None or not cm.healthy(stamp):
+            return None
+        ii, jj = np.nonzero(cm.occupied(stamp))
+        xy = np.stack([cm._cx[ii], cm._cy[jj]], axis=1) if len(ii) else np.zeros((0, 2))
+        if len(self._mem):
+            pose = self._turn_pose
+            if pose is None:
+                return None
+            live = [self._mem._body(it, pose) for it in self._mem._items if stamp - it[2] <= self.cfg.memory_ttl_s]
+            if live:
+                xy = np.vstack([xy, np.asarray(live, dtype=float).reshape(-1, 2)])
+        return radial_sides(xy, cm.cfg.resolution)
 
     def clearance_why(self, now: float, max_age_s: float = 0.5) -> str | None:
         """Why clearance_ahead(now) is None, or None when it is a valid reading."""
@@ -655,13 +678,20 @@ class PipelineRunner:
         if (ground_ok or getattr(self, "_ground_soft", False)) and cap <= 0.0:
             reasons.append("obstacle_stop")
             # what stopped it (R27/c2g_sonic_m3: the stops could not be judged from the logs): the limiting source and its data
-            parts = {"camera_obstacle": cl.distance_positive, "camera_drop": dneg, "costmap": near, "lidar": lidar_d, "memory": self._dist}
+            # A camera term that is not part of this stop is not a candidate for "limiting": with camera_obstacles False the stop distance is
+            # lidar + cost map only (geo = inf above), and a failed floor fit returns the fail-closed placeholder 0.0 (analyze_corridor
+            # _closed), which is no measured drop. Both used to be reported as the limiting "camera_drop 0.0" (sim e2e m4/m6/m8: the stops
+            # were the cost-map cell at 0.25 m). Such values show as None; `camera_used` and `ground_ok` say why.
+            cam_used = bool(c.camera_obstacles or self._approach)
+            cam_ok = cam_used and bool(cl.ground_ok)
+            parts = {"camera_obstacle": cl.distance_positive if cam_ok else None, "camera_drop": dneg if cam_ok else None,
+                     "costmap": near, "lidar": lidar_d, "memory": self._dist}
             num = {k: (None if v is None or v != v else (None if math.isinf(v) else round(float(v), 3))) for k, v in parts.items()}
             best = min(((v, k) for k, v in num.items() if v is not None and k != "memory"), default=(math.inf, "none"))
             lim = "memory" if num["memory"] is not None and num["memory"] < best[0] - 1e-6 else best[1]
             lidar_hit = None if lres is None or lres.nearest_xy is None else [round(float(v), 3) for v in lres.nearest_xy]
             self._stop_detail = {"event": "stop_detail", "stamp": round(float(stamp), 3), "limiting": lim, "distances": num,
-                                 "cell": cell_diag, "lidar_hit": lidar_hit,
+                                 "cell": cell_diag, "lidar_hit": lidar_hit, "camera_used": cam_used, "ground_ok": bool(cl.ground_ok),
                                  "nearest_cell": self._nearest_cell_contract(lim, cell_diag, lidar_hit, num, pose_est)}
             self._ev.append(self._stop_detail)
         else:
@@ -928,6 +958,10 @@ class RunnerClearance:
     def swept_run(self, theta: float, half_width: float, max_len: float):
         """Free run along body direction theta (see PipelineRunner.swept_run); None = unknown."""
         return self._r().swept_run(self.clock(), theta, half_width, max_len)
+
+    def turn_sides(self):
+        """(left, right) radial distance of the nearest obstacle ahead (PipelineRunner.turn_sides), or None when unknown."""
+        return self._r().turn_sides(self.clock())
 
     def status(self) -> dict:
         """The last tick's per-source distances (which source limits; a self-hit shows as a constant near lidar / camera value)."""
