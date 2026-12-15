@@ -32,7 +32,7 @@ def test_wall_floor_margin_and_age():
 def test_window_follows_the_robot_and_empty_map():
     idx = voxels([(20.05, 5.05, 0.55), (20.05, 5.05, 0.65)] + [(x, 5.0, 0.0) for x in np.linspace(19, 21, 60)])
     t = np.zeros(len(idx))
-    assert (200, 50) in pairs(costmap(idx, t, 0.1, (20.0, 5.0), 1.0)["occupied"])
+    assert (200, 50) in pairs(costmap(idx, t, 0.1, (20.0, 5.0), 1.0, body_m=0.0)["occupied"])
     assert not costmap(idx, t, 0.1, (0.0, 0.0), 1.0)["occupied"]
     assert not costmap(np.zeros((0, 3), np.int32), np.zeros(0), 0.1, (0, 0), 0.0)["occupied"]
     i, s, p = MapView().arrays()
