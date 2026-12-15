@@ -1,0 +1,11 @@
+training falls 128
+init 4.115 115 / 128 hinge 0.00156
+gen 0 best 4.169 ok 115/128 mean 6.289 overall 4.115 ok_best 115 bias [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] (190s)
+gen 1 best 3.854 ok 116/128 mean 6.793 overall 3.854 ok_best 116 bias [-0.2, -0.05, 0.16, 0.27, -0.0, -0.16] (200s)
+gen 2 best 3.868 ok 116/128 mean 5.072 overall 3.854 ok_best 116 bias [-0.2, -0.05, 0.16, 0.27, -0.0, -0.16] (187s)
+gen 3 best 3.732 ok 117/128 mean 4.747 overall 3.732 ok_best 117 bias [0.16, -0.02, 0.05, 0.03, -0.05, -0.24] (202s)
+gen 4 best 3.934 ok 116/128 mean 6.093 overall 3.732 ok_best 117 bias [0.16, -0.02, 0.05, 0.03, -0.05, -0.24] (180s)
+gen 5 best 3.951 ok 116/128 mean 4.900 overall 3.732 ok_best 117 bias [0.16, -0.02, 0.05, 0.03, -0.05, -0.24] (190s)
+gen 6 best 3.645 ok 117/128 mean 4.497 overall 3.645 ok_best 117 bias [0.06, -0.0, 0.39, -0.04, 0.64, -0.24] (188s)
+gen 7 best 3.856 ok 116/128 mean 4.450 overall 3.645 ok_best 117 bias [0.06, -0.0, 0.39, -0.04, 0.64, -0.24] (200s)
+gen 8 best 3.761 ok 117/128 mean 4.695 overall 3.645 ok_best 117 bias [0.06, -0.0, 0.39, -0.04, 0.64, -0.24] (201s)

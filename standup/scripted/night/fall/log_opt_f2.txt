@@ -1,0 +1,3 @@
+f items 24
+gen 0 best 24.530 hand_ok 0/24 mean 25.182 overall 24.530 (35s)
+gen 1 best 24.324 hand_ok 0/24 mean 24.895 overall 24.324 (35s)

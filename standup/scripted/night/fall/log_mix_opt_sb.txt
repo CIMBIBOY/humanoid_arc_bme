@@ -1,0 +1,10 @@
+classes ['s', 'b'] fall items 72
+init cost 9.823 post-fire hand-free 46 / 72
+gen 0 best 5.606 ok 58/72 mean 8.991 overall 5.606 (99s)
+gen 1 best 5.634 ok 56/72 mean 7.797 overall 5.606 (90s)
+gen 2 best 3.997 ok 62/72 mean 6.179 overall 3.997 (88s)
+gen 3 best 3.144 ok 65/72 mean 5.815 overall 3.144 (92s)
+gen 4 best 2.852 ok 66/72 mean 5.168 overall 2.852 (91s)
+gen 5 best 3.614 ok 63/72 mean 5.423 overall 2.852 (95s)
+gen 6 best 3.582 ok 63/72 mean 5.244 overall 2.852 (91s)
+gen 7 best 4.226 ok 61/72 mean 5.514 overall 2.852 (89s)

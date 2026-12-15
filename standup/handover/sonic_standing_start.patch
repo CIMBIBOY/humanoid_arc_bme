@@ -1,0 +1,119 @@
+--- a/gear_sonic_deploy/src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp	2026-12-11 00:58:16.698624619 +0100
++++ b/gear_sonic_deploy/src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp	2026-12-11 01:29:37.832942230 +0100
+@@ -48,6 +48,11 @@
+  *   --motor-kd-scale      | Scale selected hardware motor Kd gains
+  */
+ #include <cmath>
++#include <cstdlib>
++#include <ctime>
++#include <thread>
++#include <sys/stat.h>
++#include <cerrno>
+ #include <cuda_runtime_api.h>
+ #include <memory>
+ #include <mutex>
+@@ -179,6 +184,11 @@
+     double planner_dt_;    ///< Planner loop period  (10 Hz = 0.1 s).
+     double input_dt_;      ///< Input poll period    (100 Hz = 0.01 s).
+     double duration_;      ///< Duration of the INIT ramp-up to default pose (3 s).
++    // [standing-start patch] INIT ramp from the joint angles measured ONCE at the first INIT tick, full gains from that tick
++    // (stock: from the angle measured at EVERY tick, so the restoring torque is ratio*kp*(default - q): ~0 at the start). Opt-in: SONIC_STANDING_START_RAMP_S.
++    bool standing_start_ = false;
++    bool init_q_captured_ = false;
++    std::array<double, G1_NUM_MOTOR> init_q_{};
+     int counter_;          ///< General-purpose tick counter.
+     Mode mode_pr_;         ///< Ankle control mode (series PR vs. parallel AB).
+     uint8_t mode_machine_; ///< Robot variant code received from LowState.
+@@ -2609,6 +2619,55 @@
+         std::cout << "Total output interfaces initialized: " << output_interfaces_.size() << std::endl;
+       }
+ 
++      // [standing-start patch] SONIC_START_GATE_FILE=<path>: load everything, then wait (sending NO rt/lowcmd) until <path> is
++      // created or touched after this point; only then start the threads (the INIT ramp begins at once). Lets the deploy load
++      // while another controller still holds the robot. Unset = stock behaviour.
++      if (const char* gate = std::getenv("SONIC_START_GATE_FILE")) {
++        // Optional SONIC_START_GATE_TIMEOUT_S: give up (exit, nothing ever sent) if the gate is not opened in time.
++        double gate_timeout = 0.0;
++        if (const char* gt = std::getenv("SONIC_START_GATE_TIMEOUT_S")) {
++          char* gend = nullptr;
++          gate_timeout = std::strtod(gt, &gend);
++          if (gend == gt || *gend != '\0' || !std::isfinite(gate_timeout) || gate_timeout <= 0.0) {
++            std::cout << "[start-gate] invalid SONIC_START_GATE_TIMEOUT_S='" << gt << "': exiting, nothing sent" << std::endl;
++            std::_Exit(2);
++          }
++        }
++        struct timespec t0;
++        clock_gettime(CLOCK_REALTIME, &t0);
++        t0.tv_nsec -= 10000000;  // file mtimes use a coarser clock: accept a touch up to 10 ms "before" t0
++        if (t0.tv_nsec < 0) { t0.tv_nsec += 1000000000; t0.tv_sec -= 1; }
++        std::cout << "[start-gate] loaded; NO rt/lowcmd until " << gate << " is touched AFTER this line" << std::endl;
++        auto gate_start = std::chrono::steady_clock::now();
++        auto last_note = gate_start;
++        while (true) {
++          struct stat st;
++          struct timespec now;
++          errno = 0;
++          clock_gettime(CLOCK_REALTIME, &now);
++          if (stat(gate, &st) == 0) {
++            bool after_t0 = st.st_mtim.tv_sec > t0.tv_sec ||
++                            (st.st_mtim.tv_sec == t0.tv_sec && st.st_mtim.tv_nsec >= t0.tv_nsec);
++            bool not_future = st.st_mtim.tv_sec < now.tv_sec + 1 ||
++                              (st.st_mtim.tv_sec == now.tv_sec + 1 && st.st_mtim.tv_nsec <= now.tv_nsec);
++            if (after_t0 && not_future) break;
++          }
++          int stat_errno = errno;
++          auto t = std::chrono::steady_clock::now();
++          if (t - last_note > std::chrono::seconds(5)) {
++            last_note = t;
++            std::cout << "[start-gate] still waiting for " << gate;
++            if (stat_errno != ENOENT && stat_errno != 0) std::cout << " (stat: " << std::strerror(stat_errno) << ")";
++            std::cout << std::endl;
++          }
++          if (gate_timeout > 0.0 && std::chrono::duration<double>(t - gate_start).count() > gate_timeout) {
++            std::cout << "[start-gate] timeout: exiting without sending any command" << std::endl;
++            std::_Exit(2);
++          }
++          std::this_thread::sleep_for(std::chrono::milliseconds(2));
++        }
++        std::cout << "[start-gate] open: starting control threads" << std::endl;
++      }
+       // create threads
+       input_thread_ptr_ = CreateRecurrentThreadEx("Input", UT_CPU_ID_NONE, input_dt_ * 1e6, &G1Deploy::Input, this);
+       command_writer_ptr_ = CreateRecurrentThreadEx("command_writer", UT_CPU_ID_NONE, publish_dt_ * 1e6,
+@@ -2773,11 +2832,35 @@
+         motor_command_tmp.kp.at(i) = kps[i];
+         motor_command_tmp.kd.at(i) = kds[i];
+       }
++      if (!init_q_captured_) {
++        // [standing-start patch] SONIC_STANDING_START_RAMP_S=<seconds> (0.5 .. 3): for a robot that is STANDING when the deploy
++        // starts. Unset or invalid = stock behaviour.
++        // The capture must be fresh, finite and within 1 rad of the default angles on every joint; otherwise stock ramp.
++        init_q_captured_ = true;
++        bool sane = std::chrono::steady_clock::now() - low_state_data.timestamp < LOW_STATE_ABSENT_THRESHOLD;
++        for (int i = 0; i < G1_NUM_MOTOR; i++) {
++          init_q_[i] = ls->motor_state()[i].q();
++          sane = sane && std::isfinite(init_q_[i]) && std::abs(init_q_[i] - default_angles[i]) <= 1.0;
++        }
++        if (const char* env = std::getenv("SONIC_STANDING_START_RAMP_S")) {
++          char* end = nullptr;
++          double v = std::strtod(env, &end);
++          if (!sane) {
++            std::cout << "[standing-start] REFUSED: joint state stale, not finite or > 1 rad from default: stock INIT ramp" << std::endl;
++          } else if (end != env && *end == '\0' && std::isfinite(v) && v >= 0.5 && v <= 3.0) {
++            standing_start_ = true;
++            duration_ = v;
++            std::cout << "[standing-start] INIT ramp " << v << " s from the angles captured now (fixed start)" << std::endl;
++          } else {
++            std::cout << "[standing-start] invalid SONIC_STANDING_START_RAMP_S='" << env << "' ignored: stock INIT ramp" << std::endl;
++          }
++        }
++      }
+       time_ += control_dt_;
+       if (time_ < duration_) {
+         for (int i = 0; i < G1_NUM_MOTOR; i++) {
+           double ratio = std::clamp(time_ / duration_, 0.0, 1.0);
+-          double current_pos = ls->motor_state()[i].q();
++          double current_pos = standing_start_ ? init_q_[i] : ls->motor_state()[i].q();
+           motor_command_tmp.q_target.at(i) =
+               static_cast<float>(current_pos * (1.0 - ratio) + default_angles[i] * ratio);
+         }

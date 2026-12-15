@@ -1,0 +1,13 @@
+bl items 30
+gen 0 best 17.232 hand_ok 11/30 mean 22.289 overall 17.232 (34s)
+gen 1 best 11.022 hand_ok 20/30 mean 15.539 overall 11.022 (34s)
+gen 2 best 8.042 hand_ok 25/30 mean 13.050 overall 8.042 (34s)
+gen 3 best 6.632 hand_ok 26/30 mean 9.412 overall 6.632 (35s)
+gen 4 best 6.591 hand_ok 26/30 mean 8.643 overall 6.591 (34s)
+gen 5 best 6.593 hand_ok 26/30 mean 7.619 overall 6.591 (34s)
+gen 6 best 6.507 hand_ok 26/30 mean 8.631 overall 6.507 (33s)
+gen 7 best 6.859 hand_ok 26/30 mean 10.128 overall 6.507 (34s)
+gen 8 best 6.578 hand_ok 26/30 mean 9.521 overall 6.507 (34s)
+gen 9 best 6.732 hand_ok 26/30 mean 7.378 overall 6.507 (34s)
+gen 10 best 6.605 hand_ok 26/30 mean 8.748 overall 6.507 (34s)
+gen 11 best 6.646 hand_ok 26/30 mean 7.557 overall 6.507 (34s)
