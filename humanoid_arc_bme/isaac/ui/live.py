@@ -264,7 +264,7 @@ class LiveSim:
                 "limits": [float(v) for v in rt.safety.limits.base_vel_max],
                 "safety": {"level": ses.stack.safety, "reasons": list(ses.stack.reasons)},
                 "task": {"state": st.state, "phase": st.phase, "message": st.message, "command": st.command},
-                "pose": self._pose(), "truth": {"x": tr["pos"][0], "y": tr["pos"][1], "yaw": tr["yaw"], "fallen": tr["fallen"], "tilt_deg": round(tr["tilt_deg"], 1)},
+                "pose": self._pose(), "truth": {"x": tr["pos"][0], "y": tr["pos"][1], "z": round(float(tr["pos"][2]), 3), "yaw": tr["yaw"], "fallen": tr["fallen"], "tilt_deg": round(tr["tilt_deg"], 1)},
                 "scene": scene, "goal": self._goal, "nav": {k: nav.get(k) for k in ("state", "active", "reason")},
                 "parser": {"mode": self.parser_mode, "source": getattr(parser, "last_source", "local"), "error": getattr(parser, "last_error", ""),
                            "jev_calls": len(self._jev.calls) if self._jev is not None else 0},

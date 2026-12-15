@@ -31,8 +31,9 @@ class PalmGlue:
     """`hand()` -> (R, p): rotation (3x3) and tool-point position of the picking hand in the world. `bodies`: id -> object with get_world_pose()
     (position, quaternion w x y z), set_world_pose(position, quaternion) and set_linear_velocity(v). `executor`: status.phase, held_object()."""
 
-    def __init__(self, executor, hand, bodies: dict, capture_m: float = CAPTURE_M, log=print):
-        self.ex, self._hand, self.bodies, self.capture_m, self._log = executor, hand, bodies, float(capture_m), log
+    def __init__(self, executor, hand, bodies: dict, capture_m: float = CAPTURE_M, log=print, context=dict):
+        """`context()` -> extra fields for every logged event (the simulator's pelvis height next to the one the pick plans with)."""
+        self.ex, self._hand, self.bodies, self.capture_m, self._log, self._context = executor, hand, bodies, float(capture_m), log, context
         self.glued: str | None = None
         self._rel: tuple | None = None            # (R, p) of the object in the hand's frame, taken at the capture
         self._declined = False                    # this close was judged (the hand missed): not judged again until the phase ends
@@ -56,12 +57,18 @@ class PalmGlue:
         key = min(near, key=near.get) if near else None
         if key is None or near[key] > self.capture_m:
             self._declined = True
-            self._note({"event": "no_capture", "nearest_m": None if key is None else round(near[key], 3)})
+            self._note({"event": "no_capture", "nearest_m": None if key is None else round(near[key], 3), **self._rel_info(key, R, p)})
             return
         pos, quat = self.bodies[key].get_world_pose()
         Ro = quat_to_matrix(quat)
         self.glued, self._rel = key, (R.T @ Ro, R.T @ (np.asarray(pos, float) - p))
-        self._note({"event": "glued", "object": key, "distance_m": round(near[key], 3), "note": NOTE})
+        self._note({"event": "glued", "object": key, "distance_m": round(near[key], 3), **self._rel_info(key, R, p), "note": NOTE})
+
+    def _rel_info(self, key, R, p) -> dict:
+        """The object centre in the hand's frame (m, hand x = along the wrist link's x), for the log: where the hand is relative to the object."""
+        if key is None:
+            return {}
+        return {"in_hand_frame_m": [round(float(v), 3) for v in R.T @ (np.asarray(self.bodies[key].get_world_pose()[0], float) - p)]}
 
     def _follow(self) -> None:
         R, p = self._hand()
@@ -76,6 +83,7 @@ class PalmGlue:
         self.glued, self._rel = None, None
 
     def _note(self, ev: dict) -> None:
+        ev = {**ev, **self._context()}
         self.events.append(ev)
         self._log("SIM_ONLY_GRASP_ASSIST", ev, flush=True)
 
@@ -105,6 +113,7 @@ class GraspAssist(PalmGlue):
 
         bodies = {o["id"]: TensorBody(SimpleNamespace(prim_path="/World/Scene" + o["prim_path"][len("/World"):]))
                   for o in bench.man["objects"] if o.get("mobility") == "movable" and o["class"] == "clutter"}
-        assist = cls(bench.ses.stack.executor, hand, bodies)
+        ex = bench.ses.stack.executor
+        assist = cls(ex, hand, bodies, context=lambda: {"pelvis_z_truth_m": round(float(bench.truth()["pos"][2]), 3), "pelvis_z_planned_m": ex.cfg.pelvis_height_m})
         bench.sim.every(PERIOD_S, lambda _sim: assist.step())
         return assist
