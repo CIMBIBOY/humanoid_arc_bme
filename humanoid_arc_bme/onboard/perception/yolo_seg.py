@@ -46,6 +46,12 @@ class YoloSegConfig:
     class_names: tuple[str, ...] = COCO80
     classes: frozenset[str] | None = None
 
+    @classmethod
+    def from_section(cls, d: dict | None) -> "YoloSegConfig":
+        """From an autonomy config's `detector:` section (conf, classes): the robot and the Isaac session build it the same way."""
+        d = d or {}
+        return cls(conf=float(d.get("conf", cls.conf)), classes=frozenset(d.get("classes", ())) or None)
+
     def __post_init__(self):
         if not (isinstance(self.input_size, int) and not isinstance(self.input_size, bool) and self.input_size >= 32):
             raise ValueError("input_size: must be an int >= 32")

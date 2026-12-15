@@ -71,7 +71,8 @@ def main() -> None:
     head = None
     if args.yolo:
         from humanoid_arc_bme.onboard.perception.yolo_seg import YoloSegConfig, YoloSegDetector
-        cfg = YoloSegConfig(conf=0.30)
+        from humanoid_arc_bme.isaac.session import sim_autonomy_config
+        cfg = YoloSegConfig.from_section(sim_autonomy_config().get("detector"))   # the robot's detector settings (conf, the dictionary's classes)
         det = RecordingSemantics(YoloSegDetector(args.yolo, cfg), f"YOLO ({Path(args.yolo).stem}, stock COCO weights)")
         head = YoloSegDetector(args.yolo, cfg)
     else:
