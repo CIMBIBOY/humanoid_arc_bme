@@ -287,6 +287,14 @@ def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str,
     err = abs(math.degrees((math.atan2(look_at[1] - t["y"], look_at[0] - t["x"]) - t["yaw"] + math.pi) % (2 * math.pi) - math.pi))
     if err > 25.0:
         face(ses, *look_at, tol_deg=25.0)
+    for _ in range(2):                                              # the mission stops up to 0.35 m short of the point: close in (spoken, safety layer armed) so the object is in the camera's view
+        t = ses.state["truth"]
+        d = math.hypot(sx - t["x"], sy - t["y"])
+        ahead = math.hypot(look_at[0] - t["x"], look_at[1] - t["y"]) - math.hypot(look_at[0] - sx, look_at[1] - sy)
+        if d < 0.2 or ahead < 0.15:
+            break
+        say(ses, f"go forward {min(ahead, 1.0):.1f} meters", 60.0, "close in")
+        notes.append(f"closed in {min(ahead, 1.0):.1f} m")
     t = ses.state["truth"]
     return f"{'; '.join(notes)}; facing {math.degrees(t['yaw']):.0f} deg (want {math.degrees(stand['yaw']):.0f})"
 
@@ -317,7 +325,7 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
         if src is None or src["id"] != ids[k % len(ids)]:
             raise StepFailed(f"targets {ids}: not movable clutter on a fixed support in this scene")
         me.update(pick=src, from_desk=src["support"])
-        me["pick_stand"] = pick_stand(scene, src, standoff_m=args.standoff_m)
+        me["pick_stand"] = pick_stand(scene, src, standoff_m=args.standoff_m, robot_r_m=0.45)       # 0.45: the planner keeps >= 0.45 m from furniture, else it refuses the goal
         if not me["pick_stand"]:
             raise StepFailed(f"no clear standing point for the pick {src['id']}")
         return f"pick {src['id']} from {src['support']} (stand {tuple(round(v, 2) for v in me['pick_stand']['stand'])})"
@@ -336,7 +344,17 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
 
     def pick(_c):
         t0 = ses.sim_t()
-        r = say(ses, f"pick up the {args.label}", 300.0, "pick")
+        for attempt in range(args.pick_tries):
+            try:
+                r = say(ses, f"pick up the {args.label}", 300.0, "pick")
+                break
+            except StepFailed as exc:                                # the docking missed the line-up (a few cm), or the object is out of view after it: stand up again and repeat
+                if attempt == args.pick_tries - 1 or not any(w in str(exc) for w in ("line up", "do not see")):
+                    raise
+                print(f"SHOWCASE   pick: {exc}; walking to the stand again", flush=True)
+                go_stand(ses, me["pick_stand"], me["pick"]["xy"], "walk to the desk (again)")
+        else:
+            raise StepFailed("pick: no attempt left")
         ga = ses.state.get("grasp_assist") or {}
         info["assist"] = ga
         lift = ga.get("lift_m")
@@ -429,6 +447,7 @@ def main() -> int:
     ap.add_argument("--standoff-m", type=float, default=0.9, help="how far from the object the pick starts: the head camera looks down 47 deg, a small object on a desk is seen from about 1 m (it must be in view for the detector)")
     ap.add_argument("--label", default="cup", help="the object word of the sentence (COCO class of the detector)")
     ap.add_argument("--cycles", type=int, default=2)
+    ap.add_argument("--pick-tries", type=int, default=3, help="the pick is tried again from the stand when the docking misses the line-up or the object is out of view")
     ap.add_argument("--min-lift-m", type=float, default=0.05, help="the picked object must rise this far (truth height of the glued object) or the pick step fails")
     ap.add_argument("--only", nargs="+", help="debug: run only these steps (names without the _cN suffix), e.g. ready targets getup arm to_pick pick")
     ap.add_argument("--take-dir", help="where the timeline and the status file go (default --out)")
