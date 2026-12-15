@@ -134,7 +134,7 @@ def compose_column(width: int, height: int, lines: list[str], costmap, depth, rg
 
 
 def state_lines(state: dict, goal_status: dict | None = None) -> list[str]:
-    """The text strip from the page's state: operator sentence, supervisor / mode, task, detector."""
+    """The text strip from the page's state: operator sentence, safety layer label (stack.safety_status), supervisor / mode, task, detector."""
     task = state.get("task") or {}
     parser = state.get("parser") or {}
     det = state.get("detector") or {}
@@ -143,7 +143,7 @@ def state_lines(state: dict, goal_status: dict | None = None) -> list[str]:
     seen = ", ".join(sorted({d["label"] for d in dets})) or "-"
     nav = (goal_status or {}).get("state")
     return [f"command: {task.get('command') or '-'}   [{parser.get('mode', '-')} / {parser.get('source', '-')}]",
-            f"supervisor: {state.get('supervisor', '-')}   mode: {state.get('mode', '-')}   owner: {state.get('owner', '-')}",
+            f"safety: {(state.get('safety') or {}).get('label', '-')}   supervisor: {state.get('supervisor', '-')}   mode: {state.get('mode', '-')}",
             f"task: {task.get('state', '-')} / {task.get('phase', '-')}   {task.get('message') or ''}".rstrip(),
             f"nav: {nav or '-'}   body: {'FALLEN' if tr.get('fallen') else 'upright'}  pelvis z {tr.get('z', 0):.2f} m",
             f"detector: {det.get('name', '-')}   sees: {seen}"]
