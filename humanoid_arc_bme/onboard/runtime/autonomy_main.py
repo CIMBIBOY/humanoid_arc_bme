@@ -154,7 +154,7 @@ def build_stack(cfg: dict, semantics=None, arm=None, door=None) -> RobotStack:
                               **({"avoid_enabled": bool(ex["avoid_enabled"])} if "avoid_enabled" in ex else {}),
                               pick_skill="pick_object",   # the only pick on the robot (operator 2026-12-14)
                               **({"reach_z_range": tuple(float(v) for v in ex["reach_z_range"])} if "reach_z_range" in ex else {}),
-                              **{k: float(ex[k]) for k in ("pick_arm_error_m", "pick_reach_tol_m", "pick_align_tol_m") if k in ex},
+                              **{k: float(ex[k]) for k in ("pick_arm_error_m", "pick_reach_tol_m", "pick_align_tol_m", "dock_entry_m", "pick_max_radius_m", "stop_lead_m", "max_lateral_m") if k in ex},
                               pick_table_lift=bool(ex.get("pick_table_lift", False)))
     if semantics is None and not cfg.get("detector", {}).get("enabled", True):
         from humanoid_arc_bme.onboard.pipeline.stubs import NullSemantics

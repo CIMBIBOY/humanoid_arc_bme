@@ -262,6 +262,7 @@ class ExecutorConfig:
     memory: MemoryConfig = field(default_factory=MemoryConfig)
     pick_arm_error_m: float = 0.08     # pick_object aborts when the arm stays this far off for 1 s (PickConfig.ik_err_abort_m)
     pick_reach_tol_m: float = 0.03     # pick_object: the hand counts as at a pose within this (PickConfig.reach_tol_m)
+    pick_max_radius_m: float = 0.045   # pick_object refuses wider cylinders (one hand): PickConfig.max_radius_m (sim overlay only relaxes it, for a bowl under the grasp assist)
     pick_align_tol_m: float = 0.01     # pick_object closes only with the hand this close to the grasp pose (PickConfig.close_align_tol_m)
     pick_table_lift: bool = False      # pick_object: lift the hand past the table edge before reaching (and back the same way)
     pick_plan_in_thread: bool = True
@@ -967,7 +968,7 @@ class TaskExecutor:
                 self._finish(FAILED, f"no grasp for a {self._target[0]} (known: {', '.join(_vocabulary().objects)})")
                 return ZERO, None
             table_z, table_edge = self._table_under(obs, spec)
-            self._obj_skill = PickObjectSkill(spec, PickConfig(carry=True, plan_in_thread=self.cfg.pick_plan_in_thread, ik_err_abort_m=self.cfg.pick_arm_error_m, reach_tol_m=self.cfg.pick_reach_tol_m, close_align_tol_m=self.cfg.pick_align_tol_m, table_z_m=table_z, table_edge_m=table_edge, grasp_style=self.cfg.pick_grasp_style,
+            self._obj_skill = PickObjectSkill(spec, PickConfig(carry=True, plan_in_thread=self.cfg.pick_plan_in_thread, ik_err_abort_m=self.cfg.pick_arm_error_m, reach_tol_m=self.cfg.pick_reach_tol_m, close_align_tol_m=self.cfg.pick_align_tol_m, max_radius_m=self.cfg.pick_max_radius_m, table_z_m=table_z, table_edge_m=table_edge, grasp_style=self.cfg.pick_grasp_style,
                                                                waist_pitch_tracked=self.cfg.pick_waist_pitch_tracked,
                                                                pelvis_height_m=self.cfg.pelvis_height_m), default_limits())
             st = self._obj_skill.start(obs.stamp, self._obj_obs(obs))

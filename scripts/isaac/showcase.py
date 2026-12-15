@@ -151,6 +151,10 @@ def run_task(ses: Session, timeout_s: float, what: str) -> str:
     def finished():
         t = ses.task()
         seen["running"] |= t.get("state") == "running"
+        tt, tr = ses.sim_t(), (ses.state.get("truth") or {})
+        if tt - seen.get("trace", -9.0) >= 1.0:                    # a console trace of the task: where it is and what it does
+            seen["trace"] = tt
+            print(f"SHOWCASE   task t_sim {tt:.1f} pose ({tr.get('x', 0):.2f}, {tr.get('y', 0):.2f}, {math.degrees(tr.get('yaw', 0)):.0f} deg) {t.get('state')} {t.get('phase')} {str(t.get('message') or '')[:60]}", flush=True)
         return t if t.get("state") in ("succeeded", "failed") or (seen["running"] and t.get("state") == "idle") else None
 
     def broken():
