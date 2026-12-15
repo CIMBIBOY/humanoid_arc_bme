@@ -35,6 +35,7 @@ ap.add_argument("--nav", action="store_true", default=os.environ.get("G1_SIM_NAV
 ap.add_argument("--nav-map", default=os.environ.get("G1_SIM_NAV_MAP") or None, help="--nav on a SENSOR-built map (navmap GlobalMap folder, e.g. .../nav_maps/house3_m2; built by build_sim_map.py) instead of the scene's truth raster; implies --nav; env G1_SIM_NAV_MAP. Live costmap evidence on replans needs HAB_SIM_AUTONOMY_YAML=config/autonomy_sim_avoid.yaml (nav.evidence_min_hits 3)")
 ap.add_argument("--deploy-dir", default=None, help="--controller sonic: the gear_sonic_deploy folder (binary in target/release, models in policy/ and planner/)")
 ap.add_argument("--deploy-ld", default=os.environ.get("LD_LIBRARY_PATH", ""), help="--controller sonic: LD_LIBRARY_PATH for the deploy process only (TensorRT, CUDA, ONNX Runtime)")
+ap.add_argument("--finger-grasp", action="store_true", help="a pick holds the object with the simulated fingers only (default: SIM-ONLY grasp assist, the object is glued to the hand while held)")
 args, _ = ap.parse_known_args()
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -78,7 +79,7 @@ def main() -> None:
     if footprint_sim_guard.wanted():                                  # G1_SIM_GUARD=footprint: lidar + depth + body mask + floor-plane fit as the stage's source
         footprint_sim_guard.install(bench)
         print("SIM_UI_GUARD footprint (floor_plane on)", flush=True)
-    live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode))
+    live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode), grasp_assist=not args.finger_grasp)
     nav_planner = None
     if args.nav or args.nav_map:
         from humanoid_arc_bme.isaac import map_builder
