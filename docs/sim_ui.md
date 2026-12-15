@@ -29,7 +29,11 @@ top: the estimated pose (blue ring), the lidar map built with it, the trail, the
 | Tests | fault injection (depth dropout, stale camera, pose lost, state link lost, controller exits) |
 
 The door tool is a SIMULATION tool: it sets the hinge angle directly (kinematically, 1.2 rad/s, to 90 % of the hinge range), the way
-a person would open the door. The robot has no door-opening skill. Grasping is not offered: the scenes have no graspable objects yet.
+a person would open the door. The robot has no door-opening skill. Picking: the scene's movable clutter (a can on a desk in the house scenes) is picked by the stack's own pick skill from
+sentences ("pick up the can", then "place it on the left"; both walk, so confirm with accept_relaxations and keep the HOLD button down: a task moves the robot only while it is held).
+SIM-ONLY: the picked object is glued to the hand while it is held (`isaac/grasp_assist.py`; named on the page under "What is real here"; `--finger-grasp` switches it off).
+The glue applies only if the hand's tool point is within 10 cm of the object centre when the skill closes the fingers; otherwise the pick ends "closed on nothing" as it would without the assist.
+Isaac 5.1 has no RTX lidar port: run with `HUMANOID_ARC_SIM_LIDAR=0` and an autonomy config copy with `runner.camera_obstacles: true` (`HAB_SIM_AUTONOMY_YAML`); a Fetch ("bring me the can") then fails at its back-off, which needs the lidar.
 
 Operating: Arm (the two-step arm with the heartbeat check is done for you), then HOLD TO RUN (button, or W/A/S/D/Q/E: velocity teleop). The
 runtime's deadman stays in force: no heartbeat or no HOLD means no motion; STOP (button, Esc, Space) needs no token; Disarm and Reset

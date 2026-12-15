@@ -127,6 +127,8 @@ def main(out: dict) -> None:
     TR: list = []                                       # (sim t, pelvis z, tilt, gyro_y, head z min)
     # the head: its shell mesh points in the torso_link frame (fixed joint), so its lowest point follows from the torso pose alone
     from pxr import Usd, UsdGeom
+    import omni.usd
+    stage = omni.usd.get_context().get_stage()
     xc = UsdGeom.XformCache(0)
     torso_m = xc.GetLocalToWorldTransform(stage.GetPrimAtPath(f"{robot.prim_path}/torso_link"))
     head_pts = []
