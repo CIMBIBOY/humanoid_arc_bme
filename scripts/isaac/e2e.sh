@@ -14,6 +14,8 @@
 #   IDX            instance: private DDS domain 80+2*IDX (loopback, tagged), supervised ports 5700+30*IDX.., page port 8780+IDX (UI_PORT)
 #   UI_HOST        bind address of the page (default 127.0.0.1; loopback or a Tailscale address only)     NICE   default 5
 #   OVERRUN_FACTOR SIM ONLY on a loaded shared PC: the get-up runner's loop-overrun factor (default 4; empty or 0 = the layout as pinned)
+#   G1_SIM_LIMITS  the limits file of the session (default config/g1_limits_today.yaml, the robot's run profile: vx 0.5 m/s; the shipped
+#                  g1_limits.yaml caps forward at 0.2 m/s, below SONIC's 0.3 m/s walking dead band, so the robot would stand)
 #   YOLO           optional YOLO-seg ONNX file for the detector
 # Isaac Sim 5.1 has no RTX lidar (Isaac Sim 6 does): the rig is then camera-only, the camera is the obstacle sensor (isaac/sensors.py, session.py).
 set -euo pipefail
@@ -28,6 +30,7 @@ SCENE=${SCENE:-$ARC_DATA_DIR/datasets/worldgen/scenes/wg0.2.0-house-001124}
 mkdir -p "$OUT"
 rm -f "$OUT/link.json"
 export HUMANOID_ARC_DDS_DOMAIN=$((80 + 2 * IDX))
+export G1_SIM_LIMITS=${G1_SIM_LIMITS:-$H/../../config/g1_limits_today.yaml}
 PY=$H/../../standup/sim/py.sh
 PHYS_ARGS=(--scene "$SCENE" --behaviour --port-base $((5700 + 30 * IDX)) --link-file "$OUT/link.json" --run-dir "$OUT/physics"
            --overrun-factor "${OVERRUN_FACTOR-4}" --seconds 86400)

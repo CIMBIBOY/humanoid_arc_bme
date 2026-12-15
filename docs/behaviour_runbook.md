@@ -129,12 +129,11 @@ through the gateway (forwarded only in state SONIC). Every deploy the supervisor
 notice; arm again once the state is SONIC. "Reset robot" is refused in this mode. Ctrl-C / SIGTERM on e2e.sh damps the robot, ends the
 supervisor and prints `SIM_UI_PERF` (real-time factor, slipped simulated seconds, sensor Hz), `SIM_PHYSICS_PERF` and
 `SIM_PHYSICS_SUPERVISOR_SUMMARY` (the supervisor's loop: max_period_s, n_over_2dt, unsafe_writes).
-Isaac Sim 5.x has no RTX lidar: the rig is camera-only and the camera is the obstacle sensor (session.py). MEASURED 2026-12-15: that reading
-is not trustworthy near the robot (about 0.4 m on open floor: the camera's blind zone, own legs), so forward teleop in this session is
-often stopped by the obstacle stage ("blocked", CLEAR MEMORY does not help); turning, arm / hand tasks and everything on the get-up side work.
-A lidar for Isaac Sim 5.x (isaacsim.sensors.rtx) is the fix.
-A realtime session never runs faster than the wall clock (`G1Sim._pace`): after a stall it slips instead of sprinting, so the runtime's
-deadman (on the session clock) never sees time race ahead of the operator's heartbeat.
+Isaac Sim 5.x has no RTX lidar: the rig is camera-only and the camera is the obstacle sensor (session.py). A first live run stopped forward
+teleop at about 0.4-0.9 m on open floor: floor noise, not an obstacle (see `analyze_corridor`: the height threshold now follows the frame's own
+floor scatter per range, and a hit needs 3 points in one 0.1 m square).
+A realtime session never runs faster than the wall clock (`G1Sim._pace`): after a stall it slips instead of sprinting. The operator's deadman
+is on the WALL clock (`Supervisor.hb_clock`, set by the page's LiveSim): a session at real-time factor 0.5 does not double the timeout.
 
 ## Isaac rerun after the audit fixes (2026-12-15, run sup_chain_r4, 1 cycle, `--overrun-factor 4`, host load ~60)
 
