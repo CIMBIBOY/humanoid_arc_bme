@@ -408,3 +408,15 @@ def test_a_part_route_that_leads_away_is_recognised():
     full = Route([here, (-0.75, -0.35)])
     full.partial = False
     assert leads_away(away, here, goal) and not leads_away(toward, here, goal) and not leads_away(full, here, goal)
+
+
+def test_walked_floor_counts_as_known_and_the_plan_goes_straight():
+    # floor all round, but a 0.6 x 0.8 m unseen patch (the lidar's blind area) that the robot has walked over
+    V = 0.1
+    cells = [(i, j, 0) for i in range(-30, 40) for j in range(-30, 30) if not (0 <= i < 6 and 0 <= j < 8)]
+    idx = np.array(cells, dtype=np.int32)
+    walked = [(0.3, 0.0), (0.3, 0.2), (0.3, 0.4), (0.3, 0.6)]
+    with_walk = plan(idx, V, (0.3, 1.2), (0.3, -1.2), partial=True, walked=walked)
+    assert not with_walk.partial and max(abs(x - 0.3) for x, _y in with_walk) < 0.3, with_walk
+    without = plan(idx, V, (0.3, 1.2), (0.3, -1.2), partial=True)
+    assert max(abs(x - 0.3) for x, _y in without) > 0.3, without        # the patch is a detour without it

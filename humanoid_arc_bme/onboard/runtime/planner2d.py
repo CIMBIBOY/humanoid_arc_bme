@@ -11,11 +11,14 @@ The route is a plan from the map NOW: the obstacle stage still stops the robot f
 from __future__ import annotations
 
 import heapq
+import logging
 import math
 import os
 import time
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 
 def _grow(mask: np.ndarray, radius_cells: float) -> np.ndarray:
@@ -165,6 +168,7 @@ def _onward(occ: np.ndarray, g: tuple, f: int = 2) -> np.ndarray:
 
 PREFER_COST, PREFER_WIDTH_M = 1.5, 0.3
 CLOSER_BY_M = 0.3                  # closest_ok: the route must end at least this much nearer the goal than the robot stands
+WALKED_M = 0.3                    # floor within this of where the robot has been is known floor
 NEAR_UNSEEN_M = 1.0                # unseen floor this near the robot is passable (the lidar's blind area)
 NEAR_GOAL_M = 0.6                  # how far from an accepted goal a replan may end when the goal itself is too close to something
 
@@ -239,7 +243,7 @@ def _blind_patch(known: np.ndarray, at: tuple, radius_cells: float) -> np.ndarra
 
 def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float | None = None, max_goal_m: float = 30.0, stamps=None, now=None,
          extra_xy=None, blind_m: float = 1.2, partial: bool = False, origin=None, edge_m: float = 0.45,
-          prefer=None, closest: bool = False) -> list:
+          prefer=None, closest: bool = False, walked=None) -> list:
     """[(x, y), ...] from start to goal (odom metres)."""
     if inflate_m is None:
         inflate_m = fallback_inflate_m()
@@ -251,6 +255,18 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float | None = 
         raise ValueError(f"the goal is farther than {max_goal_m:.0f} m")
     # a part route may have to go round something: look further to the sides
     occ, known, lo, pit = grid_from_voxels(idx, voxel, start, goal, stamps, now, margin_m=6.0 if partial else 3.0, pits=True)
+    if walked is not None and len(walked):
+        # Floor the robot has walked over is floor, even where the lidar never saw it (its blind area at the feet): 2026-12-15 the planner
+        # looped away from the goal round a patch the robot had just crossed. Never over an obstacle cell.
+        w = np.floor(np.asarray(walked, float).reshape(-1, 2) / voxel).astype(np.int64) - lo
+        r = int(math.ceil(WALKED_M / voxel))
+        for dx in range(-r, r + 1):
+            for dy in range(-r, r + 1):
+                if math.hypot(dx, dy) * voxel <= WALKED_M:
+                    c = w + (dx, dy)
+                    ok = (c[:, 0] >= 0) & (c[:, 0] < known.shape[0]) & (c[:, 1] >= 0) & (c[:, 1] < known.shape[1])
+                    c = c[ok]
+                    known[c[:, 0], c[:, 1]] = True
     _mark(occ, lo, voxel, extra_xy)
     s = tuple((np.floor(start / voxel).astype(np.int64) - lo).tolist())
     g = tuple((np.floor(goal / voxel).astype(np.int64) - lo).tolist())
@@ -390,10 +406,30 @@ def connect(nav, mapview, stage, min_walk_speed: float, clock) -> None:
         except Exception:  # noqa: BLE001 - planning goes on with the map alone
             return []
 
+    walked: list = []
+
+    def note_walk():
+        fix = getattr(nav, "fix", None)
+        if fix is not None and (not walked or math.hypot(fix[1] - walked[-1][0], fix[2] - walked[-1][1]) >= 0.15):
+            walked.append((float(fix[1]), float(fix[2])))
+            del walked[:-400]
+
     def planner(a, b, extra=(), origin=None, prefer=None):
-        extra = list(extra) + guard_points()
+        note_walk()
+        gp = guard_points()
+        try:
+            return _planner(a, b, list(extra) + gp, origin, prefer)
+        except ValueError as e:
+            if not gp:
+                raise
+            # the guard's live cells may be what seals the plan (and the log does not keep them): try the map alone once
+            log.warning("plan failed with %d guard cells (x %.2f..%.2f, y %.2f..%.2f): %s; retrying without them", len(gp),
+                        min(p[0] for p in gp), max(p[0] for p in gp), min(p[1] for p in gp), max(p[1] for p in gp), e)
+            return _planner(a, b, list(extra), origin, prefer)
+
+    def _planner(a, b, extra, origin, prefer):
         # the 30 m limit is for the operator's goal; a replan may be a little farther than that from it
-        kw = {"extra_xy": list(extra), "partial": True, "origin": origin, "max_goal_m": 30.0 if origin is None else 60.0}
+        kw = {"extra_xy": list(extra), "partial": True, "origin": origin, "max_goal_m": 30.0 if origin is None else 60.0, "walked": list(walked)}
         kw["closest_ok"] = os.environ.get("G1_PLAN_CLOSEST") != "0"      # operator: get as close as possible, do not refuse
         if prefer is not None:
             kw["prefer"] = list(prefer)
@@ -410,6 +446,7 @@ def connect(nav, mapview, stage, min_walk_speed: float, clock) -> None:
         return route_clear(idx, mapview.voxel, path, stamps=stamps, now=clock(), extra_xy=extra)
 
     def blocked():
+        note_walk()
         r = stage.last
         if r is None or r.direction != 1 or r.cap is None or r.distance is None or r.cap >= min_walk_speed:
             return None                         # a cap below the walking speed is a stop on this robot
