@@ -19,6 +19,9 @@
 #   G1_SIM_LIMITS  the limits file of the session (default config/g1_limits_today.yaml, the robot's run profile: vx 0.5 m/s; the shipped
 #                  g1_limits.yaml caps forward at 0.2 m/s, below SONIC's 0.3 m/s walking dead band, so the robot would stand)
 #   YOLO           optional YOLO-seg ONNX file for the detector
+#   G1_SIM_ROBOT_CONFIG  default 1 here: the session's operator runtime and obstacle stage take config/robot_runtime.yaml (turn clearances, walk hold,
+#                  deadman inhibit ...) exactly as `serve` does on the robot; 0 = the plain sim defaults. The safety layer is armed during walking and
+#                  off only in the grab sub-mode (state.safety.label of the page: "ARMED (camera only, no lidar)" / "OFF (grab)").
 # Isaac Sim 5.1 has no RTX lidar (Isaac Sim 6 does): the rig is then camera-only, the camera is the obstacle sensor (isaac/sensors.py, session.py).
 set -euo pipefail
 H=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -32,6 +35,7 @@ SCENE=${SCENE:-$ARC_DATA_DIR/datasets/worldgen/scenes/wg0.2.0-house-001124}
 mkdir -p "$OUT"
 rm -f "$OUT/link.json"
 export HUMANOID_ARC_DDS_DOMAIN=$((80 + 2 * IDX))
+export G1_SIM_ROBOT_CONFIG=${G1_SIM_ROBOT_CONFIG:-1}
 export G1_SIM_LIMITS=${G1_SIM_LIMITS:-$H/../../config/g1_limits_today.yaml}
 PY=$H/../../standup/sim/py.sh
 PHYS_ARGS=(--scene "$SCENE" --behaviour --port-base $((5700 + 30 * IDX)) --link-file "$OUT/link.json" --run-dir "$OUT/physics"
