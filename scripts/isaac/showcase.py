@@ -252,15 +252,24 @@ args_stand_s = 8.0
 def get_up(ses: Session, timeout_s: float) -> str:
     wait_until(lambda: ses.behaviour().get("state") in ("LYING", "SETTLE"), 60.0, "supervisor idle", poll_s=0.5)
     plan = ses.behaviour().get("plan")
-    for _ in range(36):                                          # a refusal is the precheck of a robot still rocking (or a loaded machine: lowstate rate): ask again a little later
-        code, j = ses.api("/api/behaviour/getup", {"confirm_clear": True}, timeout=8.0)
-        if code == 200 and j.get("ok") is not False:
+    for attempt in range(3):                                     # the get-up itself may fault (the supervisor damps and settles): the operator presses Get up again
+        for _ in range(36):                                      # a refusal is the precheck of a robot still rocking (or a loaded machine: lowstate rate): ask again a little later
+            code, j = ses.api("/api/behaviour/getup", {"confirm_clear": True}, timeout=8.0)
+            if code == 200 and j.get("ok") is not False:
+                break
+            time.sleep(2.5)
+        else:
+            raise StepFailed(f"get-up refused ({code} {j.get('error') or j.get('reason') or ''})")
+        try:
+            wait_until(lambda: ses.behaviour().get("state") == "SONIC", timeout_s, f"get-up ({plan}) to SONIC", poll_s=0.5,
+                       fail_if=lambda: (ses.behaviour().get("state") in ("FAULT", "STOPPED", "DAMP")) and "supervisor " + ses.behaviour().get("state"))
             break
-        time.sleep(2.5)
-    else:
-        raise StepFailed(f"get-up refused ({code} {j.get('error') or j.get('reason') or ''})")
-    wait_until(lambda: ses.behaviour().get("state") == "SONIC", timeout_s, f"get-up ({plan}) to SONIC", poll_s=0.5,
-               fail_if=lambda: ses.behaviour().get("state") in ("FAULT", "STOPPED") and "supervisor " + ses.behaviour().get("state"))
+        except StepFailed as exc:
+            if attempt == 2 or "FAULT" in str(exc) or "STOPPED" in str(exc):
+                raise
+            print(f"SHOWCASE   get-up attempt {attempt + 1} ended ({exc}); again", flush=True)
+            wait_until(lambda: ses.behaviour().get("state") in ("LYING", "SETTLE"), 60.0, "supervisor idle", poll_s=0.5)
+            plan = ses.behaviour().get("plan")
     time.sleep(args_stand_s)                                     # the page disarms and resets at a new deploy: let that pass, then arm; SONIC stands first
     return f"plan {plan}, SONIC up at t_sim {ses.sim_t():.1f}"
 
