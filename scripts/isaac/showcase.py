@@ -157,33 +157,48 @@ def run_task(ses: Session, timeout_s: float, what: str) -> str:
     return f"{t.get('state')} {t.get('message') or ''}".strip()
 
 
-def plan_path(ses: Session, goals: list[tuple[float, float]], what: str) -> list[tuple[float, float]]:
-    """The route the map planner finds to the first goal it accepts, WITHOUT starting click-to-go (the plan is cancelled; the walk is sentences)."""
+def nav_mission(ses: Session, goals: list[tuple[float, float]], what: str, timeout_s: float = 240.0) -> str:
+    """A NAV MISSION through the stack's own goal service (the page's click-to-go: /nav/goal -> /nav/confirm, armed, hold to run): the first goal the
+    planner accepts. The service walks the route itself and REPLANS around what the safety layer reports (blocked / evidence on the route / floor
+    missing, config nav: keys), so an obstacle makes it go another way, not stop. Ends at SUCCEEDED; FAILED / STOPPED fail the step."""
     refused = []
     for gx, gy in goals:
+        arm(ses)
         code, j = ses.api("/nav/goal", {"x": round(gx, 3), "y": round(gy, 3), "z": 0.0}, timeout=8.0)
         if code == 200 and j.get("accepted"):
-            ses.api("/nav/cancel", {}, timeout=4.0)
-            return [tuple(p[:2]) for p in j["path"]]
+            break
         refused.append(str(j.get("reason") or j.get("detail") or code))
-    raise StepFailed(f"{what}: the planner refused {len(refused)} goals ({sorted(set(refused))[:3]})")
+    else:
+        raise StepFailed(f"{what}: the planner refused {len(refused)} goals ({sorted(set(refused))[:3]})")
+    length = j.get("length_m")
+    ses.mode, ses.hold = "ros", True
+    time.sleep(0.4)
+    code, c = ses.api("/nav/confirm", {"id": j["id"], "accept_relaxations": bool(j.get("relaxations"))}, timeout=8.0)
+    if code != 200 or not c.get("started"):
+        ses.hold = False
+        raise StepFailed(f"{what}: not started ({c.get('reason') or c.get('detail') or code})")
+    seen = {"running": False, "replans": 0}
 
+    def done():
+        st = ses.api("/nav/state", timeout=2.0)[1]
+        seen["running"] |= st.get("state") == "RUNNING"
+        seen["replans"] = max(seen["replans"], int(st.get("replans") or 0))
+        return st if st.get("state") in ("SUCCEEDED", "FAILED", "STOPPED") else None
 
-def walk_path(ses: Session, path: list[tuple[float, float]], what: str, tol_m: float = 0.35) -> str:
-    """Walk the path's corners with sentences, closed loop on the pose (turn, go forward, look again); no click-to-go."""
-    n = 0
-    for wx, wy in path[1:]:
-        for _ in range(8):
-            t = ses.state["truth"]
-            turn, move, dist = leg_sentences(t["x"], t["y"], t["yaw"], wx, wy)
-            if dist < tol_m or move is None:
-                break
-            for sent in (turn, move):
-                if sent:
-                    say(ses, sent, 90.0, what)
-                    n += 1
+    def broken():
+        s = ses.state
+        if (s.get("truth") or {}).get("fallen"):
+            return "the robot fell"
+        return "stop latched" if s.get("stop_latched") else None
+    try:
+        st = wait_until(done, timeout_s, what, poll_s=0.5, fail_if=broken)
+    finally:
+        ses.hold = False
+        ses.api("/nav/cancel", {}, timeout=4.0)
     t = ses.state["truth"]
-    return f"{n} sentences, ended at ({t['x']:.2f}, {t['y']:.2f}) for the corner ({path[-1][0]:.2f}, {path[-1][1]:.2f})"
+    if st.get("state") != "SUCCEEDED":
+        raise StepFailed(f"{what}: {st.get('state')} {st.get('reason') or ''} after {seen['replans']} replans")
+    return f"nav mission {length} m, {seen['replans']} replans, ended at ({t['x']:.2f}, {t['y']:.2f})"
 
 
 def arm(ses: Session) -> str:
@@ -226,12 +241,23 @@ def face(ses: Session, tx: float, ty: float, tol_deg: float = 8.0) -> str:
     return "facing"
 
 
-def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str) -> str:
-    """The route the planner finds to the standing point, walked by sentences, then turned to look at the object."""
-    r = walk_path(ses, plan_path(ses, [tuple(stand["stand"])], what), what)
-    face(ses, *look_at)
+def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str, lead_in_m: float = 1.0) -> str:
+    """Nav missions to the standing point through a lead-in point `lead_in_m` further out (so the last leg already points at the object: the
+    camera-only safety stage often fails closed on a turn in place near a desk), then a turn only when the heading is still off by > 25 deg."""
+    sx, sy = stand["stand"]
+    ux, uy = -math.cos(stand["yaw"]), -math.sin(stand["yaw"])
+    notes = []
+    try:
+        notes.append(nav_mission(ses, [(sx + lead_in_m * ux, sy + lead_in_m * uy)], what + " (lead-in)"))
+    except StepFailed as exc:
+        notes.append(f"no lead-in ({exc})")
+    notes.append(nav_mission(ses, [(sx, sy)], what))
     t = ses.state["truth"]
-    return f"{r}; facing {math.degrees(t['yaw']):.0f} deg (want {math.degrees(stand['yaw']):.0f})"
+    err = abs(math.degrees((math.atan2(look_at[1] - t["y"], look_at[0] - t["x"]) - t["yaw"] + math.pi) % (2 * math.pi) - math.pi))
+    if err > 25.0:
+        face(ses, *look_at, tol_deg=25.0)
+    t = ses.state["truth"]
+    return f"{'; '.join(notes)}; facing {math.degrees(t['yaw']):.0f} deg (want {math.degrees(stand['yaw']):.0f})"
 
 
 def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> list[Step]:
