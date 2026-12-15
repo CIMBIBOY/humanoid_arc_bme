@@ -13,7 +13,7 @@ from .planner2d import floor_height, supported
 
 
 def costmap(idx: np.ndarray, stamps: np.ndarray, voxel: float, pose_xy, now: float, radius: float = 6.0, z_min: float = 0.15,
-            z_max: float = 1.30, inflate_m: float = 0.35, recent_s: float = 30.0) -> dict:
+            z_max: float = 1.30, inflate_m: float = 0.35, recent_s: float = 30.0, body_m: float = 0.30) -> dict:
     """idx: (N, 3) voxel indices in odom; stamps: (N,) last seen. Returns cell indices (multiply by `res`, odom) as flat [ix, iy, ...]."""
     out = {"res": voxel, "inflate_m": inflate_m, "floor_z": None, "occupied": [], "old": [], "margin": []}
     if len(idx) == 0 or pose_xy is None:
@@ -39,8 +39,12 @@ def costmap(idx: np.ndarray, stamps: np.ndarray, voxel: float, pose_xy, now: flo
     occ = np.zeros((size, size), dtype=bool)
     fresh = np.zeros_like(occ)
     occ[ij[band, 0], ij[band, 1]] = True
+    if body_m > 0:                                                  # the robot's own body (legs, arms, stand) is no obstacle: the same idea as the guard's body_inside_m
+        xx, yy = np.ogrid[:size, :size]
+        occ &= np.hypot(xx - n, yy - n) * voxel > body_m
     r = band & (now - t <= recent_s)
     fresh[ij[r, 0], ij[r, 1]] = True
+    fresh &= occ
     k = int(np.ceil(inflate_m / voxel))
     grown = np.zeros_like(occ)
     for dx in range(-k, k + 1):

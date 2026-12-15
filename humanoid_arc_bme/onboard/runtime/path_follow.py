@@ -93,7 +93,16 @@ PARTIAL_GAIN_M = 0.3        # a new goal's part route must end at least this muc
 MAP_BLOCKED_BEFORE_REPLAN_S = 1.0
 PIVOT_OVER = 3.0                  # walk_wz_max: a wanted turn rate this many times the walking limit is turned in place
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
+AWAY_REPLANS = 3          # this many part routes in a row that lead away from the goal: stand and say so, do not turn round after each one (2026-12-15)
 TRAVEL_FACTOR, TRAVEL_EXTRA_M = 3.0, 10.0   # a goal is dropped after walking this much more than its straight distance (exploring in circles)
+
+
+def leads_away(route, here, goal) -> bool:
+    """A part route that does not end at least PARTIAL_GAIN_M nearer to the goal than the robot stands."""
+    return bool(getattr(route, "partial", False)) and math.dist(route[-1], goal) > math.dist(here, goal) - PARTIAL_GAIN_M
+
+
+BACK_AFTER_S, BACK_S, BACK_V, MAX_BACKS = 1.5, 1.5, -0.3, 2   # boxed in (no route): after this long step back this long at this speed, this often per goal
 
 
 class Route(list):
@@ -117,6 +126,7 @@ class NavSessionAdapter:
         self.gen = 0                     # bumped by every stop: a route planned before it is refused
         self.goals: list = []
         self.replans = 0
+        self._away = 0
         self.blocked_fn = None           # () -> distance (m) of what stops the robot now, else None (set by cli.py)
         self.route_clear = None          # (path, extra points) -> bool (set by cli.py)
         self.lock = None                 # the runtime lock, for the replanner thread
@@ -240,6 +250,7 @@ class NavSessionAdapter:
             raise ValueError("stopped or cancelled while planning")
         self.gen += 1                    # a replan of the previous goal that is still running is now void
         self.virtual, self.hold_route = [], False
+        self._backs, self._hold_since, self._back_until = 0, None, 0.0
         self._load_route(path)
         self.goals, self.replans, self.goal_reason = list(path.goals), 0, ""
         self._loaded_at, self._started = self.clock(), False
@@ -274,7 +285,7 @@ class NavSessionAdapter:
         if math.dist(pos, self._at) > 0.2:                # (steps of 0.2 m: pose noise does not add up)
             self._walked, self._at = self._walked + math.dist(pos, self._at), pos
         if math.dist(pos, self._mark) > PROGRESS_M:       # getting somewhere: start the replan count again
-            self._mark, self.replans = pos, 0
+            self._mark, self.replans, self._away = pos, 0, 0
         if self._walked > self._budget:
             self._locked_stop(f"gave up after walking {self._walked:.0f} m")
             return "gave up"
@@ -327,6 +338,13 @@ class NavSessionAdapter:
                     # plans without them. The guard still stops the robot at anything that is really there.
                     self.virtual = []
             return "no route"
+        # Replans may explore (going round something leads away for a while), but not forever: 2026-12-15 on the robot the goal was next to unseen
+        # floor, every replan picked another edge of the seen floor (behind the robot, beside it), and the robot turned 150 degrees after each one.
+        self._away = getattr(self, "_away", 0) + 1 if leads_away(route, here, goals[-1]) else 0
+        if self._away >= AWAY_REPLANS:
+            self._away = 0
+            self._locked_stop("no way toward the goal on the floor seen so far (%d part routes in a row lead away): choose a nearer point, or look around first" % AWAY_REPLANS)
+            return "gave up"
         with self.lock or contextlib.nullcontext():
             if self.gen != gen0 or route.gen != gen0 or not self._active:
                 return None
@@ -414,8 +432,23 @@ class NavSessionAdapter:
                 return (0.0, 0.0, 0.0)
             while len(self.goals) > 1 and math.dist((self.fix[1], self.fix[2]), self.goals[0]) < 0.5:
                 self.goals.pop(0)
-            if self._arrived() or self.hold_route:
+            if self._arrived():
                 return (0.0, 0.0, 0.0)
+            if self.hold_route:
+                # No way through from here (2026-12-15: boxed in, 'no route' for 27 s): step back a little (about 0.45 m), then the replan
+                # looks again from there. The obstacle stage still guards the rear (the lidar's map); it may refuse, then the robot stands.
+                since = getattr(self, "_hold_since", None)
+                since = self._hold_since = now if since is None else since
+                until = getattr(self, "_back_until", 0.0)
+                if now < until:
+                    self._sent.append((now, BACK_V, 0.0))
+                    return (BACK_V, 0.0, 0.0)
+                if now - since >= BACK_AFTER_S and getattr(self, "_backs", 0) < MAX_BACKS:
+                    self._backs = getattr(self, "_backs", 0) + 1
+                    self._back_until, self._hold_since = now + BACK_S, None
+                    return (BACK_V, 0.0, 0.0)
+                return (0.0, 0.0, 0.0)
+            self._hold_since = None
         if self._pending:
             self.s.start(now)
             self._pending = False

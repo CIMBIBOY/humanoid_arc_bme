@@ -472,7 +472,7 @@ class FootprintGuard:
 
     def body_cells(self, limit: int = 1500) -> list:
         """The obstacle cells in the body frame, nearest 1500, as [[x, y], ...] (for the arc check in the control process)."""
-        c = np.asarray(self._cells, dtype=float).reshape(-1, 2) if len(self._cells) else np.zeros((0, 2))
+        c = np.asarray(self._cells, dtype=float)[:, :2] if len(self._cells) else np.zeros((0, 2))      # cells are (x, y, z)
         if len(c) > limit:
             c = c[np.argsort(np.hypot(c[:, 0], c[:, 1]))[:limit]]
         return np.round(c, 3).tolist()

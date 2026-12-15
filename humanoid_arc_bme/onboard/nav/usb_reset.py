@@ -48,3 +48,41 @@ def usb_reset(root: str = "/dev/bus/usb", ioctl=fcntl.ioctl, settle_s: float = 4
         print(f"depth camera: USB reset of {', '.join(done)}", flush=True)
         time.sleep(settle_s)
     return done
+
+
+def sync_device_nodes(sys_root: str = "/sys/class", dev_root: str = "/dev", mknod=os.mknod, classes=("video4linux", "media")) -> list[str]:
+    """Create the /dev video and media nodes the kernel has now but this container does not.
+
+    The container gets its /dev/video* nodes when it starts (docker --device). A camera that re-enumerates (after a reset) comes back under NEW
+    numbers (video0-5 -> video6-11), the container still has the old nodes, and librealsense says "No device connected" until the page is
+    restarted (2026-12-15 robot log). /sys shows the new devices with their major:minor; as root with the cgroup rule c 81:* / c 189:* the
+    container can create the nodes itself. Stale nodes (a number that now means another device) are replaced. Returns the nodes created."""
+    made = []
+    for cls in classes:
+        for entry in sorted(glob.glob(os.path.join(sys_root, cls, "*"))):
+            name = os.path.basename(entry)
+            try:
+                with open(os.path.join(entry, "dev")) as fh:
+                    major, minor = (int(x) for x in fh.read().strip().split(":"))
+            except (OSError, ValueError):
+                continue
+            path = os.path.join(dev_root, name)
+            try:
+                st = os.stat(path)
+                if os.major(st.st_rdev) == major and os.minor(st.st_rdev) == minor:
+                    continue
+                os.unlink(path)                              # a stale node under this name
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                print(f"device node {path}: {e}", flush=True)
+                continue
+            try:
+                import stat as _stat
+                mknod(path, 0o666 | _stat.S_IFCHR, os.makedev(major, minor))
+                made.append(path)
+            except OSError as e:
+                print(f"device node {path} not created: {e}", flush=True)
+    if made:
+        print(f"depth camera: device nodes created: {', '.join(made)}", flush=True)
+    return made

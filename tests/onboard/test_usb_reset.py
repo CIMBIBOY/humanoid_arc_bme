@@ -36,3 +36,16 @@ def test_no_camera_or_no_permission_is_not_an_error(tmp_path):
         raise PermissionError(13, "denied")
     assert U.usb_reset(str(tmp_path), ioctl=deny, settle_s=0) == []
     assert os.path.exists(cam)
+
+
+def test_device_nodes_follow_the_kernel(tmp_path):
+    sysr, dev = tmp_path / "sys", tmp_path / "dev"
+    (dev).mkdir()
+    for n, (ma, mi) in {"video6": (81, 6), "video7": (81, 7)}.items():
+        d = sysr / "video4linux" / n
+        d.mkdir(parents=True)
+        (d / "dev").write_text(f"{ma}:{mi}\n")
+    made = []
+    U.sync_device_nodes(str(sysr), str(dev), mknod=lambda p, mode, rdev: made.append((os.path.basename(p), os.major(rdev), os.minor(rdev))))
+    assert made == [("video6", 81, 6), ("video7", 81, 7)]
+    assert U.sync_device_nodes(str(tmp_path / "none"), str(dev), mknod=lambda *a: made.append("x")) == []

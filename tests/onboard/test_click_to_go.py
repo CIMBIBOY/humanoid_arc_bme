@@ -397,3 +397,14 @@ def test_a_route_blocked_for_one_look_is_not_replanned():
         r.t += 0.6
         r.fix()
         assert r.nav.maintain() is None
+
+
+def test_a_part_route_that_leads_away_is_recognised():
+    from humanoid_arc_bme.onboard.runtime.path_follow import Route, leads_away
+
+    goal, here = (1.5, -1.4), (0.33, -0.39)
+    away, toward = Route([here, (-0.75, -0.35)]), Route([here, (1.0, -1.0)])
+    away.partial = toward.partial = True
+    full = Route([here, (-0.75, -0.35)])
+    full.partial = False
+    assert leads_away(away, here, goal) and not leads_away(toward, here, goal) and not leads_away(full, here, goal)

@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from .footprint_guard import DepthPoints, FootprintConfig, FootprintGuard
-from .usb_reset import usb_reset
+from .usb_reset import sync_device_nodes, usb_reset
 
 VIEW_PERIOD_S = 1.0          # the operator page's view of the guard is sent at most this often, and only while someone looks
 VIEW_WANTED_S = 2.5
@@ -35,6 +35,7 @@ def realsense_camera(cfg: dict):
     def open_():
         return RealSenseSource(mount, width=int(c.get("width", 640)), height=int(c.get("height", 480)), fps=int(c.get("fps", 15)))
 
+    sync_device_nodes()
     try:
         return open_()
     except RuntimeError as e:                # the firmware can stop answering after an unclean stop: reset the device, try once more
@@ -46,6 +47,7 @@ def realsense_camera(cfg: dict):
             print(f"depth camera still did not open ({e2}); USB reset")
             if not usb_reset():
                 raise
+            sync_device_nodes()
             return open_()
 
 
@@ -61,6 +63,7 @@ def _hardware_reset() -> None:
     except Exception as e:  # noqa: BLE001 - "No device connected", a control timeout: the USB reset is next
         print(f"depth camera: hardware_reset failed ({e})")
     time.sleep(8.0)
+    sync_device_nodes()                  # it came back under new /dev/video numbers: this container only has the old ones
 
 
 def _reset_and_open(camera_factory, cfg):
@@ -73,6 +76,7 @@ def _reset_and_open(camera_factory, cfg):
         print(f"depth camera did not open after the reset ({e}); USB reset")
         if not usb_reset():
             raise
+        sync_device_nodes()
         return camera_factory(cfg)
 
 

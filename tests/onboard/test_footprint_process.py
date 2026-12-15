@@ -89,3 +89,23 @@ def test_closing_the_depth_reader_waits_for_a_read_in_progress():
     assert reading.wait(2)
     d.close()
     assert done.is_set() and not d._thread.is_alive()
+
+
+def test_body_cells_and_the_arc_distance_work_with_xyz_cells():
+    """Regression 2026-12-15: body_cells reshaped the (N, 3) cells to (-1, 2): an odd count stopped the guard ("cannot reshape array of size 5223")."""
+    from humanoid_arc_bme.onboard.nav.footprint_guard import FootprintGuard
+
+    g = FootprintGuard.__new__(FootprintGuard)
+    for n in (0, 1, 5, 7, 1741, 2000):
+        g._cells = np.c_[np.linspace(0.4, 2.0, n), np.zeros(n), np.full(n, 0.5)] if n else np.zeros((0, 3))
+        cells = g.body_cells()
+        assert len(cells) == min(n, 1500) and (n == 0 or len(cells[0]) == 2)
+    box = np.c_[np.full(201, 1.5), np.linspace(-0.1, 0.1, 201), np.full(201, 0.5)]
+    worker, closers = start(np.vstack([floor(), box]))
+    try:
+        assert wait(lambda: worker(1)) is not None, worker.why(1)
+        a = wait(lambda: worker.arc_distance(0.4, 0.0, [0.0]))
+        assert a is not None and 1.2 < a < 1.6 and worker.error is None
+    finally:
+        for c in closers:
+            c()
