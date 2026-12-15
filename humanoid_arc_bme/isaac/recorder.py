@@ -365,6 +365,7 @@ class Recorder:
         self.n = 0                                           # frames written
         self._next = 0.0                                     # simulation time of the next frame
         self._t0 = 0.0                                       # simulation time of frame 0
+        self._slice = 0.0                                    # simulated time one outer step (= one render) advances; set by attach
         self._last = None                                    # bytes of the last frame (repeated when a read comes back empty)
         self._warm = 0
         self._rp = self._annot = self._cam_xf = None
@@ -415,7 +416,8 @@ class Recorder:
             self._next = -1.0
             sim.step()
         self._warm = 0
-        self._t0 = self._next = sim.t
+        self._slice = sim.dt * (sim.steps_per_outer if sim.rig is not None else 1)
+        self._t0 = self._next = sim.t + self._slice          # the first recorded render shows the state one step from now
         self._open_ffmpeg()
         return self
 
@@ -474,7 +476,7 @@ class Recorder:
     def due(self, t: float) -> bool:
         """True when a frame is to be RENDERED now. While `hold_cb()` is true (e.g. the SONIC hand-over, which refuses an rt/lowstate gap of more
         than 20 ms: a render is a 15-30 ms stall of this thread) the last picture is repeated with a fresh overlay instead: no render, no stall."""
-        if self.closed or t < self._next - 1e-9:
+        if self.closed or t + self._slice < self._next - 1e-9:        # the render shows the state at the END of the step that is about to run
             return False
         if self.hold_cb is not None and self._raw is not None and self.hold_cb():
             self._st["held"] += 1
@@ -492,7 +494,7 @@ class Recorder:
             self._pose((c.fixed_eye, c.fixed_look))
         else:
             tr = self.robot.truth()
-            dt = self._overdue(sim.t) / c.fps
+            dt = self._overdue(sim.t + self._slice) / c.fps
             self._pose(self.cam.update(dt, tr["pos"], self.clearance) if c.camera == "orbit"
                        else self.cam.update(dt, tr["pos"], heading_of(tr["quat"]), self.clearance))
         self._enable(True)

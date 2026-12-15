@@ -155,6 +155,7 @@ class PanelSource:
     def __init__(self, live, font_px: int = 17, costmap_cells=None):
         self.live, self.font = live, load_font(font_px)
         self._key = None
+        self._column = None
         self._cache: dict = {}
         if costmap_cells is None:
             from humanoid_arc_bme.navmap.sim_glue import sim_dynamic_cells
@@ -174,6 +175,7 @@ class PanelSource:
         pose = state.get("pose")
         cm = None if pose is None else costmap_image(
             self._cost_px, cells, (pose["x"], pose["y"], pose["yaw"]), (gs or {}).get("path"), (gs or {}).get("goal"))
+        self._column = None
         self._cache = {"cells": cells, "costmap": cm, "depth": get("d435_depth"), "rgb": get("d435_sem") if "d435_sem" in imgs else get("d435_rgb"),
                        "lines": state_lines(state, gs)}
 
@@ -185,5 +187,8 @@ class PanelSource:
         if key != self._key:
             self._key = key
             self._refresh(snap)
-        c = self._cache
-        return compose_column(width, height, c["lines"], c["costmap"], c["depth"], c["rgb"], self.font)
+            self._column = None
+        if self._column is None or self._column.shape[:2] != (height, width):          # composed once per sensor frame, not per video frame
+            c = self._cache
+            self._column = compose_column(width, height, c["lines"], c["costmap"], c["depth"], c["rgb"], self.font)
+        return self._column

@@ -24,7 +24,7 @@ import numpy as np
 
 
 class SampleBuffer:
-    def __init__(self, delay_s: float = 0.04, servo: float = 0.05, max_gap_s: float = 0.25, keep_s: float = 1.0, tau_s: float = 1.0):
+    def __init__(self, delay_s: float = 0.04, servo: float = 0.05, max_gap_s: float = 0.25, keep_s: float = 4.0, tau_s: float = 1.0):
         self.tau_s = tau_s
         self.delay_s, self.servo, self.max_gap_s, self.keep_s = delay_s, servo, max_gap_s, keep_s
         self._t: list[float] = []

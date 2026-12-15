@@ -207,3 +207,16 @@ def test_recorder_fps_zero_means_auto_and_config_flags():
     assert d.fps == 0 and d.camera == "orbit" and d.panel_width == 0
     p = R.config_from_args(ap.parse_args(["--record-panels"]))
     assert (p.width, p.height, p.panel_width) == (1280, 1080, 640)
+
+
+def test_schedule_at_the_slice_rate_gives_one_frame_per_render_and_no_repeats():
+    rec = R.Recorder("unused.mp4", R.RecorderConfig(fps=20, queue_frames=100))
+    rec._slice = 0.05                                                                  # the render process: one outer step = one 50 ms slice
+    rec._t0 = rec._next = 0.0 + rec._slice                                              # as attach() sets it
+    t = 0.0
+    for _ in range(40):
+        assert rec.due(t)                                                               # every slice is a frame
+        t += 0.05                                                                       # the step runs; the render shows the state at its end
+        assert rec._overdue(t) == 1
+        rec._put(b"x", rec._overdue(t))
+    assert rec.n == 40
