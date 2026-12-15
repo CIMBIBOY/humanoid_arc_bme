@@ -357,6 +357,11 @@ copy the block into robot_runtime.yaml; unknown keys or bad values stop the star
   is `>= turn_clearance_m`. `turn_clearance_away_m` (default = `turn_clearance_m`) applies to a turn AWAY from the nearer front sector.
   The direction is decided from the +-45 deg corridors of a heading-aware source (the separate guard): if left < right, the obstacle is on the left,
   so a CW turn (wz < 0) is away. A straight-only source (in-process lidar) cannot tell left from right, so it always uses the stricter `turn_clearance_m`.
+- A source with `turn_sides()` (the footprint guard, and since 2026-12-15 the pipeline runner's `RunnerClearance` of the camera + lidar cost map) lets
+  the turn use the RADIAL distance from the body axis (nav/turn_sides.py, swept circle) instead of the forward corridor x: a cell at (0.275, -0.325)
+  is 0.43 m off the axis and no longer refuses the turn. A cell inside `turn_clearance_m` of the axis, on the raw cost map or in the obstacle memory, still does.
+- `stop_detail` (runner) lists only measured sources as `limiting`: a camera term is `null` when `camera_obstacles` is false or the floor fit failed
+  (the fail-closed 0.0 is no drop), with `camera_used` and `ground_ok` in the event.
 - Status / log: `obstacle` in the status gains `mode: stopdist` and `d_stop` next to `distance` (the reading) and `reason`. The start-up
   logs the `obstacle_stage_config` event. The ramp mode's status dict is unchanged.
 - The memory (blind zone, walk-dead-band travel, turn_memory slow turn, CLEAR MEMORY) works the same way in both modes.
