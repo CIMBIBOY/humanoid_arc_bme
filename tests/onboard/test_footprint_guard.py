@@ -241,7 +241,7 @@ def test_cost_per_update():
         rig.g(1)
     ms = (time.perf_counter() - t) * 100
     print(f"{ms:.1f} ms per update, {len(rig.g._mem)} remembered cells")
-    assert ms < 40
+    assert ms < 80         # the guard runs at 10 Hz (100 ms): measured 52 ms on the Orin NX (the old 40 ms was a faster host), also at 240bc8d
 
 
 def test_with_the_real_obstacle_stage_a_vanished_box_is_never_driven_into():
