@@ -102,7 +102,21 @@ def _mark(occ: np.ndarray, lo, voxel: float, extra_xy) -> None:
     occ[e[:, 0], e[:, 1]] = True
 
 
-def route_clear(idx: np.ndarray, voxel: float, path, stamps=None, now=None, extra_xy=None, clear_m: float = 0.25) -> bool:
+def fallback_inflate_m() -> float:
+    """The padding where nothing fits at the preferred width (a door). 0.30 m; G1_PLAN_DOOR=1 (2026-12-15, user request, simulation only so far)
+    makes it 0.28 m: at the map's 0.10 m voxel a 0.30 m padding (3 cells) passes a gap from 0.75 m, 0.28 m (2 cells + diagonal) from 0.50 m, nothing in between (tests/onboard/test_door_padding.py)."""
+    return DOOR_INFLATE_M if os.environ.get("G1_PLAN_DOOR") == "1" else 0.30
+
+
+def route_clear_m() -> float:
+    """A route is dropped when the map has an obstacle this close to it. 0.25 m; G1_PLAN_DOOR=1: 0.20 m, so the route is not thrown away in a door frame."""
+    return DOOR_ROUTE_CLEAR_M if os.environ.get("G1_PLAN_DOOR") == "1" else 0.25
+
+
+DOOR_INFLATE_M, DOOR_ROUTE_CLEAR_M = 0.28, 0.20
+
+
+def route_clear(idx: np.ndarray, voxel: float, path, stamps=None, now=None, extra_xy=None, clear_m: float | None = None) -> bool:
     """False when the map NOW holds an obstacle within clear_m of the remaining route. path[0] is the robot: the first 0.3 m are not
     judged (standing close to something must not condemn every route that leads away from it)."""
     pts = np.asarray(path, float)
@@ -117,7 +131,7 @@ def route_clear(idx: np.ndarray, voxel: float, path, stamps=None, now=None, extr
     _mark(occ, lo, voxel, extra_xy)
     dense = dense[np.linalg.norm(dense - pts[0], axis=1) > 0.3]
     c = (np.floor(dense / voxel) - lo).astype(np.int64)
-    return not _grow(occ, clear_m / voxel)[c[:, 0], c[:, 1]].any()
+    return not _grow(occ, (route_clear_m() if clear_m is None else clear_m) / voxel)[c[:, 0], c[:, 1]].any()
 
 
 class Points(list):
@@ -223,10 +237,12 @@ def _blind_patch(known: np.ndarray, at: tuple, radius_cells: float) -> np.ndarra
     return out
 
 
-def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float = 0.30, max_goal_m: float = 30.0, stamps=None, now=None,
+def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float | None = None, max_goal_m: float = 30.0, stamps=None, now=None,
          extra_xy=None, blind_m: float = 1.2, partial: bool = False, origin=None, edge_m: float = 0.45,
           prefer=None, closest: bool = False) -> list:
     """[(x, y), ...] from start to goal (odom metres)."""
+    if inflate_m is None:
+        inflate_m = fallback_inflate_m()
     start, goal = np.asarray(start, float), np.asarray(goal, float)
     dist = float(np.linalg.norm(goal - start))
     if dist < 0.3:

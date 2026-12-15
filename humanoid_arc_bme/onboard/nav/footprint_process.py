@@ -14,6 +14,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+import numpy as np
+
 from .footprint_guard import DepthPoints, FootprintConfig, FootprintGuard
 
 VIEW_PERIOD_S = 1.0          # the operator page's view of the guard is sent at most this often, and only while someone looks
@@ -94,6 +96,7 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
                     out["result"] = (guard.clock(), stamp, fwd, rear)
                     out["sides"] = guard.turn_sides()
                     out["odom"] = guard.obstacle_points()
+                    out["body"] = guard.body_cells()
                 if msg["view"] and time.monotonic() - last_view >= VIEW_PERIOD_S:
                     last_view = time.monotonic()
                     out["view"] = (time.monotonic(), guard.view3d(*msg["view"]))       # its age_s / stale are as of now
@@ -189,6 +192,7 @@ class ProcessGuardWorker:
                 if out.get("frame") is not None:
                     self._frame = out["frame"]
                 self._odom = out.get("odom") or []
+                self._body = out.get("body") or []
                 if out["view"] is not None:
                     self._view = out["view"]
                 self._stop.wait(max(0.005, self.period - (time.monotonic() - t)))
@@ -211,6 +215,15 @@ class ProcessGuardWorker:
     def turn_sides(self) -> tuple | None:
         """FootprintGuard.turn_sides of the current result, or None without a fresh reading."""
         return None if self(1) is None else getattr(self, "_sides", None)
+
+    def arc_distance(self, vx: float, vy: float, wz_list, lag_s: float = 1.3, extra_half_m: float = 0.05, wz_min: float = 0.05) -> float | None:
+        """Distance along the commanded path (turn included) from the current result's cells; None without a fresh reading."""
+        if self(1) is None:
+            return None
+        from .arc_corridor import arc_distance
+        c = self.cfg
+        return arc_distance(np.asarray(getattr(self, "_body", []), dtype=float).reshape(-1, 2), vx, vy, wz_list, half_width=c.half_width,
+                            max_range=c.max_range, cell_m=c.cell_m, lag_s=lag_s, extra_half_m=extra_half_m, wz_min=wz_min)
 
     def why(self, direction: int = 1) -> str | None:
         if self(direction) is not None:

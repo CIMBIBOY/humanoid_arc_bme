@@ -182,6 +182,14 @@ class ObstacleStage:
     steer_pass: bool = False
     steer_swept_half_m: float = 0.40
     steer_extra_run_m: float = 0.25
+    # ARC CHECK (2026-12-15, user request; default OFF, simulation/tests only until the numbers are approved): while translating AND turning,
+    # the distance is measured along the arc the body will take (commanded and measured yaw rate), not along the straight heading. The first
+    # v * arc_lag_s metres are still checked straight (the body starts to turn about 1.3 s after the command). Needs a source with
+    # arc_distance() (the depth guard); the obstacle memory is fed with the arc reading; no source answer keeps the straight rule.
+    arc_aware: bool = False
+    arc_lag_s: float = 1.3
+    arc_extra_half_m: float = 0.05
+    arc_wz_min: float = 0.05
     clock: Callable[[], float] = time.monotonic
     last: StageResult | None = field(default=None, init=False)
     _mem: dict = field(default_factory=dict, init=False, repr=False)
@@ -293,7 +301,7 @@ class ObstacleStage:
     def cap_for(self, d: float) -> float:
         return min(self.v_nominal, math.sqrt(2.0 * self.a_stop * max(0.0, d - self.d_margin)))
 
-    def _read(self, direction: int, heading: float = 0.0):
+    def _read(self, direction: int, heading: float = 0.0, cmd=None):
         """The source's reading (heading-aware when the source accepts a heading: MEDIUM-2), combined with the memory (HIGH-2)."""
         try:
             if getattr(self.distance, "heading_aware", False):       # e.g. GuardClient: a corridor turned into the travel direction
@@ -302,6 +310,8 @@ class ObstacleStage:
                 d = self.distance(direction)
         except Exception:  # noqa: BLE001 - a crashing source is no reading
             d = None
+        if d is not None and cmd is not None:
+            d = self._arc(cmd, direction, d)                     # the path the body will take, before the memory sees the reading
         self.__dict__.setdefault("_raw", {})[direction] = d      # the source's own (current) reading, without the memory
         if d is None:
             return None
@@ -572,7 +582,7 @@ class ObstacleStage:
                     return StageResult(ZERO, 0.0, "blocked", float(front), 0.0, 0)          # the body would sweep into it
             return StageResult(cmd, 1.0, "clear", None, None, 0)
         heading = math.atan2(vy, vx) if direction > 0 else math.atan2(-vy, -vx)
-        d = self._read(direction, heading)
+        d = self._read(direction, heading, cmd)
         if d is None:
             return StageResult(ZERO, 0.0, "no_reading", None, 0.0, direction, self._source_why(direction))
         if not isinstance(d, (int, float)) or isinstance(d, bool) or d != d or d < 0 or d == -math.inf:
@@ -590,6 +600,38 @@ class ObstacleStage:
         if d == math.inf:
             return self._scale(cmd, trans, self.v_nominal, "clear", d, direction)
         return self._scale(cmd, trans, self.cap_for(float(d)), "capped", float(d), direction)
+
+    def _yaw_rate_now(self) -> float | None:
+        """Measured yaw rate (rad/s) from the heading history of the last 0.5 s; None when the heading is not measured."""
+        y = self._yaw_now()
+        if y is None:
+            return None
+        now = self.clock()
+        h = self.__dict__.setdefault("_yaw_hist", [])
+        h.append((now, y))
+        del h[:-40]
+        old = [p for p in h if now - p[0] <= 0.5]
+        if len(old) < 2 or old[-1][0] - old[0][0] < 0.2:
+            return None
+        return math.remainder(old[-1][1] - old[0][1], 2 * math.pi) / (old[-1][0] - old[0][0])
+
+    def _arc(self, cmd, direction: int, d):
+        """The straight reading `d`, or the distance along the turning path (arc_aware). Falls back to `d` when it cannot be judged."""
+        wz = cmd[2]
+        meas = self._yaw_rate_now() if self.arc_aware else None
+        if not self.arc_aware or direction == 0 or (abs(wz) < self.arc_wz_min and (meas is None or abs(meas) < self.arc_wz_min)):
+            return d
+        fn = getattr(self.distance, "arc_distance", None)
+        if fn is None:                                                   # no arc source: the straight rule
+            return d
+        try:
+            rates = [wz] + ([meas] if meas is not None else [])
+            a = fn(cmd[0], cmd[1], rates, self.arc_lag_s, self.arc_extra_half_m, self.arc_wz_min)
+        except Exception:  # noqa: BLE001 - a failing arc check is no reading of its own: keep the straight one
+            return d
+        if a is None or not isinstance(a, (int, float)) or isinstance(a, bool) or a != a or a < 0:
+            return d
+        return float(a)
 
     def _memory_clear_of_path(self, m, heading: float) -> bool:
         """The remembered point is out of the swept body of the commanded walk direction `heading` (body frame). The point was latched at
@@ -677,7 +719,7 @@ CONFIG_KEYS = ("mode", "stop_table", "reaction_s", "stop_margin_m", "turn_cleara
                "a_stop", "d_margin", "memory_s", "memory_range_m", "memory_confirm_frames", "memory_confirm_s", "memory_clear_lateral_m", "turn_memory_min_m",
                "turn_memory_floor_m", "turn_memory_close_s", "memory_release_s", "memory_release_margin_m", "memory_release_min_m",
                "memory_travel_gain", "cap_flip_ticks", "cap_flip_s", "walk_hold_s", "walk_hold_min_mps", "hard_floor_m",
-               "hard_margin_m", "steer_pass", "steer_swept_half_m", "steer_extra_run_m")
+               "hard_margin_m", "steer_pass", "steer_swept_half_m", "steer_extra_run_m", "arc_aware", "arc_lag_s", "arc_extra_half_m", "arc_wz_min")
 
 
 def configure(stage: "ObstacleStage", cfg: dict | None) -> "ObstacleStage":

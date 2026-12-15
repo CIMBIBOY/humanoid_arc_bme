@@ -470,6 +470,13 @@ class FootprintGuard:
         pts = [((i + 0.5) * 0.1, (j + 0.5) * 0.1) for (i, j), (first, last) in self._solid.items() if last - first >= SOLID_AFTER_S]
         return [p for p in pts if math.hypot(p[0] - pose[0], p[1] - pose[1]) <= within_m]
 
+    def body_cells(self, limit: int = 1500) -> list:
+        """The obstacle cells in the body frame, nearest 1500, as [[x, y], ...] (for the arc check in the control process)."""
+        c = np.asarray(self._cells, dtype=float).reshape(-1, 2) if len(self._cells) else np.zeros((0, 2))
+        if len(c) > limit:
+            c = c[np.argsort(np.hypot(c[:, 0], c[:, 1]))[:limit]]
+        return np.round(c, 3).tolist()
+
     def snapshot(self) -> tuple:
         """(oldest input stamp or None, forward reading, rear reading)."""
         if self._stamp is None:
@@ -527,6 +534,7 @@ class GuardWorker:
             self._result = None if stamp is None else (self.guard.clock(), stamp, fwd, rear, gen)
             self._sides = self.guard.turn_sides()
             self._odom = self.guard.obstacle_points()
+            self._body = self.guard.body_cells()
             self.error = None
         except Exception as e:  # noqa: BLE001 - any failure means no reading
             self._result, self.error = None, f"{type(e).__name__}: {e}"
@@ -562,6 +570,15 @@ class GuardWorker:
     def turn_sides(self) -> tuple | None:
         """FootprintGuard.turn_sides of the current result, or None without a fresh reading."""
         return None if self(1) is None else getattr(self, "_sides", None)
+
+    def arc_distance(self, vx: float, vy: float, wz_list, lag_s: float = 1.3, extra_half_m: float = 0.05, wz_min: float = 0.05) -> float | None:
+        """Distance along the commanded path (turn included) from the current result's cells; None without a fresh reading."""
+        if self(1) is None:
+            return None
+        from .arc_corridor import arc_distance
+        c = self.guard.cfg
+        return arc_distance(np.asarray(getattr(self, "_body", []), dtype=float).reshape(-1, 2), vx, vy, wz_list, half_width=c.half_width,
+                            max_range=c.max_range, cell_m=c.cell_m, lag_s=lag_s, extra_half_m=extra_half_m, wz_min=wz_min)
 
     def view3d(self, max_points: int = 12000, cell: float = 0.03) -> dict:
         return self.guard.view3d(max_points, cell)
