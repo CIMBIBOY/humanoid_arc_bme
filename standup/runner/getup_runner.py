@@ -705,6 +705,26 @@ class KeyReader:
             termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self._old)
 
 
+PUBLISH_SLOW_S = 0.02
+
+
+def make_foreign_reader(topic: str, msg_type, handler, queue_len: int = 10):
+    """A subscriber that never sees this process's own writes (QoS IgnoreLocal.Process) and returns the sdk2py channel.
+
+    WHY (found 2026-12-15, Isaac run e2e_fall_fwd3, reproduced without Isaac with a foreign 500 Hz writer): with a listener reader
+    (unitree_sdk2py's ChannelSubscriber.Init(handler, n) installs on_data_available) on the same topic this process WRITES, a write
+    deadlocks the whole process. cyclonedds-python's ddspy_write calls dds_write with the GIL held; dds_write delivers locally to our
+    own reader and waits for a listener callback of that reader that is already running (a foreign sample, on CycloneDDS's receive
+    thread) to end; that callback needs the GIL. Neither can go on: no Python thread runs again, the 50 Hz loop and the motors' only
+    writer included. It needs a foreign sample in flight at the moment of our write: exactly the first reflex command while SONIC
+    still writes. With IgnoreLocal.Process the writer and this reader are never matched: no local delivery, nothing to wait for."""
+    from cyclonedds.qos import Policy, Qos
+    from unitree_sdk2py.core.channel import ChannelFactory
+    ch = ChannelFactory().CreateChannel(topic, msg_type)
+    ch.SetReader(Qos(Policy.IgnoreLocal.Process), handler, queue_len)
+    return ch
+
+
 class DdsLink:
     """rt/lowstate subscriber (always), rt/lowcmd subscriber to see other writers (always), rt/lowcmd publisher ONLY with
     allow_lowcmd. Needs unitree_sdk2py. Never constructed by the tests."""
@@ -724,8 +744,7 @@ class DdsLink:
         self.can_command = False
         self._sub = ChannelSubscriber("rt/lowstate", LowState_)
         self._sub.Init(self._on_state, 10)
-        self._cmd_sub = ChannelSubscriber("rt/lowcmd", LowCmd_)
-        self._cmd_sub.Init(self._on_cmd, 10)
+        self._cmd_sub = make_foreign_reader("rt/lowcmd", LowCmd_, self._on_cmd, 10)
         self.keys: KeyReader | None = None  # started after the typed confirmation (it would swallow the typing)
         if allow_lowcmd:
             from unitree_sdk2py.comm.motion_switcher.motion_switcher_client import MotionSwitcherClient
@@ -812,7 +831,15 @@ class DdsLink:
         m.crc = self._crc.Crc(m)
         with self._lock:
             self._own_crc.append(int(m.crc))
+        t0 = time.monotonic()
         self._pub.Write(m)
+        d = time.monotonic() - t0
+        self.pub_max_s = max(self.pub_max_s, d)
+        if d > PUBLISH_SLOW_S:
+            self.pub_slow += 1
+
+    pub_max_s = 0.0          # longest Write so far (s); a Write is a blocking C call: the supervisor's stall watchdog dumps the stacks
+    pub_slow = 0             # Writes slower than PUBLISH_SLOW_S (reported in the supervisor's summary)
 
     def close(self):
         if self.keys is not None:

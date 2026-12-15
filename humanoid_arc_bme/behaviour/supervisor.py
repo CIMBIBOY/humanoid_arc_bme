@@ -67,6 +67,7 @@ RUNNER_HOLD = ("POLICY_HOLD", "ESTOP_HOLD")
 RUNNER_STANDING_HOLDS = RUNNER_HANDOVER + RUNNER_HOLD    # the runner holds a standing robot: the fall guard is armed
 ROGUE_MSGS, ROGUE_WINDOW_S = 3, 0.1   # that many SONIC rt/lowcmd within this window after the grace = SONIC ignores its stop gate
 ROGUE_QUIET_S, ROGUE_WAIT_S = 0.06, 1.0   # after the SIGKILL: its rt/lowcmd silent this long = gone; not silent within ROGUE_WAIT_S -> FAULT
+PUBLISH_SLOW_S = 0.05    # s: a link.publish slower than this is counted (Supervisor.publish_slow) and reported once
 STOP_GRACE_S = 0.1       # s: SONIC rt/lowcmd ARRIVING (receive time) later than the stop-gate touch + this = the gate is ignored (the patch
                          # stops within 2 ms; the margin is for a delayed DDS callback on a loaded host)
 
@@ -122,6 +123,7 @@ class Supervisor:
         self.last_cmd = None
         self.next_idle_t = 0.0
         self.exc_streak, self.fatal = 0, False
+        self.publish_max_s, self.publish_slow = 0.0, 0
         self.unsafe_writes = 0                # bugs caught by _publish (must stay 0)
         self.noted: set = set()
         self._runner_ev = 0
@@ -194,7 +196,14 @@ class Supervisor:
             self.unsafe_writes += 1
             self.note_once(f"unsafe{self.unsafe_writes}", f"BUG: a supervisor command while another writer may write (writer {self.writer}); not sent")
             return False
+        t0 = self.clock()
         self.link.publish(cmd)
+        d = self.clock() - t0
+        self.publish_max_s = max(self.publish_max_s, d)
+        if d > PUBLISH_SLOW_S:                       # a Write is a blocking C call: slow ones are counted and reported, never silent
+            self.publish_slow += 1
+            self.note_once("publish_slow", f"a DDS publish took {d * 1000:.0f} ms (limit {PUBLISH_SLOW_S * 1000:.0f} ms; "
+                                           f"stall.log in the run folder has the stacks of a stalled tick)")
         self.last_cmd = cmd
         self.counters["published"] += 1
         return True

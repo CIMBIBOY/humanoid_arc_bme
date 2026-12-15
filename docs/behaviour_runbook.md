@@ -71,6 +71,23 @@ Both are refused (exit 2, nothing sent or killed) while a supervisor holds the h
 the supervisor recorded when it spawned the deploy (`/tmp/g1_behaviour.deploy_pid`, removed when that deploy exits) or an explicit
 `--pid N`, and only if it is a g1_deploy process of the calling user; never "whatever g1_deploy runs on the host".
 
+## A stalled supervisor (no log line, no answer on the control socket)
+
+A blocked C call that holds the GIL stops every Python thread, signal handlers included: SIGTERM does nothing, the control socket is
+silent, only SIGKILL ends it. The loop therefore arms faulthandler (`behaviour/stall.py`), which runs on its own C thread:
+
+- a tick that does not return within 0.5 s writes the stacks of ALL threads to `<run dir>/stall.log`, and again every 0.5 s while it
+  lasts (the timer is re-armed by the loop every 0.1 s);
+- `kill -USR1 <pid>` writes the same dump on demand, also on a deadlocked process (the pid is in `<run dir>/pid`; the Isaac harness
+  sends it before it SIGKILLs a supervisor that did not end);
+- `summary.json` has `publish: {max_s, slow}` (Writes slower than 20 ms) and the events log reports a publish slower than 50 ms once.
+
+Read the dump from the bottom: the main thread's last Python frame says which call blocked. Cause found with this method
+(2026-12-15, `e2e_fall_fwd3`): the first reflex write deadlocked against a SONIC rt/lowcmd sample being delivered to the supervisor's
+own listener reader (GIL held in `ddspy_write`, the reader's listener waiting for the GIL). Fixed by reading rt/lowcmd with QoS
+IgnoreLocal.Process (`getup_runner.make_foreign_reader`); `tests/behaviour/test_stall_and_dds.py` reproduces it with real CycloneDDS
+(`ARC_DDS_CANARY=1` also runs the stock reader that hangs). Never add a DDS listener reader on a topic this process writes.
+
 ## Known limits
 
 - Rogue-SONIC detection after a stop gate counts rt/lowcmd ARRIVALS (receive time; the LowCmd sample carries no send time on this

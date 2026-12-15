@@ -30,6 +30,7 @@ import yaml
 
 from .standup_core import REPO
 from .client import DEFAULT_ENDPOINT
+from .stall import StallWatchdog
 
 DEFAULT_CONFIG = REPO / "config" / "behaviour.yaml"
 
@@ -357,6 +358,8 @@ def run(cfg: dict) -> int:
     server = ControlServer(str(cfg.get("control_endpoint") or DEFAULT_ENDPOINT))
     sonic = SonicProcess(sc, run_dir, pid_file=deploy_pid_path(cfg))
     logf = open(run_dir / "events.log", "a")
+    stall = StallWatchdog(run_dir / "stall.log")       # all-thread stacks when a tick stalls > 0.5 s, and on `kill -USR1 <pid>`
+    stall.start()
 
     def log(line):
         print(line, flush=True)
@@ -384,6 +387,7 @@ def run(cfg: dict) -> int:
                 loop["max_period_s"] = max(loop["max_period_s"], per)
                 loop["n_over_2dt"] += per > 2 * dt
             loop["prev"] = t0
+            stall.tick()
             server.poll(sup.handle)
             sup.tick()
             loop["max_tick_s"] = max(loop["max_tick_s"], time.monotonic() - t0)
@@ -416,11 +420,13 @@ def run(cfg: dict) -> int:
             log(f"EXIT with SONIC writing (released by the operator): deploy pid {sonic.pid} LEFT RUNNING UNSUPERVISED")
         (run_dir / "summary.json").write_text(json.dumps({"counters": sup.counters, "unsafe_writes": sup.unsafe_writes,
                                                           "loop": {k: v for k, v in loop.items() if k != "prev"}, "state": sup.state,
+                                                          "publish": {"max_s": getattr(link, "pub_max_s", None), "slow": getattr(link, "pub_slow", None)},
                                                           "released": sup.released, "events": list(sup.events), "faults": list(sup.faults)},
                                                          default=str))
         for c in (server, gateway):
             c.close()
         link.close()
+        stall.stop()
         logf.close()
         lock.close()
     return code

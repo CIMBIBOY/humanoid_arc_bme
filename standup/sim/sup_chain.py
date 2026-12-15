@@ -476,6 +476,13 @@ def cleanup() -> None:
         while group_alive(sup.pid) and time.time() - w0 < 5:
             time.sleep(0.1)
         if group_alive(sup.pid):
+            for pf in sorted((Path(args.out).parent / "sup").glob("*/pid")):     # evidence first: all-thread stacks into <run>/stall.log
+                try:
+                    os.kill(int(pf.read_text()), signal.SIGUSR1)
+                    OUT["supervisor_usr1"] = True
+                except (OSError, ValueError):
+                    pass
+            time.sleep(0.5)
             os.killpg(sup.pid, signal.SIGKILL)
             OUT["supervisor_killed"] = True
         sup.poll()

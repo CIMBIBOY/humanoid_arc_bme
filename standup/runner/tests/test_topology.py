@@ -147,8 +147,9 @@ def test_wait_for_deploy_timeout_names_the_topology(lay, tmp_path):
 RUNNER_FILES = ["getup_runner.py", "getup_scripted.py", "sonic_start.py", "gate_spec.py", "reposition.py"]
 SCRIPTED_FILES = ["player_core.py", "balance.py"]
 # What the demo path may import on the Jetson (JetPack 6: Python 3.10.12 aarch64, observed 2026-11-13): the standard library, numpy,
-# pyyaml (layout), pyzmq (start sender, gate mode), unitree_sdk2py (DDS, `run`/`dry-run`/`record`).
-ALLOWED = {"numpy", "yaml", "zmq", "unitree_sdk2py", "pytest"}
+# pyyaml (layout), pyzmq (start sender, gate mode), unitree_sdk2py (DDS, `run`/`dry-run`/`record`) and its own dependency cyclonedds
+# (only for the QoS of the foreign-only rt/lowcmd reader, getup_runner.make_foreign_reader).
+ALLOWED = {"numpy", "yaml", "zmq", "unitree_sdk2py", "cyclonedds", "pytest"}
 LOCAL = {"getup_runner", "getup_scripted", "sonic_start", "gate_spec", "reposition", "player_core", "balance",
          "humanoid_arc_bme"}   # this repo's package: only onboard/runtime/sonic_wire.py (stdlib only), checked below
 
