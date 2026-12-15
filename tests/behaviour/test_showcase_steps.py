@@ -134,6 +134,7 @@ def test_pick_target_prefers_another_room():
     t = pick_target(SCENE, (4.0, 3.0))
     assert t["id"] == "c1" and t["role"] == "book" and not t["same_room"] and t["support"] == "t1"
     assert pick_target(SCENE, (8.0, 3.0))["id"] == "c0"                   # robot in r1: the other room is r0
+    assert pick_target(SCENE, (4.0, 3.0), prefer="c0")["id"] == "c0"
     assert pick_target({"rooms": [], "objects": []}, (0, 0)) is None
 
 
@@ -144,7 +145,7 @@ def test_ring_goals_start_with_the_robot_side_and_the_sentences_parse():
     from humanoid_arc_bme.onboard.command.types import Move, Pick, Place
     g = ring_goals((0.0, 0.0), (5.0, 0.0))
     assert len(g) == 48 and g[0] == pytest.approx((1.0, 0.0)) and all(math.hypot(*p) in (pytest.approx(1.0), pytest.approx(1.2), pytest.approx(0.85)) for p in g)
-    assert isinstance(parse("go forward 1 meter"), Move) and isinstance(parse("pick up the can"), Pick) and isinstance(parse("place it on the front"), Place)
+    assert isinstance(parse("go forward 1 meter"), Move) and isinstance(parse("pick up the can"), Pick) and isinstance(parse("pick up the mug"), Pick) and isinstance(parse("place it on the front"), Place)
 
 
 def test_push_direction_picks_the_longer_free_run():
@@ -155,3 +156,17 @@ def test_push_direction_picks_the_longer_free_run():
     d, runs = push_direction(rooms, 3.0, 2.0, math.pi / 2)                  # facing north, 2 m of room each way
     assert runs == {"forward": 2.0, "backward": 2.0}
     assert push_direction(rooms, 50.0, 50.0, 0.0)[0] == "backward"
+
+
+def test_leg_sentences_parse_and_point_at_the_target():
+    from humanoid_arc_bme.isaac.showcase_steps import leg_sentences
+    from humanoid_arc_bme.onboard.command.grammar import LocalGrammarParser
+    from humanoid_arc_bme.onboard.command.types import Move, Turn
+    parse = LocalGrammarParser().parse
+    turn, move, d = leg_sentences(0, 0, 0.0, 0.0, 4.0)
+    assert turn == "turn left 90 degrees" and move == "go forward 2.5 meters" and d == pytest.approx(4.0)
+    assert isinstance(parse(turn), Turn) and isinstance(parse(move), Move)
+    assert leg_sentences(0, 0, math.pi / 2, 0.0, 1.0)[0] is None                      # already facing it
+    assert leg_sentences(0, 0, 0.0, 1.0, -1.0)[0] == "turn right 45 degrees"
+    assert leg_sentences(0, 0, 3.0, 0.0, 0.0)[:2] == (None, None)                    # arrived
+    assert isinstance(parse(leg_sentences(0, 0, 0.0, -3.0, 0.1)[0]), Turn)             # about 178 degrees: within the grammar's pi

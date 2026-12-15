@@ -131,8 +131,8 @@ def room_of(rooms: list[dict], x: float, y: float) -> str | None:
     return None
 
 
-def pick_target(scene: dict, start_xy: tuple[float, float]) -> dict | None:
-    """The movable clutter object lying on a fixed support, preferably in another room than `start_xy`, then the nearest to it:
+def pick_target(scene: dict, start_xy: tuple[float, float], prefer: str | None = None) -> dict | None:
+    """The movable clutter object lying on a fixed support: `prefer` (an object id) first, else one in another room than `start_xy`, then the nearest:
     {"id", "role", "xy", "room", "support", "same_room"}. None when the scene has none."""
     by_id = {o["id"]: o for o in scene["objects"]}
     here = room_of(scene["rooms"], *start_xy)
@@ -144,7 +144,7 @@ def pick_target(scene: dict, start_xy: tuple[float, float]) -> dict | None:
         xy = (float(o["pose"][0]), float(o["pose"][1]))
         cands.append({"id": o["id"], "role": o["role"], "xy": xy, "room": o.get("room"), "support": sup["id"], "same_room": o.get("room") == here,
                       "_d": math.hypot(xy[0] - start_xy[0], xy[1] - start_xy[1])})
-    cands.sort(key=lambda c: (c["same_room"], c["_d"]))
+    cands.sort(key=lambda c: (c["id"] != prefer, c["same_room"], c["_d"]))
     return {k: v for k, v in cands[0].items() if k != "_d"} if cands else None
 
 
@@ -172,3 +172,15 @@ def push_direction(rooms: list[dict], x: float, y: float, yaw: float, run_m: flo
     fx, fy = math.cos(yaw), math.sin(yaw)
     runs = {"forward": round(run(fx, fy), 2), "backward": round(run(-fx, -fy), 2)}
     return max(runs, key=runs.get), runs
+
+
+def leg_sentences(x: float, y: float, yaw: float, tx: float, ty: float, max_move_m: float = 2.5, min_turn_deg: float = 8.0) -> tuple[str | None, str | None, float]:
+    """The next operator sentences towards (tx, ty) from the pose: ("turn left 40 degrees" or None, "go forward 2.5 meters" or None, distance m).
+    One call = one closed-loop leg: the driver says them, then reads the pose again. Distances are capped at `max_move_m` (the grammar's limit is 3 m)."""
+    dist = math.hypot(tx - x, ty - y)
+    err = math.degrees((math.atan2(ty - y, tx - x) - yaw + math.pi) % (2 * math.pi) - math.pi)
+    turn = None
+    if abs(err) >= min_turn_deg and dist > 0.05:
+        turn = f"turn {'left' if err > 0 else 'right'} {abs(err):.0f} degrees"
+    move = f"go forward {min(dist, max_move_m):.1f} meters" if dist >= 0.15 else None
+    return turn, move, dist
