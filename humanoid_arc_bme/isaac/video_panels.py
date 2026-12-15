@@ -85,7 +85,7 @@ def costmap_image(size: int, cells, pose, path=None, goal=None, half_m: float = 
     if path and len(path) >= 2:
         d.line([to_px(x, y) for x, y in path], fill=(60, 200, 230), width=3)
     if goal is not None:
-        u, v = to_px(*goal)
+        u, v = to_px(goal[0], goal[1])                          # a goal may carry a heading (x, y, yaw)
         d.ellipse([u - 6, v - 6, u + 6, v + 6], outline=(255, 214, 0), width=3)
     m = 0.25 * s
     d.polygon([(size / 2, size / 2 - 1.3 * m), (size / 2 - m, size / 2 + m), (size / 2 + m, size / 2 + m)], fill=(120, 230, 120))
