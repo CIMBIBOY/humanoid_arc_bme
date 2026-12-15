@@ -136,10 +136,13 @@ A realtime session never runs faster than the wall clock (`G1Sim._pace`): after 
 is on the WALL clock (`Supervisor.hb_clock`, set by the page's LiveSim): a session at real-time factor 0.5 does not double the timeout.
 
 A walk start from a long stand used to fire the guard (capture-point, tilt 2 deg, pelvis at 0.78 m) 0.1-0.2 s before the swing foot lifted;
-the reflex then dropped the standing robot. The guard now also counts a step the standing controller COMMANDS (its joint targets lift a sole by
-more than `step_dz` over their level at the quiet stand). Every fire writes `fire_<n>.npz` next to events.log (3 s before / after: joints,
-pelvis quaternion, gyro, SONIC's targets, the guard's features, the reflex output, `guard_e0`; `FireRecorder`); `TRACE=1 e2e.sh` adds the
-physics process's 50 Hz pelvis/feet ground truth (`physics/truth_trace.npz`).
+the reflex then dropped the standing robot. The guard now also counts a step the standing controller COMMANDS: its joint targets lift a sole
+by more than `step_dz` within the last `step_cmd_s` (a steady offset or drift of the targets is none) while the body is calm
+(|gyro| < `step_cmd_gyro` 1.0 rad/s; a push is not a planned step, the capture-point test stays on). Checked with `standup/sim/sup_chain.py
+--push-dir backward forward --push-modes stand walkstart` (pushes 2.4+ m/s, one inside the first 0.3 s of a walk start): the fire time of every real fall equals the
+old guard's (replay of the recorded rows). Every fire writes `fire_<n>.npz` next to events.log (3 s before / after: joints, pelvis
+quaternion, gyro, SONIC's targets, the guard's features, the reflex output, `guard_e0`; `FireRecorder`); `TRACE=1 e2e.sh` adds the physics
+process's 50 Hz pelvis/feet ground truth (`physics/truth_trace.npz`).
 
 ## Isaac rerun after the audit fixes (2026-12-15, run sup_chain_r4, 1 cycle, `--overrun-factor 4`, host load ~60)
 

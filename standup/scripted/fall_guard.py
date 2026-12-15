@@ -22,8 +22,10 @@ Detector (all from base orientation + gyro + joint kinematics, no height / conta
     (heading frame): fire when it exceeds `xi_margin` (negative = fire before the edge) for `confirm` consecutive ticks;
   - tilt backup: tilt > tilt_hard, or tilt > tilt_soft with a tilt rate along the lean above rate_soft.
   - stance awareness: while a foot is lifted by the joints (sole height difference along the pelvis z > step_dz) or COMMANDED to lift (the
-    same difference of the standing controller's last joint targets, q_cmd, more than step_dz above its value at the quiet stand: it leads
-    the measured lift by ~0.1 s, and the weight shift before a swing already moves the capture point to the edge of the sole hull), or the feet move
+    same difference of the standing controller's last joint targets, q_cmd, risen by more than step_dz within the last step_cmd_s, so a
+    steady offset or a slow drift of the targets is no step, and only while the body is calm, |gyro| < step_cmd_gyro: the commanded lift
+    leads the measured one by ~0.1 s, and the weight shift before a swing already moves the capture point to the edge of the sole hull;
+    a hit (gyro above the bound) is not a planned step: the capture-point test stays on), or the feet move
     apart faster than step_v (a step / scripted step / trip recovery), the capture-point test is off (a one-leg stance is not
     an unavoidable fall); only a tilt above tilt_step can fire then. (Without this the first version induced 13 extra falls in
     the step/trip experiments.)
@@ -32,6 +34,7 @@ Reflex poses/gains: TUNED_POSES / DEFAULT_CLASS_GAINS (CMA-ES in MuJoCo, 2026-12
 blended with a von Mises kernel; the diagonals still use the hand-guessed poses.
 Arming: arm() / disarm() (call disarm() while a get-up plan runs; the guard only looks again after arm()).
 """
+import collections
 import math
 
 import numpy as np
@@ -151,7 +154,7 @@ def default_cfg():
         "rate_fast": 0.8,                   # impulse trigger: lean rate (rad/s) of a hard shove; a recoverable push stays below ~0.55
         "tilt_fast_min": 0.8,
         "alert_roll": 0.0, "alert_rate": 0.3, "alert_sd": -0.05, "alert_hold": 0.6,   # alert stage (off by default)
-        "step_dz": 0.02, "step_v": 0.30, "step_hold": 0.25,   # stance awareness: sole height difference (m), foot speed (m/s), hold-off (s) after a step
+        "step_dz": 0.02, "step_v": 0.30, "step_hold": 0.25, "step_cmd_s": 1.0, "step_cmd_gyro": 1.0,   # stance awareness: sole height difference (m), foot speed (m/s), hold-off (s) after a step
         "tilt_step": 30.0,                  # while stepping only a large tilt counts as a fall
         "calib_ticks": 25, "quiet_tilt": 4.0, "quiet_gyro": 0.25,
         "e_nom": [0.017, 0.0],                # COM - sole-centre at the quiet stand (sim; the auto-zero maps the robot onto it)
@@ -246,9 +249,7 @@ class FallGuard:
         self.next_getup = None
         self.e0 = None
         self._cal = []
-        self._cal_lift = []
-        self._lift_cmd = None                   # sole height difference of the standing controller's joint targets (None: no q_cmd)
-        self._lift_cmd0 = None                  # its value at the quiet stand (the target pose is not level to a few mm): set with e0
+        self._lift_cmd_hist = collections.deque(maxlen=int(self.cfg["step_cmd_s"] / 0.02))   # sole height difference of the standing controller's targets
         self._ev = np.zeros(2)
         self._e_prev = None
         self._conf = 0
@@ -299,15 +300,19 @@ class FallGuard:
         if self._rel_prev is not None:
             self._vrel = 0.7 * self._vrel + 0.3 * float(np.linalg.norm(rel - self._rel_prev)) / 0.02
         self._rel_prev = rel
-        self._lift_cmd = None if q_cmd is None else sole_lift(np.vstack([sole_points(np.asarray(q_cmd, float), s) for s in ("left", "right")]))
-        cmd_step = self._lift_cmd0 is not None and self._lift_cmd is not None and self._lift_cmd - self._lift_cmd0 > c["step_dz"]
-        moving = dz > c["step_dz"] or cmd_step or self._vrel > c["step_v"]
+        cmd_step = False
+        if q_cmd is not None:
+            lift_cmd = sole_lift(np.vstack([sole_points(np.asarray(q_cmd, float), s) for s in ("left", "right")]))
+            cmd_step = (bool(self._lift_cmd_hist) and lift_cmd - min(self._lift_cmd_hist) > c["step_dz"]
+                        and float(np.linalg.norm(gyro)) < c["step_cmd_gyro"])
+            self._lift_cmd_hist.append(lift_cmd)
+        moving = dz > c["step_dz"] or self._vrel > c["step_v"]      # a commanded step has no hold-off: a hit ends it at once
         if moving:
             self._step_hold = int(c["step_hold"] / 0.02)
         elif self._step_hold > 0:
             self._step_hold -= 1
         was = self.stepping
-        self.stepping = moving or self._step_hold > 0
+        self.stepping = moving or self._step_hold > 0 or cmd_step
         if self.stepping:
             # the sole centre jumps and moves with the feet: no COM velocity from it; restart the estimate after the step
             self._e_prev = None
@@ -345,12 +350,10 @@ class FallGuard:
             # auto-zero: mean of e over the first quiet ticks (the COM point model of the real robot is off by a few cm)
             if tilt < c["quiet_tilt"] and gn < c["quiet_gyro"] and not self.stepping:
                 self._cal.append(e.copy())
-                self._cal_lift.append(self._lift_cmd)
             else:
-                self._cal, self._cal_lift = [], []
+                self._cal = []
             if len(self._cal) >= c["calib_ticks"]:
                 self.e0 = np.mean(self._cal, axis=0)
-                self._lift_cmd0 = None if None in self._cal_lift else float(np.mean(self._cal_lift))
             else:
                 self.feat = dict(tilt=tilt, calib=len(self._cal))
                 # before the zero is known only the tilt backup is active

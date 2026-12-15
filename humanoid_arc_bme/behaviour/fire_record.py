@@ -34,7 +34,8 @@ class FireRecorder:
         """One guard step. `guard`: the FallGuard (its feat / stepping / state / reason are read); `out`: what step() returned (or None)."""
         feat = getattr(guard, "feat", None) or {}
         e0 = getattr(guard, "e0", None)
-        self.guard_e0 = np.full(2, np.nan) if e0 is None else np.asarray(e0, float)
+        if self.t_fire is None:                              # the calibration the fire was decided with (a finished reflex re-arms the guard: e0 is dropped)
+            self.guard_e0 = np.full(2, np.nan) if e0 is None else np.asarray(e0, float)
         self.rows.append((t, np.asarray(q, float), np.asarray(quat, float), np.asarray(gyro, float),
                           None if q_cmd is None else np.asarray(q_cmd, float), None if out is None else np.asarray(out["q"], float),
                           {k: float(feat[k]) for k in SCALAR_FEATURES if k in feat}, bool(getattr(guard, "stepping", False)),

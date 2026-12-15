@@ -37,6 +37,16 @@ def test_a_fire_writes_pre_and_post_seconds(tmp_path):
     assert np.isnan(d["q_reflex"][before]).all() and np.allclose(d["q_reflex"][after][0], 0.1)    # the reflex output from the fire on
 
 
+def test_guard_e0_is_the_value_at_the_fire_not_after_a_re_arm(tmp_path):
+    rec = FireRecorder(tmp_path, post_s=0.5)
+    g = type("G", (), {"e0": np.array([0.01, 0.02]), "feat": {}, "stepping": False, "state": "armed"})()
+    rec.push(1.0, np.zeros(29), [1, 0, 0, 0], np.zeros(3), None, g, None)
+    rec.fired(1.0, "tilt")
+    g.e0 = None                                                      # the reflex ended, the guard was re-armed
+    rec.push(1.6, np.zeros(29), [1, 0, 0, 0], np.zeros(3), None, g, None)
+    assert np.allclose(np.load(rec.written[0])["guard_e0"], [0.01, 0.02])
+
+
 def test_flush_writes_a_fire_still_being_recorded(tmp_path):
     sup, ns, rec = _sup(tmp_path, post_s=60.0)
     ns.guards[-1].fire_at = ns.clock.t
