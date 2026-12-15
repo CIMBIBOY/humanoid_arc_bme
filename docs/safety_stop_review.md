@@ -35,5 +35,5 @@ Status: FIRST PASS by reading `runner.py`, `pose_gate.py`, `runner_config.py`, `
 4. Unlatch `bad_stamp` after N good ticks.
 5. Sim-only experiment (not a default): expose `max_jump_yaw` / `max_jump_m` as runner config keys and loosen them in sim to see whether the mid-stride stop worsens stumbles.
 
-## Evidence from sim (Isaac experiment log): p84/p85 20 Hz logs
+## Evidence from sim (see experiments.md): p84/p85 20 Hz logs
 Trial p85 #1: tilt began rising at 1.7 s; `pose_jump` stop at 2.05 s (command 0.294 -> 0 in one tick, yaw rate spike 4.15 rad/s); walk restarted at 2.3 s; fall at 3.1 s.

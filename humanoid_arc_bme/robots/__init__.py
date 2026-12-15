@@ -1,1 +1,5 @@
-"""Robot assets: paths to the fetched G1 USD and AGILE policy, and the small kinematic files shipped in robots/g1/."""
+"""Robot asset registry and base plug-ins (no Isaac Sim needed to import)."""
+
+from .bases import AGILE_LEGS, BASES, FIXED, Base, get_base
+
+__all__ = ["AGILE_LEGS", "BASES", "FIXED", "Base", "get_base"]

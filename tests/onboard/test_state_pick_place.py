@@ -130,9 +130,15 @@ def test_commands_follow_state():
     assert set(COMMANDS) == set(State)
 
 
-def test_waypoints_exist_in_the_follower():
-    from humanoid_arc_bme.onboard.skills.waypoint_follower import EDGES
-    assert all(w in EDGES for w, _ in COMMANDS.values())
+def test_waypoints_exist_in_timer_script():
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "humanoid_arc_bme/skills/scripted_pick_place.py").read_text()
+    wps = None
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "WAYPOINTS":
+            wps = ast.literal_eval(node.value)
+    assert wps and all(w in wps for w, _ in COMMANDS.values())
 
 
 def test_rejects_bad_config_and_time_reversal():

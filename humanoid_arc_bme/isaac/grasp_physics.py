@@ -1,6 +1,6 @@
-"""Physics settings of the OLD IsaacLab pick demo (removed), measured live 2026-11-26 (scratch_pickref/run_pick_place_dump.py,
+"""Physics settings of the OLD IsaacLab pick demo (scripts/pick_place/run_pick_place.py), measured live 2026-11-26 (scratch_pickref/run_pick_place_dump.py,
 gates/old_env_dump.json), next to what our scene uses. STATUS: applying these to our fixed-base harness did NOT restore a box lift
-(Isaac grasp factor sweep); the old demo itself lifts with every one of the differing values below set back to ours
+(scripts/isaac/hand_grasp_factors.py); the old demo itself lifts with every one of the differing values below set back to ours
 (object mu 0.5, table mu 0.2, object contactOffset 0.1, hand effort 1.4, hand kp 60), so none of them is the cause.
 
 Use `apply_object_material` for scratch objects so pick runs at least start from the old demo's contact setup.
