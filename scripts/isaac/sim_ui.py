@@ -50,13 +50,18 @@ from humanoid_arc_bme.isaac import scene as SC  # noqa: E402  (the view blockers
 from humanoid_arc_bme.isaac.app import make_app  # noqa: E402
 
 REC.add_args(ap)                                      # --record OUT.mp4 (+ --record-cam/size/fps/fixed/distance)
+ap.add_argument("--record-live", action="store_true", help="--record: render the main view LIVE in this process (isaac/recorder.py; slows the sensors, jumpy under load). "
+                "Default: no main-view rendering; this process logs the scene objects and the panel column to <run-dir>/replay (with the physics process's robot log "
+                "it is rendered offline by scripts/isaac/replay_render.py)")
+ap.add_argument("--replay-dir", default=None, help="--record (not --record-live): where the scene log and the panel stream go (default <run-dir>/replay; e2e.sh: $OUT/replay, next to the physics process's robot log)")
 args, _ = ap.parse_known_args()
 app = make_app("sim_ui", lidar=True)
 STOP = threading.Event()
+session_log_ = None
 
 
 def main() -> None:
-    global bench, recorder_
+    global bench, recorder_, session_log_
     import socket
     from humanoid_arc_bme.isaac.scenarios import Bench
     from humanoid_arc_bme.isaac.ui.live import LiveSim, RecordingSemantics
@@ -88,7 +93,11 @@ def main() -> None:
         footprint_sim_guard.install(bench)
         print("SIM_UI_GUARD footprint (floor_plane on)", flush=True)
     live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode), grasp_assist=not args.finger_grasp)
-    if args.record:                                                  # third-person video on its own frame schedule of sim time (isaac/recorder.py)
+    if args.record and not args.record_live:                          # decoupled video: the logs only, the main view is rendered afterwards (isaac/replay.py)
+        from humanoid_arc_bme.isaac.replay import SessionLog
+        session_log_ = SessionLog(bench, live, args.replay_dir or Path(run_dir) / "replay", args.scene, name=Path(args.record).stem)
+        print(f"SIM_UI_REPLAY_LOG {session_log_.folder} (panels + scene objects; the robot log is the physics process's; render: scripts/isaac/replay_render.py)", flush=True)
+    elif args.record:                                                # third-person video on its own frame schedule of sim time (isaac/recorder.py)
         recorder_ = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), clearance=bench.obstacles, blockers=SC.view_blockers(bench.man),
                                status_cb=lambda: [f"sim_ui  {args.controller}"])
         if recorder_.cfg.panel_width:                                # the pipeline panels from the page's own LiveSim (isaac/video_panels.py): no second perception path
@@ -137,6 +146,8 @@ def main() -> None:
     while time.time() < t_end and not STOP.is_set():
         bench.sim.step()
         live.after_step()
+        if session_log_ is not None:
+            session_log_.poll()
     report_run(bench, live, bench.sim.t - sim0, time.perf_counter() - wall0)
     print("SIM_UI_DONE", flush=True)
 
@@ -158,6 +169,8 @@ except Exception:
     FAILED = True
 finally:
     try:
+        if session_log_ is not None:
+            print("SIM_UI_REPLAY_LOG_STATS", session_log_.close(), flush=True)
         if "recorder_" in globals():
             print("SIM_UI_RECORDER", recorder_.close(), flush=True)
         if "bench" in globals() and hasattr(bench.deploy, "close"):
