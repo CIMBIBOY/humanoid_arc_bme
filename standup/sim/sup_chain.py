@@ -321,7 +321,7 @@ def main(out: dict) -> None:
         if not rep.get("ok"):
             c["notes"].append("getup refused")
             break
-        wait(lambda: state() in ("SONIC", "SETTLE", "LYING", "FAULT", "STOPPED"), args.getup_timeout)
+        wait(lambda: state() in ("SONIC", "SETTLE", "LYING", "FAULT", "STOPPED", "DAMP"), args.getup_timeout)   # DAMP = the get-up faulted (plan deviation)
         c["state_after_getup"] = state()
         msgs = W["msgs"][n0:]
         t_plan = next((t for t, w, _ in msgs if w == "sup"), None)

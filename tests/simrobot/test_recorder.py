@@ -81,3 +81,61 @@ def test_chase_camera_keeps_out_of_a_wall():
         eye, _look = cam.update(1 / 30, (0.0, 0.0, 0.75), (1.0, 0.0), clear)   # heading +x puts the eye 3 m behind, i.e. beyond the wall
     assert clear(eye[0], eye[1]) >= cfg.wall_margin - 1e-9
     assert math.hypot(eye[0], eye[1]) >= 0.6
+
+
+# ---------------------------------------------------------------------------------------------- lighting and white balance
+def test_light_dirs_are_unit_downward_and_the_key_follows_the_camera():
+    k, f = R.light_dirs((0.0, -3.0, 2.0), (0.0, 0.0, 0.8))                       # camera looks along +y
+    for d in (k, f):
+        assert math.isclose(sum(c * c for c in d), 1.0, abs_tol=1e-9) and d[2] < -0.3
+    assert k[1] > 0.5 and abs(k[0]) < 1e-9                                       # key travels the way the camera looks
+    assert f[1] < k[1] and abs(f[0]) > 0.3                                       # fill comes from another side
+    k2, _ = R.light_dirs((0.0, 0.0, 2.0), (0.0, 0.0, 0.0))                       # looking straight down: no horizontal heading, still valid
+    assert math.isclose(sum(c * c for c in k2), 1.0, abs_tol=1e-9)
+
+
+def test_gray_world_removes_a_warm_cast_and_is_smoothed():
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(0)
+    base = rng.uniform(30, 200, (90, 160, 1)).astype(np.float32)
+    warm = np.clip(base * np.array([1.0, 0.7, 0.45], np.float32), 0, 255).astype(np.uint8)
+    g = R.gray_world_gains(warm)
+    assert g[1] == pytest.approx(1.0) and g[0] < 1.0 < g[2]                      # cut red, boost blue, green fixed
+    out = (warm.astype(np.float32) * np.array(g, np.float32)).clip(0, 255)
+    m = out.reshape(-1, 3).mean(axis=0)
+    assert m.max() / m.min() < 1.08                                              # neutral to within 8 %
+    half = R.gray_world_gains(warm, prev=(1.0, 1.0, 1.0), alpha=0.5)
+    assert 1.0 > half[0] > g[0] and half[2] < g[2]                                # a smoothed step lies between
+    assert R.gray_world_gains(np.zeros((90, 160, 3), np.uint8), prev=(0.9, 1.0, 1.1)) == (0.9, 1.0, 1.1)   # black frame: no change
+    assert all(0.55 <= v <= 1.8 for v in R.gray_world_gains(np.stack([np.full((90, 160), v, np.uint8) for v in (250, 60, 3)], -1)))
+
+
+def test_grade_lut_lifts_shadows_and_applies_per_channel():
+    np = pytest.importorskip("numpy")
+    lut = R.grade_lut((1.0, 1.0, 1.0), 1.25)
+    assert lut.shape == (3, 256) and lut[0][0] == 0 and lut[0][255] == 255
+    assert lut[0][40] > 40 and (np.diff(lut[0].astype(int)) >= 0).all()           # brighter in the shadows, monotonic
+    assert (R.grade_lut((1.0, 1.0, 1.0), 1.0)[0] == np.arange(256)).all()         # lift 1 = identity
+    lut2 = R.grade_lut((0.5, 1.0, 1.0), 1.0)
+    frame = np.full((4, 4, 3), 200, np.uint8)
+    out = R.apply_lut(frame, lut2)
+    assert out.shape == frame.shape and out[0, 0, 0] == 100 and out[0, 0, 1] == 200
+
+
+def test_config_from_args_sets_the_lighting_options():
+    ap = __import__("argparse").ArgumentParser()
+    R.add_args(ap)
+    cfg = R.config_from_args(ap.parse_args(["--record", "x.mp4", "--record-light", "scene", "--record-key", "50", "--record-wb", "none"]))
+    assert (cfg.lighting, cfg.key_intensity, cfg.white_balance) == ("scene", 50.0, "none")
+    d = R.config_from_args(ap.parse_args([]))
+    assert d.lighting == "neutral" and d.white_balance == "gray_world" and d.film_iso == 800.0
+
+
+def test_schedule_repeats_frames_when_the_sim_steps_in_slices():
+    rec = R.Recorder("unused.mp4", R.RecorderConfig(fps=30, queue_frames=100))      # no Isaac, no ffmpeg: only the schedule
+    assert rec._overdue(0.0) == 1
+    rec._put(b"a", rec._overdue(0.0))                                                # a step per physics step: one frame at t = 0
+    assert rec.n == 1 and rec.due(0.0) is False and rec.due(1 / 30)
+    rec._put(b"b", rec._overdue(0.07))                                               # a slice that passes frames 1 and 2 (at 33 and 67 ms)
+    assert rec.n == 3 and rec._next == pytest.approx(3 / 30)
+    assert rec._overdue(0.5) == 6                                                    # a long stall is capped, not a burst of hundreds

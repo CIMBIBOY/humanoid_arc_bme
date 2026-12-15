@@ -11,6 +11,21 @@ the status text is drawn into the frame and the bytes go to a writer thread (a b
 frames the simulation steps with `render=False` exactly as without a recorder. So one frame costs one RTX render of the camera (measured
 in `stats()`), nothing else. With the sensor rig (sim_ui) the rig renders on every slice anyway; the recorder's product is off in between.
 
+Where to run it: the recorder only needs `G1Sim.step()` (it hooks in there) and a robot whose pose `robot.truth()` returns, so it works the same in
+the one-process simulators and in the RENDER process of the two-process design (`sim_ui.py --physics-link`, role "render", `remote.RemoteG1Sim`):
+there the robot is posed from the physics process's state, the renders cost this process's time only and can never delay rt/lowstate (the
+physics process has no renderer). The render process steps in sensor slices (50 ms with the default lidar); a frame is due at most once per slice,
+so the missing frames up to the schedule are repeated (the video keeps its clock; its real motion rate is the slice rate, raise `--sensor-hz`
+for more). `hold_cb` (skip the render while a hand-over is checked) is only needed in the ONE-process case and goes away with it.
+
+Lighting (`lighting="neutral"`, default): the scene's own lights stay as generated (warm 2700 K, small, inside closed rooms; Kit's default
+exposure shows them black). The recorder adds two SHADOWLESS neutral-white distant lights (a key from the camera's side, tilted down, and a fill
+from the other side), which no wall or ceiling blocks and which have no position to show up in the picture; a fixed film ISO (no auto exposure,
+so no flicker); then per frame a gray-world white balance (smoothed gains, so the warm cast of the scene lights goes) and a fixed shadow-lift
+curve (dim rooms stay readable). All of it is one `RecorderConfig` set; `lighting="scene"`, `white_balance="none"`, `shadow_lift=1` turn it off.
+NOTE the lights live in the stage, so in a process that also runs the sensors the RGB-D cameras see them too (use a recording-only run).
+The default intensities are UNCALIBRATED (written without a GPU): tune `key_intensity` / `fill_intensity` / `film_iso` on the first run.
+
 Two cameras: "chase" follows the pelvis (smoothed position, a slowly turning azimuth behind-and-beside the robot's heading, above head height,
 pulled in and swung around when the obstacle footprint is in the way) and "fixed" (an eye and a look-at point). The camera maths
 (`ChaseCamera`, `look_at_quat`) and the ffmpeg command line (`ffmpeg_command`) are plain Python (unit-tested without Isaac); Isaac,
@@ -57,7 +72,14 @@ class RecorderConfig:
     queue_frames: int = 12
     warmup_frames: int = 6                 # renders before the first recorded frame (shader / texture load, discarded)
     cam_path: str = "/World/RecCam"
-    film_iso: float = 800.0                # RTX tonemapper film ISO (renderer-wide, default 100): the worldgen houses are lit for the sensors and look black at 100
+    film_iso: float = 800.0                # RTX tonemapper film ISO (renderer-wide, default 100): fixed, no auto exposure
+    lighting: str = "neutral"              # "neutral": add the recording lights below | "scene": the scene's own lights only
+    key_intensity: float = 300.0           # UNCALIBRATED: shadowless neutral distant light from the camera's side (Kit's 3000 = sun at ISO 100)
+    fill_intensity: float = 100.0          # UNCALIBRATED: shadowless neutral distant light from the opposite side
+    white_balance: str = "gray_world"      # "gray_world" (smoothed per-frame gains) | "none"
+    wb_tau: float = 2.0                    # seconds
+    wb_limits: tuple = (0.55, 1.8)         # the per-channel gain stays inside these
+    shadow_lift: float = 1.25              # output = input ** (1 / shadow_lift): 1 = off, 1.25 lifts dark rooms
     toggle_updates: bool = False           # switch the render product off between frames: it stalls Kit ~100 ms per switch (measured with the sensor rig) -> off
 
 
@@ -69,6 +91,10 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     g.add_argument("--record-size", default="1280x720", help="WxH")
     g.add_argument("--record-fps", type=int, default=30)
     g.add_argument("--record-fixed", default=None, metavar="X,Y,Z,LX,LY,LZ", help="--record-cam fixed: eye and look-at point (world frame)")
+    g.add_argument("--record-light", default=None, choices=("neutral", "scene"), help="neutral (default): add shadowless neutral key + fill lights for the video; scene: the scene's own lights only")
+    g.add_argument("--record-key", type=float, default=None, help="key light intensity (uncalibrated default 300)")
+    g.add_argument("--record-fill", type=float, default=None, help="fill light intensity (uncalibrated default 100)")
+    g.add_argument("--record-wb", default=None, choices=("gray_world", "none"), help="white balance of the video (default gray_world)")
     g.add_argument("--record-iso", type=float, default=None, help="RTX film ISO of the video (default 800; Kit's own 100 shows the worldgen houses black). Renderer-wide: also brightens the sensor cameras")
     g.add_argument("--record-distance", type=float, default=None, help="chase camera distance (m)")
 
@@ -81,8 +107,10 @@ def config_from_args(args) -> RecorderConfig:
         if len(v) != 6:
             raise SystemExit("--record-fixed needs X,Y,Z,LX,LY,LZ")
         cfg.fixed_eye, cfg.fixed_look = tuple(v[:3]), tuple(v[3:])
-    if args.record_iso is not None:
-        cfg.film_iso = args.record_iso
+    for flag, field in (("record_iso", "film_iso"), ("record_light", "lighting"), ("record_key", "key_intensity"), ("record_fill", "fill_intensity"),
+                        ("record_wb", "white_balance")):
+        if getattr(args, flag) is not None:
+            setattr(cfg, field, getattr(args, flag))
     if args.record_distance:
         cfg.distance = args.record_distance
     return cfg
@@ -140,6 +168,53 @@ def heading_of(quat, min_horizontal: float = 0.4):
     fx, fy = 1 - 2 * (y * y + z * z), 2 * (x * y + w * z)
     h = math.hypot(fx, fy)
     return None if h < min_horizontal else (fx / h, fy / h)
+
+
+def light_dirs(eye, look, down: float = 0.45):
+    """Directions (unit vectors, the way the light travels) of the recording lights: the key follows the camera's heading from its side, tilted
+    `down`; the fill comes from 120 degrees round, flatter and steeper. Camera and lights are shadowless, so this is only the look of the shading."""
+    f = _norm((look[0] - eye[0], look[1] - eye[1], 0.0))
+    if f == (0.0, 0.0, 0.0):
+        f = (1.0, 0.0, 0.0)
+    k = _norm((f[0], f[1], -down / 0.9))
+    a = math.radians(120.0)
+    g = (f[0] * math.cos(a) - f[1] * math.sin(a), f[0] * math.sin(a) + f[1] * math.cos(a))
+    return k, _norm((g[0], g[1], -0.8))
+
+
+def gray_world_gains(rgb, prev=(1.0, 1.0, 1.0), alpha: float = 1.0, limits=(0.55, 1.8)):
+    """Per-channel gains that make the frame's mean grey (pixels brighter than 10 on a 16-pixel grid), moved from `prev` by `alpha`, kept inside
+    `limits`, normalised so the green channel does not move (the picture's brightness stays). `rgb`: (H, W, 3) uint8."""
+    import numpy as np
+
+    px = np.asarray(rgb)[::16, ::16].reshape(-1, 3).astype(np.float32)
+    lum = px.mean(axis=1)
+    px = px[lum > 10.0] if (lum > 10.0).sum() > 50 else px
+    m = px.mean(axis=0)
+    if m.min() < 1.0:
+        return tuple(prev)
+    want = np.clip(m[1] / m, limits[0], limits[1])
+    out = np.asarray(prev, np.float32) + alpha * (want - np.asarray(prev, np.float32))
+    return tuple(float(v) for v in out)
+
+
+def grade_lut(gains, shadow_lift: float = 1.0):
+    """(3, 256) uint8 tables: out = clip(gain * in) ** (1 / shadow_lift), per channel."""
+    import numpy as np
+
+    x = np.arange(256, dtype=np.float32) / 255.0
+    lut = np.stack([np.clip(g * x, 0.0, 1.0) ** (1.0 / max(shadow_lift, 1e-3)) for g in gains])
+    return np.round(lut * 255.0).astype(np.uint8)
+
+
+def apply_lut(rgb, lut):
+    """Per-channel table lookup on an (H, W, 3) uint8 frame (OpenCV when Kit's python has it, else numpy)."""
+    try:
+        import cv2
+        return cv2.LUT(rgb, lut.T.reshape(256, 1, 3))
+    except Exception:                                    # noqa: BLE001
+        import numpy as np
+        return np.stack([lut[c][rgb[..., c]] for c in range(3)], axis=-1)
 
 
 class ChaseCamera:
@@ -214,6 +289,7 @@ class Recorder:
         self.status_cb, self.clearance = status_cb, clearance
         self.hold_cb = None                                  # callable() -> bool: True = do not render now (the last picture is repeated, no stall)
         self._raw = None
+        self._gains, self._wb_init = (1.0, 1.0, 1.0), False
         self.cam = ChaseCamera(self.cfg)
         self.n = 0                                           # frames written
         self._next = 0.0                                     # simulation time of the next frame
@@ -255,6 +331,9 @@ class Recorder:
         self._rp = rep.create.render_product(c.cam_path, (c.width, c.height))
         self._annot = rep.AnnotatorRegistry.get_annotator("rgb")
         self._annot.attach([self._rp])
+        self._lights = []
+        if c.lighting == "neutral":
+            self._add_lights(stage)
         self._pose(((0.0, -3.0, 2.0), (0.0, 0.0, 0.8)))
         sim.recorder = self
         # warm-up: the first renders load shaders and textures (seconds); the simulation just runs on meanwhile
@@ -266,6 +345,22 @@ class Recorder:
         self._t0 = self._next = sim.t
         self._open_ffmpeg()
         return self
+
+    def _add_lights(self, stage) -> None:
+        """Two shadowless neutral-white distant lights under /World/RecLights (their orientation follows the camera in `_pose`)."""
+        from pxr import Gf, UsdGeom, UsdLux
+
+        c = self.cfg
+        UsdGeom.Xform.Define(stage, "/World/RecLights")
+        for name, inten in (("key", c.key_intensity), ("fill", c.fill_intensity)):
+            lt = UsdLux.DistantLight.Define(stage, f"/World/RecLights/{name}")
+            lt.CreateIntensityAttr(float(inten))
+            lt.CreateColorAttr(Gf.Vec3f(1.0, 1.0, 1.0))
+            lt.CreateAngleAttr(4.0)                                      # soft edge of the shading
+            UsdLux.ShadowAPI.Apply(lt.GetPrim()).CreateShadowEnableAttr(False)
+            xf = UsdGeom.Xformable(lt.GetPrim())
+            xf.ClearXformOpOrder()
+            self._lights.append(xf.AddOrientOp(UsdGeom.XformOp.PrecisionDouble))
 
     def _open_ffmpeg(self) -> None:
         import os
@@ -299,6 +394,8 @@ class Recorder:
         q = look_at_quat(eye, look)
         self._op_t.Set(self._Gf.Vec3d(*eye))
         self._op_q.Set(self._Gf.Quatd(*q))
+        for op, d in zip(self._lights, light_dirs(eye, look)):          # a light shines along its -Z: the same look-at as the camera's
+            op.Set(self._Gf.Quatd(*look_at_quat((0.0, 0.0, 0.0), d)))
 
     # ---- the frame schedule (called by G1Sim.step)
     def due(self, t: float) -> bool:
@@ -312,13 +409,17 @@ class Recorder:
             return False
         return True
 
+    def _overdue(self, t: float) -> int:
+        """Frames of the schedule passed by `t` (1 when stepping per physics step; more in the render process, which steps in sensor slices)."""
+        return max(1, min(6, int((t - self._next) * self.cfg.fps + 1e-6) + 1))
+
     def before_render(self, sim) -> None:
         c = self.cfg
         if c.camera == "fixed":
             self._pose((c.fixed_eye, c.fixed_look))
         else:
             tr = self.robot.truth()
-            self._pose(self.cam.update(1.0 / c.fps, tr["pos"], heading_of(tr["quat"]), self.clearance))
+            self._pose(self.cam.update(self._overdue(sim.t) / c.fps, tr["pos"], heading_of(tr["quat"]), self.clearance))
         self._enable(True)
         self._t_render = time.perf_counter()
 
@@ -345,11 +446,12 @@ class Recorder:
             if self._warm:
                 self._warm -= 1
                 return
+            rgb = self._grade(rgb)
             if self.hold_cb is not None:
                 self._raw = rgb.copy()
             self._emit(rgb, sim.t, t1)
             return
-        self._put(b)
+        self._put(b, self._overdue(sim.t))
 
     def _emit(self, rgb, t: float, t1: float | None = None) -> None:
         """Overlay, encode as bytes, queue one frame."""
@@ -357,16 +459,27 @@ class Recorder:
         if self.cfg.overlay:
             self._draw(rgb, t)
         self._st["overlay_s"].append(time.perf_counter() - t1)
-        self._put(rgb.tobytes())
+        self._put(rgb.tobytes(), self._overdue(t))
 
-    def _put(self, b: bytes) -> None:
+    def _grade(self, rgb):
+        """Gray-world white balance (smoothed gains) and the fixed shadow-lift curve, as one table lookup per channel."""
+        c = self.cfg
+        if c.white_balance == "gray_world":
+            a = 1.0 - math.exp(-1.0 / c.fps / max(c.wb_tau, 1e-3)) if self._wb_init else 1.0
+            self._gains, self._wb_init = gray_world_gains(rgb, self._gains, a, c.wb_limits), True
+        if c.white_balance == "none" and c.shadow_lift == 1.0:
+            return rgb
+        return apply_lut(rgb, grade_lut(self._gains if c.white_balance == "gray_world" else (1.0, 1.0, 1.0), c.shadow_lift))
+
+    def _put(self, b: bytes, repeat: int = 1) -> None:
         self._last = b
-        try:
-            self._q.put_nowait(b)
-        except queue.Full:
-            self._st["queue_waits"] += 1
-            self._q.put(b)
-        self.n += 1
+        for _ in range(repeat):
+            try:
+                self._q.put_nowait(b)
+            except queue.Full:
+                self._st["queue_waits"] += 1
+                self._q.put(b)
+            self.n += 1
         self._next = self._t0 + self.n / self.cfg.fps
 
     # ---- overlay
