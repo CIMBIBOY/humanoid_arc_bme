@@ -37,6 +37,7 @@ from ..g1_layout import WAIST_JOINTS
 from ..pipeline.perception.ground import gravity_align
 from ..sensors.own_body import BODY_JOINTS, OwnBody, shared
 from ..sensors.self_model import waist_correct
+from .turn_sides import radial_sides
 
 
 @dataclass(frozen=True)
@@ -134,7 +135,6 @@ def obstacle_cells(levelled: np.ndarray, floor_z: float, cfg: FootprintConfig) -
 
 TURNING_RAD_S, TURN_SETTLE_S = 0.15, 1.0       # planner points are not learnt while turning, or just after
 SOLID_AFTER_S, SOLID_KEEP_S = 1.0, 1.5
-TURN_HALF_WIDTH_M = 0.50          # cells this far to a side still count for a turn in place
 
 
 def corridor_distance(cells: np.ndarray, direction: int, cfg: FootprintConfig) -> tuple[float, np.ndarray | None]:
@@ -438,13 +438,7 @@ class FootprintGuard:
     def turn_sides(self) -> tuple:
         """(left, right): HORIZONTAL radial distance from the body axis to the nearest obstacle cell ahead on each side (inf = none).
         For turns in place: a thing beside the robot reads centimetres "ahead" in the forward corridor although it is far to the side."""
-        cells = self._cells
-        if len(cells) == 0:
-            return math.inf, math.inf
-        x, y = cells[:, 0], cells[:, 1]
-        r = np.maximum(0.0, np.hypot(x, y) - 0.5 * self.cfg.cell_m)
-        ahead = (x > 0.0) & (np.abs(y) <= TURN_HALF_WIDTH_M)
-        return tuple(float(r[m].min()) if m.any() else math.inf for m in (ahead & (y >= 0.0), ahead & (y < 0.0)))
+        return radial_sides(self._cells[:, :2], self.cfg.cell_m)
 
     def _track_solid(self, live: np.ndarray, pose) -> None:
         """Cells fit for the route planner: seen LIVE, again and again for SOLID_AFTER_S, while the robot was NOT turning. Turning
