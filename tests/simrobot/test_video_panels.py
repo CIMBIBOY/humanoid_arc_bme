@@ -28,9 +28,9 @@ def test_column_has_the_requested_size_with_and_without_data():
 def test_state_lines_name_the_command_supervisor_and_detections():
     st = {"task": {"command": "walk forward", "state": "RUNNING", "phase": "walk", "message": ""}, "supervisor": "WALKING", "mode": "teleop",
           "parser": {"mode": "grammar", "source": "local"}, "detections": {"d435": [{"label": "chair", "confidence": 0.8}, {"label": "chair", "confidence": 0.6}]},
-          "detector": {"name": "YOLO"}, "truth": {"z": 0.74, "fallen": False}}
+          "detector": {"name": "YOLO"}, "truth": {"z": 0.74, "fallen": False}, "safety": {"label": "OFF (grab)"}}
     txt = "\n".join(V.state_lines(st, {"state": "RUNNING"}))
-    for w in ("walk forward", "WALKING", "chair", "RUNNING", "YOLO"):
+    for w in ("walk forward", "WALKING", "chair", "RUNNING", "YOLO", "safety: OFF (grab)"):
         assert w in txt
 
 

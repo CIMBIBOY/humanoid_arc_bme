@@ -265,7 +265,7 @@ class LiveSim:
                 "armed": bool(sup.armed), "held": bool(sup.held), "supervisor": sup.state, "stop_latched": bool(sup.stop_latched), "mode": rt.mode, "owner": rt.owner,
                 "fault": rt.fault, "cmd": [round(float(v), 3) for v in rt.last_cmd], "target": [round(float(v), 3) for v in sup.target],
                 "limits": [float(v) for v in rt.safety.limits.base_vel_max],
-                "safety": {"level": ses.stack.safety, "reasons": list(ses.stack.reasons)},
+                "safety": ses.stack.safety_status(self.sim.t),      # level, reasons + armed, label ("ARMED (lidar+camera)" / "OFF (grab)" ...), sources, mode: the video's status strip
                 "task": {"state": st.state, "phase": st.phase, "message": st.message, "command": st.command},
                 "pose": self._pose(), "truth": {"x": tr["pos"][0], "y": tr["pos"][1], "z": round(float(tr["pos"][2]), 3), "yaw": tr["yaw"], "fallen": tr["fallen"], "tilt_deg": round(tr["tilt_deg"], 1)},
                 "scene": scene, "goal": self._goal, "nav": {k: nav.get(k) for k in ("state", "active", "reason")},
