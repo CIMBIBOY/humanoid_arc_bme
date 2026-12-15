@@ -231,7 +231,8 @@ def build_operator(args, clock=time.monotonic):
                                            deploy_identity=(find_deploy if args.io != "fake" and di == "proc" else None),
                                            deploy_age=(deploy_start if args.io != "fake" and di == "proc" else None),
                                            identity_off=(args.io != "fake" and di == "none"),
-                                           facing_resync=bool(gc.get("facing_resync", False)))
+                                           facing_resync=bool(gc.get("facing_resync", False)),
+                                           auto_deploy_restart=bool(gc.get("auto_deploy_restart", True)))
         except ValueError as e:
             raise SystemExit(f"serve --groot refused to start: {e} (limits file {limits_path})")
         if groot.identity_off:                           # P6 LOW-3: bench only, and loud about it

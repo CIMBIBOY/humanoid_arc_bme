@@ -245,3 +245,52 @@ def test_cli_refuses_an_unknown_deploy_identity(tmp_path):
     a.groot, a.config_dir = True, str(cfg)
     with pytest.raises(SystemExit, match="deploy_identity"):
         build_operator(a)
+
+
+# ---- auto_deploy_restart (2026-12-15): a restarted deploy needs no --deploy-restarted -------------------------------------------------
+def _auto_ctl(path, dep, start_wall=lambda d: (30.0, 1000.0), **kw):
+    return G.GrootPlannerController(G.FakeTransport(), enabled=True, threaded=False, clock=lambda: 0.0, facing_state_path=path,
+                                    deploy_identity=lambda: dep["id"], deploy_age=start_wall, auto_deploy_restart=True, **kw)
+
+
+def test_auto_restart_first_use_without_a_file(tmp_path):
+    dep = {"id": (100, 5000)}
+    c = _auto_ctl(str(tmp_path / "f.json"), dep)
+    assert c.ready()[0]
+    c.on_arm(0.0, _st(0.4))
+    assert c._yaw0 == pytest.approx(0.4) and c._deploy_id == (100, 5000) and c.last_auto_restart is not None
+
+
+def test_auto_restart_after_the_deploy_was_restarted(tmp_path):
+    p = str(tmp_path / "f.json")
+    dep = {"id": (100, 5000)}
+    c = _auto_ctl(p, dep, start_wall=lambda d: (30.0, 1e12))
+    c.on_arm(0.0, _st(0.4))
+    c.stop(1.0)
+    dep["id"] = (222, 9000)                                         # a NEW deploy
+    c.on_arm(2.0, _st(1.4, 2.0))                                    # no flag, no refusal
+    assert c._yaw0 == pytest.approx(1.4) and c._deploy_id == (222, 9000)
+
+
+def test_auto_restart_still_refuses_an_old_deploy(tmp_path):
+    p = str(tmp_path / "f.json")
+    dep = {"id": (100, 5000)}
+    c = _auto_ctl(p, dep, start_wall=lambda d: (30.0, 1e12))
+    c.on_arm(0.0, _st(0.4))
+    c.stop(1.0)
+    dep["id"] = (222, 9000)
+    c.deploy_age = lambda d: (3600.0, 1e12)                         # running for an hour: not a restart
+    with pytest.raises(RuntimeError, match="not restarted"):
+        c.on_arm(2.0, _st(1.4, 2.0))
+
+
+def test_auto_restart_off_keeps_the_old_refusal(tmp_path):
+    p = str(tmp_path / "f.json")
+    dep = {"id": (100, 5000)}
+    c = _deploy_ctl(G.FakeTransport(), p, dep)
+    c.confirm_deploy_restarted()
+    c.on_arm(0.0, _st(0.4))
+    c.stop(1.0)
+    dep["id"] = (222, 9000)
+    with pytest.raises(RuntimeError, match="--deploy-restarted"):
+        c.on_arm(2.0, _st(1.4, 2.0))

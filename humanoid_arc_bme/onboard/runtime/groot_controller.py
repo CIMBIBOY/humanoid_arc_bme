@@ -167,7 +167,8 @@ class GrootPlannerController(Controller):
                  upper_body_order: str = "sonic", stand_on_disarm: str = "stream", walk_hysteresis: dict | None = None,
                  facing_state_path: str | None = None, max_facing_lead_rad: float = 0.5, allow_walk_mode_2: bool = False,
                  deploy_identity=None, imu_max_age_s: float = 0.5, deploy_age=None, identity_off: bool = False,
-                 max_restart_age_s: float = 600.0, facing_resync: bool = False, walk_wz_max: float | None = None, steady_upper_body: bool = False):
+                 max_restart_age_s: float = 600.0, facing_resync: bool = False, walk_wz_max: float | None = None, steady_upper_body: bool = False,
+                 auto_deploy_restart: bool = False):
         """upper_body_order: "sonic" (default) = the SONIC deploy (the real robot; slots reordered by SONIC_UB_ORDER_MOTOR); "ours" =
         UPPER_BODY_JOINTS order, ONLY for receivers that read stack order (the simulator's stand-in / WBC, cpusim) - set it explicitly
         there. Hand fields are the Dex3 7-joint order either way (unchanged)."""
@@ -228,6 +229,11 @@ class GrootPlannerController(Controller):
         # identity_off = the operator configured deploy_identity none on the robot (bench only): loud in ready() / status.
         self.deploy_age, self.identity_off, self.max_restart_age_s = deploy_age, bool(identity_off), float(max_restart_age_s)
         self._restart_confirmed, self._prev_wall = False, None
+        # AUTO RESTART (2026-12-15, operator: "detected by default"): at ARM, a SONIC deploy that is not the one the facing frame belongs to (or
+        # a missing facing file) counts as `--deploy-restarted` by itself. Every check of the flag still applies: a young deploy (< max_restart_age_s),
+        # started after the previous reference, never the same process as before. The policy is started by THIS ARM (start_control), so the new frame is
+        # the heading now. Off by default in the class (older tests); robot_runtime.yaml groot.auto_deploy_restart (default true) turns it on.
+        self.auto_deploy_restart, self.last_auto_restart = bool(auto_deploy_restart), None
         self._ref_why = None
         if facing_state_path is not None:
             self._yaw0, self._deploy_id, self._cleared_id = self._load_state()
@@ -660,6 +666,10 @@ class GrootPlannerController(Controller):
         The old reference is cleared AT ONCE (file and memory); the old deploy identity is kept as `cleared` so that a flag reused while the
         SAME deploy still runs is refused at ARM."""
         with self._lock:
+            self._confirm_restart_locked()
+
+    def _confirm_restart_locked(self) -> None:
+        if True:
             cleared = self._deploy_id if self._deploy_id is not None else self._cleared_id
             try:                                            # MEDIUM-3: when the previous reference was written (the deploy must be newer)
                 with open(self.facing_state_path) as fh:
@@ -747,7 +757,30 @@ class GrootPlannerController(Controller):
         except Exception:  # noqa: BLE001 - no IMU in this state: keep the open-loop facing
             return None
 
+    def _auto_restart(self, now) -> None:
+        """ARM, lock held: a deploy that differs from the one the facing frame belongs to (or no facing reference at all) is a restarted
+        deploy: confirm it here, the age and 'newer than the previous reference' checks of _arm_check follow."""
+        if not (self.auto_deploy_restart and self.deploy_identity is not None and self.facing_state_path is not None):
+            return
+        why = None
+        if self._ref_unknown:
+            why = "no usable facing reference"
+        else:
+            try:
+                dep = self._current_deploy()
+            except MultipleDeploys:
+                return
+            self._prescan = (self.clock(), dep)             # _arm_check reuses this scan (the /proc scan is slow under the lock)
+            if dep is not None and self._yaw0 is not None and self._deploy_id is not None and dep != self._deploy_id:
+                why = "the SONIC deploy was restarted"
+        if why:
+            self._confirm_restart_locked()
+            self.last_auto_restart = (now, why)
+            print(f"groot: {why}: treated as --deploy-restarted (new heading frame at this ARM)", file=__import__("sys").stderr, flush=True)
+
     def ready(self):
+        if self.auto_deploy_restart and getattr(self, "_ref_unknown", False) and self.deploy_identity is not None:
+            return True, "GR00T planner transport ready (facing reference will be set at ARM: deploy restart detected automatically)"
         if getattr(self, "_ref_unknown", False) and getattr(self, "_ref_why", None):
             return False, self._ref_why
         if getattr(self, "_ref_unknown", False):
@@ -767,6 +800,7 @@ class GrootPlannerController(Controller):
             return
         with self._lock:
             self.hold.reset()
+            self._auto_restart(now)
             if self._ref_unknown:
                 raise RuntimeError(self.ready()[1])
             imu, dep, err = self._arm_check(now, state)
