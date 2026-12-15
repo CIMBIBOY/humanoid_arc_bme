@@ -30,14 +30,14 @@ def passes(gap, **kw):
     return ok == 4
 
 
-def test_default_padding_is_030_and_passes_a_075_gap_not_a_060_gap(monkeypatch):
-    monkeypatch.delenv("G1_PLAN_DOOR", raising=False)
+def test_G1_PLAN_DOOR_0_gives_the_old_padding_030_and_passes_a_075_gap_not_a_060_gap(monkeypatch):
+    monkeypatch.setenv("G1_PLAN_DOOR", "0")
     assert P.fallback_inflate_m() == 0.30 and P.route_clear_m() == 0.25
     assert passes(0.8) and passes(0.75) and not passes(0.6)
 
 
-def test_door_mode_passes_a_narrower_gap(monkeypatch):
-    monkeypatch.setenv("G1_PLAN_DOOR", "1")
+def test_door_mode_is_the_default_and_passes_a_narrower_gap(monkeypatch):
+    monkeypatch.delenv("G1_PLAN_DOOR", raising=False)
     assert P.fallback_inflate_m() == 0.28 and P.route_clear_m() == 0.20
     assert passes(0.6) and passes(0.55)
     assert not passes(0.45)                                 # not a gap the 0.45 m body fits

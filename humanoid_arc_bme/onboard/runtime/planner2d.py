@@ -103,14 +103,14 @@ def _mark(occ: np.ndarray, lo, voxel: float, extra_xy) -> None:
 
 
 def fallback_inflate_m() -> float:
-    """The padding where nothing fits at the preferred width (a door). 0.30 m; G1_PLAN_DOOR=1 (2026-12-15, user request, simulation only so far)
-    makes it 0.28 m: at the map's 0.10 m voxel a 0.30 m padding (3 cells) passes a gap from 0.75 m, 0.28 m (2 cells + diagonal) from 0.50 m, nothing in between (tests/onboard/test_door_padding.py)."""
-    return DOOR_INFLATE_M if os.environ.get("G1_PLAN_DOOR") == "1" else 0.30
+    """The padding where nothing fits at the preferred width (a door). 0.28 m by DEFAULT since 2026-12-15 (user request); G1_PLAN_DOOR=0 gives back the old 0.30 m.
+    At the map's 0.10 m voxel a 0.30 m padding (3 cells) passes a gap from 0.75 m, 0.28 m (2 cells + diagonal) from 0.50 m, nothing in between (tests/onboard/test_door_padding.py)."""
+    return DOOR_INFLATE_M if os.environ.get("G1_PLAN_DOOR") != "0" else 0.30
 
 
 def route_clear_m() -> float:
-    """A route is dropped when the map has an obstacle this close to it. 0.25 m; G1_PLAN_DOOR=1: 0.20 m, so the route is not thrown away in a door frame."""
-    return DOOR_ROUTE_CLEAR_M if os.environ.get("G1_PLAN_DOOR") == "1" else 0.25
+    """A route is dropped when the map has an obstacle this close to it. 0.20 m by DEFAULT since 2026-12-15 (so the route is not thrown away in a door frame); G1_PLAN_DOOR=0: the old 0.25 m."""
+    return DOOR_ROUTE_CLEAR_M if os.environ.get("G1_PLAN_DOOR") != "0" else 0.25
 
 
 DOOR_INFLATE_M, DOOR_ROUTE_CLEAR_M = 0.28, 0.20
