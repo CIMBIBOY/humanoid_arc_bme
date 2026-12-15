@@ -14,6 +14,8 @@ executor's public surface (`status.phase`, `held_object()`), so it works unchang
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from humanoid_arc_bme.onboard.geometry import quat_to_matrix
@@ -114,6 +116,7 @@ class GraspAssist(PalmGlue):
         bodies = {o["id"]: TensorBody(SimpleNamespace(prim_path="/World/Scene" + o["prim_path"][len("/World"):]))
                   for o in bench.man["objects"] if o.get("mobility") == "movable" and o["class"] == "clutter"}
         ex = bench.ses.stack.executor
-        assist = cls(ex, hand, bodies, context=lambda: {"pelvis_z_truth_m": round(float(bench.truth()["pos"][2]), 3), "pelvis_z_planned_m": ex.cfg.pelvis_height_m})
+        capture_m = float(os.environ.get("ARC_GRASP_ASSIST_CAPTURE_M", CAPTURE_M))      # SIM ONLY: e.g. 0.20 for the demo take (the hand closes 14-18 cm short)
+        assist = cls(ex, hand, bodies, capture_m=capture_m, context=lambda: {"pelvis_z_truth_m": round(float(bench.truth()["pos"][2]), 3), "pelvis_z_planned_m": ex.cfg.pelvis_height_m})
         bench.sim.every(PERIOD_S, lambda _sim: assist.step())
         return assist
