@@ -18,19 +18,14 @@ inside the buffered samples (interpolation, not extrapolation). A time step back
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 
 class SampleBuffer:
-    def __init__(self, delay_s: float = 0.04, servo: float = 0.05, max_gap_s: float = 0.25, keep_s: float = 4.0, tau_s: float = 1.0):
-        self.tau_s = tau_s
-        self.delay_s, self.servo, self.max_gap_s, self.keep_s = delay_s, servo, max_gap_s, keep_s
+    def __init__(self, delay_s: float = 0.0, max_gap_s: float = 0.25):
+        self.delay_s, self.max_gap_s = delay_s, max_gap_s
         self._t: list[float] = []
         self._v: list[np.ndarray] = []
-        self._off: float | None = None                 # display time = query time + offset
-        self._last_q: float | None = None
 
     def push(self, t: float, vec) -> None:
         """A sample stamped with the physics process's simulation time `t`. Repeated stamps are ignored."""
@@ -43,35 +38,26 @@ class SampleBuffer:
             self.reset()
         self._t.append(float(t))
         self._v.append(np.array(vec, float))
-        while len(self._t) > 2 and self._t[-1] - self._t[0] > self.keep_s:
-            del self._t[0], self._v[0]
+        del self._t[:-2], self._v[:-2]                 # the last two samples are all that is ever shown
 
     def reset(self) -> None:
-        self._t, self._v, self._off, self._last_q = [], [], None, None
+        self._t, self._v = [], []
 
     def __len__(self) -> int:
         return len(self._t)
 
-    def at(self, q: float):
-        """The state to show at the caller's simulation time `q` (call with non-decreasing `q`); None before the first sample."""
+    def shown_time(self) -> float | None:
+        """The physics time of the state `at` returns (newest sample time minus the delay, not before the older of the two kept samples)."""
+        return None if not self._t else max(self._t[-1] - self.delay_s, self._t[0])
+
+    def at(self, q: float = 0.0):
+        """The state to show now (None before the first sample); `q` is ignored."""
         if not self._t:
             return None
-        want = self._t[-1] - self.delay_s - q
-        if self._off is None or self._last_q is None or q < self._last_q - 1e-9:
-            self._off = want
-        else:
-            dq = q - self._last_q
-            step = (want - self._off) * (1.0 - math.exp(-dq / self.tau_s))     # low-pass: the 20 ms sawtooth of the newest-sample time averages out
-            lim = self.servo * dq
-            self._off += max(-lim, min(lim, step))
-        self._last_q = q
-        td = q + self._off
-        if len(self._t) == 1 or td <= self._t[0]:
-            return self._v[0].copy()
-        if td >= self._t[-1]:
+        td = self.shown_time()
+        if len(self._t) == 1 or td >= self._t[-1]:
             return self._v[-1].copy()
-        k = int(np.searchsorted(self._t, td, side="right"))
-        t0, t1, a, b = self._t[k - 1], self._t[k], self._v[k - 1], self._v[k]
+        t0, t1, a, b = self._t[0], self._t[1], self._v[0], self._v[1]
         f = (td - t0) / (t1 - t0)
         out = a + f * (b - a)
         qa, qb = a[3:7], b[3:7]
