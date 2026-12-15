@@ -230,9 +230,10 @@ class GrootPlannerController(Controller):
         self.deploy_age, self.identity_off, self.max_restart_age_s = deploy_age, bool(identity_off), float(max_restart_age_s)
         self._restart_confirmed, self._prev_wall = False, None
         # AUTO RESTART (2026-12-15, operator: "detected by default"): at ARM, a SONIC deploy that is not the one the facing frame belongs to (or
-        # a missing facing file) counts as `--deploy-restarted` by itself. Every check of the flag still applies: a young deploy (< max_restart_age_s),
-        # started after the previous reference, never the same process as before. The policy is started by THIS ARM (start_control), so the new frame is
-        # the heading now. Off by default in the class (older tests); robot_runtime.yaml groot.auto_deploy_restart (default true) turns it on.
+        # a missing facing file) counts as `--deploy-restarted` by itself. The same process as before is still refused. The policy is started by THIS ARM (start_control), so the new frame is
+        # the heading now. Only our own ARM starts the policy and it writes the deploy identity first, so a deploy that is neither the one in the file nor
+        # the cleared one has never run our policy: the age (10 min) and 'newer than the file' checks of the manual flag are skipped here (the operator took
+        # longer than 10 min between starting the deploy and ARM, and every confirm rewrote the file's stamp). Off by default in the class (older tests); robot_runtime.yaml groot.auto_deploy_restart (default true) turns it on.
         self.auto_deploy_restart, self.last_auto_restart = bool(auto_deploy_restart), None
         self._ref_why = None
         if facing_state_path is not None:
@@ -731,7 +732,7 @@ class GrootPlannerController(Controller):
                                     "--deploy-restarted after restarting the SONIC deploy, then ARM")
             if self._yaw0 is None and self._cleared_id is not None and dep == self._cleared_id:
                 return None, None, ("--deploy-restarted, but the SONIC deploy is the same process as before: restart the SONIC deploy, then ARM")
-            if self._yaw0 is None and self._restart_confirmed and self.deploy_age is not None:
+            if self._yaw0 is None and self._restart_confirmed and self.deploy_age is not None and not self.auto_deploy_restart:
                 # P6 MEDIUM-3: --deploy-restarted must follow a REAL restart: a young deploy, newer than the previous reference
                 try:
                     info = self.deploy_age(dep)

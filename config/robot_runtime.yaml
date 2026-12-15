@@ -50,8 +50,8 @@ groot:                        # serve --groot: the GR00T / SONIC planner control
                               # with --pid host). A different / missing deploy refuses ARM. none = no check (NOT for the robot)
   facing_state_path: ~/g1_runs/facing_state.json   # BLOCKER-1: the deploy's facing frame (IMU yaw at the policy's first start) across serve
                               # restarts. Missing (first use, or the deploy was restarted): serve --groot --deploy-restarted after restarting the deploy
-  auto_deploy_restart: true   # 2026-12-15 operator: a restarted SONIC deploy (or no facing file) is detected at ARM, no --deploy-restarted needed. Still needs a YOUNG deploy
-                              # (< 10 min, newer than the last reference) and never the same process as before. false = the old flag.
+  auto_deploy_restart: true   # 2026-12-15 operator: a restarted SONIC deploy (or no facing file) is detected at ARM, no --deploy-restarted needed, and the
+                              # deploy may be older than 10 min. The same process as the previous deploy is still refused. false = the old flag and its checks.
   facing_resync: false        # OFF 2026-12-14 (operator): 0.3 s after a turn command it pulled the target back to the body, which only starts
                               # turning after 1.3 s, so the rest of the turn was cancelled (16 of 19 turns). It was on since 12-11.
                               # MEASURED heading (<= 1 rad/s) so SONIC no longer turns the standing robot toward a stale facing (sim gates p3). A leaky

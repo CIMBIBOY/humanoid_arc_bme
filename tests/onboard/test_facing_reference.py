@@ -272,16 +272,19 @@ def test_auto_restart_after_the_deploy_was_restarted(tmp_path):
     assert c._yaw0 == pytest.approx(1.4) and c._deploy_id == (222, 9000)
 
 
-def test_auto_restart_still_refuses_an_old_deploy(tmp_path):
+def test_auto_restart_accepts_a_deploy_older_than_ten_minutes_but_never_the_same_process(tmp_path):
     p = str(tmp_path / "f.json")
     dep = {"id": (100, 5000)}
-    c = _auto_ctl(p, dep, start_wall=lambda d: (30.0, 1e12))
+    c = _auto_ctl(p, dep, start_wall=lambda d: (3600.0, 1.0))      # started an hour ago, before the file's stamp: still a new deploy
     c.on_arm(0.0, _st(0.4))
     c.stop(1.0)
     dep["id"] = (222, 9000)
-    c.deploy_age = lambda d: (3600.0, 1e12)                         # running for an hour: not a restart
-    with pytest.raises(RuntimeError, match="not restarted"):
-        c.on_arm(2.0, _st(1.4, 2.0))
+    c.on_arm(2.0, _st(1.4, 2.0))
+    assert c._deploy_id == (222, 9000)
+    c.stop(3.0)
+    c.confirm_deploy_restarted()                                    # a second confirm for the SAME deploy (flag from shell history)
+    with pytest.raises(RuntimeError, match="same process"):
+        c.on_arm(4.0, _st(1.4, 4.0))
 
 
 def test_auto_restart_off_keeps_the_old_refusal(tmp_path):
