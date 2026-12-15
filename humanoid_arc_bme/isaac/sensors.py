@@ -32,6 +32,7 @@ from humanoid_arc_bme.onboard.geometry import quat_to_matrix  # noqa: F401  ((w,
 from humanoid_arc_bme.onboard.pipeline.interfaces import DepthFrame
 from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame
 from humanoid_arc_bme.onboard.pipeline.perception.sensing import apply_depth_noise
+from humanoid_arc_bme.isaac.lidar_raycast import sensor_to_body
 from humanoid_arc_bme.onboard.sensors import mounts as MT
 
 PROFILES = Path(__file__).resolve().parent / "lidar_profiles"
@@ -56,9 +57,7 @@ class SensorRig:
     def __init__(self, robot_prim_path: str, mounts: MT.Mounts, world, seed: int = 0, cameras: tuple = ("d435", "head_rgbd"), lidar: bool = True,
                  segmentation: bool = False):
         lidar = lidar and os.environ.get("HUMANOID_ARC_SIM_LIDAR", "1") != "0"   # 0 = no lidar, whatever the Isaac version
-        if lidar and not rtx_lidar_available():
-            print("[sensors] this Isaac Sim has no RTX lidar (isaacsim.sensors.experimental.rtx, Isaac Sim 6): camera-only rig", flush=True)
-            lidar = False
+        raycast = lidar and not rtx_lidar_available()                 # Isaac Sim 5.x: the PhysX raycast Mid-360 (isaac/lidar_raycast.py, sim only)
         import omni.replicator.core as rep
         import omni.usd
         from pxr import Gf, UsdGeom
@@ -112,7 +111,7 @@ class SensorRig:
         # of its field of view the real shell clips is UNMEASURED. Here the shell is hidden from all sensors WHEN THERE IS A LIDAR. Hiding is
         # renderer-wide: it also hides the head from every other camera, so the recorder's video showed a robot with no head (measured
         # 2026-12-15: the camera-only rig of Isaac Sim 5.1, no lidar, hid it for nothing). Camera-only rig: the shell stays.
-        if lidar:
+        if lidar and not raycast:
             inst = stage.GetPrimAtPath(f"{robot_prim_path}/torso_link/visuals")
             if inst and inst.IsInstance():
                 inst.SetInstanceable(False)                            # the visuals are instanced: un-instance to edit one child
@@ -120,7 +119,20 @@ class SensorRig:
             if shell:
                 UsdGeom.Imageable(shell).MakeInvisible()
         self.lidar = None
-        if lidar:
+        if raycast:
+            from humanoid_arc_bme.isaac.lidar_raycast import RaycastLidar
+
+            lf = mounts.frame("mid360")
+            mount = os.environ.get("HUMANOID_ARC_LIDAR_MOUNT", "inverted")
+            if mount not in ("inverted", "upright"):
+                raise ValueError(f"HUMANOID_ARC_LIDAR_MOUNT must be inverted|upright, not {mount!r}")
+            rc = RaycastLidar(robot_prim_path, int(os.environ.get("HUMANOID_ARC_LIDAR_RAYS", lc.get("raycast_rays", 6000))), lc["min_range_m"], lc["max_range_m"],
+                              float(lc.get("raycast_budget_ms", 12.0)) * 1e-3, tuple(lc["vfov_deg"]))
+            self.lidar = {"prim": f"{robot_prim_path}/{lf['parent']}/{lf['asset_frame']}", "sensor": None, "caster": rc, "cfg": lc, "pose": mounts.lidar_pose("sim"),
+                          "scan_s": self.frame_dt, "mount": mount, "R_mount": np.diag([1.0, -1.0, -1.0]) if mount == "inverted" else np.eye(3), "frame": None, "poses": [],
+                          "scan_pose": None, "raw": None, "stamp": -math.inf, "render_time_ns": []}
+            print(f"[sensors] no RTX lidar in this Isaac Sim: PhysX raycast Mid-360 ({rc.n} rays / frame, budget {rc.budget * 1e3:.0f} ms, mount {mount})", flush=True)
+        elif lidar:
             from isaacsim.sensors.experimental.rtx import Lidar, LidarSensor
 
             from humanoid_arc_bme.isaac.lidar_omni import apply_to_prim, load_profile, omnilidar_attributes
@@ -220,10 +232,14 @@ class SensorRig:
         """After the app update, at simulation time `t`: collect the lidar slice and, on the last slice, the frame. True = new frame.
         The cameras render on every slice (switching a render product off and on stalls Kit for about 100 ms: measured) and are
         read on the last one."""
+        last = self._slice % self.nsub == 0
         if self.lidar is not None:
             self.lidar["poses"] = (self.lidar["poses"] + [(t, self.frame_world_pose(self.lidar["prim"]))])[-8:]
-            self._read_lidar()
-        if self._slice % self.nsub:
+            if self.lidar["sensor"] is not None:
+                self._read_lidar()
+            elif last:
+                self._scan_raycast(t)                                  # PhysX raycast: one scan per frame, at the frame's pose
+        if not last:
             return False
         for name, c in self.cam.items():
             self._read_camera(name, c, t)
@@ -304,11 +320,32 @@ class SensorRig:
         t_end = ts * 1e-9 + L["scan_s"]
         mid = ts * 1e-9 + L["scan_s"] / 2                              # the scan was traced around its middle: the TRUE sensor pose then
         L["scan_pose"] = min(L["poses"], key=lambda tp: abs(tp[0] - mid))[1] if L["poses"] else None     # (for checks, never for the stack)
-        L["raw"] = (pts, times, t_end)                                 # sensor frame, per-point time: what a driver hands to DLIO
+        self._publish_lidar(pts, times, t_end)
+
+    def _publish_lidar(self, pts, times, t_end: float) -> None:
+        """The scan in the sensor frame -> raw() and the stack's body-frame LidarFrame (nominal mount, no deskew); both lidar backends end here."""
+        L = self.lidar
         pose = L["pose"]
-        pts_link = pts @ L["R_mount"].T                                # rolled sensor frame -> the asset's upright mid360_link frame
-        L["frame"] = LidarFrame(t_end, pts_link @ quat_to_matrix(pose.quat).T + np.asarray(pose.position))   # body frame with the nominal mount, no deskew
+        L["raw"] = (pts, times, t_end)                                 # sensor frame, per-point time: what a driver hands to DLIO
+        L["frame"] = LidarFrame(t_end, sensor_to_body(pts, L["R_mount"], quat_to_matrix(pose.quat), pose.position))
         L["stamp"] = t_end
+
+    def _scan_raycast(self, t: float) -> None:
+        """SIM ONLY (Isaac Sim 5.x): one Mid-360-like frame by PhysX raycasts from the lidar's current pose (isaac/lidar_raycast.py)."""
+        L = self.lidar
+        if self.faults.get("lidar_off"):
+            return
+        cfg = L["cfg"]
+        p, R = L["poses"][-1][1]
+        az, el, dist = L["caster"].scan(p, R, L["R_mount"])
+        dist = dist + self.rng.normal(0.0, cfg["range_noise_m"], len(dist))
+        ok = (dist >= cfg["min_range_m"]) & (dist <= cfg["max_range_m"])
+        n = int(ok.sum())
+        L["scan_pose"] = (p, R)
+        self._publish_lidar(spherical_to_xyz(az[ok], el[ok], dist[ok]), t - L["scan_s"] + np.linspace(0.0, L["scan_s"], n, endpoint=False), t)
+
+    def lidar_summary(self) -> str | None:
+        return None if self.lidar is None or "caster" not in self.lidar else self.lidar["caster"].summary()
 
     def lidar_frame(self) -> LidarFrame | None:
         return None if self.lidar is None else self.lidar["frame"]

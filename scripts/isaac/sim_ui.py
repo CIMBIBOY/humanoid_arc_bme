@@ -146,6 +146,8 @@ def report_run(bench, live, sim_s: float, wall_s: float) -> None:
     (not caught up after stalls) and the sensor frame rate."""
     print(f"SIM_UI_PERF rtf {sim_s / max(wall_s, 1e-9):.3f} sim_s {sim_s:.0f} slipped_s {bench.sim.slipped_s:.2f} sensor_frames {live.snap['frame']} "
           f"sensor_hz {live.snap['frame'] / max(sim_s, 1e-9):.2f}", flush=True)
+    if bench.rig is not None and bench.rig.lidar_summary():
+        print(f"SIM_UI_LIDAR {bench.rig.lidar_summary()}", flush=True)
 
 
 FAILED = False
