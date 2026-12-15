@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from .footprint_guard import DepthPoints, FootprintConfig, FootprintGuard
+from .usb_reset import usb_reset
 
 VIEW_PERIOD_S = 1.0          # the operator page's view of the guard is sent at most this often, and only while someone looks
 VIEW_WANTED_S = 2.5
@@ -38,25 +39,41 @@ def realsense_camera(cfg: dict):
         return open_()
     except RuntimeError as e:                # the firmware can stop answering after an unclean stop: reset the device, try once more
         print(f"depth camera did not open ({e}); resetting it once")
-        import pyrealsense2 as rs
+        _hardware_reset()
+        try:
+            return open_()
+        except RuntimeError as e2:           # a wedged camera ignores hardware_reset: reset it on the USB bus, like a replug
+            print(f"depth camera still did not open ({e2}); USB reset")
+            if not usb_reset():
+                raise
+            return open_()
 
-        for dev in rs.context().query_devices():
-            dev.hardware_reset()
-        time.sleep(8.0)
-        return open_()
 
-
-def _reset_and_open(camera_factory, cfg):
-    """A camera that went silent: reset the device (opening it again alone does not bring frames back), then open it."""
+def _hardware_reset() -> None:
+    """librealsense's own reset of every camera it sees, then wait for it to come back. Failures are not fatal (a wedged camera)."""
     try:
         import pyrealsense2 as rs
 
         for dev in rs.context().query_devices():
             dev.hardware_reset()
-        time.sleep(8.0)
     except ImportError:
-        pass
-    return camera_factory(cfg)
+        return
+    except Exception as e:  # noqa: BLE001 - "No device connected", a control timeout: the USB reset is next
+        print(f"depth camera: hardware_reset failed ({e})")
+    time.sleep(8.0)
+
+
+def _reset_and_open(camera_factory, cfg):
+    """A camera that went silent: reset the device (opening it again alone does not bring frames back), then open it. A camera that
+    ignores that is reset on the USB bus (usb_reset.py) and opened once more."""
+    _hardware_reset()
+    try:
+        return camera_factory(cfg)
+    except Exception as e:  # noqa: BLE001
+        print(f"depth camera did not open after the reset ({e}); USB reset")
+        if not usb_reset():
+            raise
+        return camera_factory(cfg)
 
 
 def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) -> None:
