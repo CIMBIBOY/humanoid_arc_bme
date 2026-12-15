@@ -56,9 +56,10 @@ class Bench:
                  controller: str = "standin", deploy_dir=None, deploy_ld: str = "", deploy_log=None, defer_boot: bool = False, sensor_hz: float | None = None, role: str = "full", link_file=None, setup_hook=None, localizer_drift=None, min_walk_speed: float | None = None,
                  costmap_corridor: str | None = None, nav_permit: bool = False, cameras: tuple | None = None, ctrl_extra: dict | None = None,
                  supervisor=None):
-        """`supervisor` (a `supervised.Ports`, controller="sonic" only): the behaviour supervisor owns SONIC. No deploy is started here; the runtime's
-        planner messages go to the supervisor's gateway input, its sub-mode reports and the page's behaviour panel to its control socket, and
-        `reset()` is refused (the chain's own get-up replaces it).
+        """`supervisor` (a `supervised.Ports`, controller="sonic", role "physics"; role "render" learns it from the physics process): the
+        behaviour supervisor owns SONIC. No deploy is started here; the runtime's planner messages go to the supervisor's gateway input (role
+        "render": through the physics process), its sub-mode reports and the page's behaviour panel to its control socket, and `reset()` is
+        refused (the chain's own get-up replaces it).
         `controller`: "standin" (in-process DeployStandIn, the default) or "sonic" (NVIDIA's real gear_sonic_deploy as a child process over DDS + ZMQ).
         `role` (sonic only): "full" = physics, sensors and stack in this process; "physics" = scene, robot and deploy, no sensors, serves the robot's
         state (the other process draws the sensors); "render" = scene, sensors, stack and UI, the robot posed from the physics process (`link_file`)."""
@@ -124,18 +125,20 @@ class Bench:
                 from humanoid_arc_bme.isaac.remote import RemoteDeploy, RemoteG1Sim
                 self.link = None
                 self.deploy = RemoteDeploy(str(link_file))
+                self.supervisor = supervisor = self.deploy.supervisor
                 self.sim = RemoteG1Sim(self.world, self.robot, self.deploy, rig=self.rig, realtime=realtime)
                 self.boot_info = None
             elif supervisor is not None:
+                if role != "physics":
+                    raise ValueError("supervisor: role 'physics' (a process that also draws sensors stalls rt/lowstate; the page runs as role 'render')")
                 from humanoid_arc_bme.isaac.supervised import SupervisedDeploy
                 self.link = dds.DdsLink("sim", dds.pick_domain())
                 self.deploy = SupervisedDeploy(supervisor)
                 self.sim = G1Sim(self.world, self.robot, link=self.link, controller=None, rig=self.rig, realtime=realtime)
                 self.boot_info = {"supervised": supervisor.control_endpoint}
-                if role == "physics":
-                    self.box_home = np.array([100.0, 100.0, 0.45])
-                    self._doors: dict = {}
-                    return
+                self.box_home = np.array([100.0, 100.0, 0.45])
+                self._doors: dict = {}
+                return
             else:
                 domain = dds.pick_domain()
                 self.link = dds.DdsLink("sim", domain)

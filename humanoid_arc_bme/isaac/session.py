@@ -166,6 +166,7 @@ class RobotSession:
         cfg.update({"pelvis_height_m": over["pelvis_height_m"], "camera": {**cfg["camera"], **over["camera"]}, "lidar": {**cfg.get("lidar", {}), **over["lidar"]}})
         if not lidar:
             cfg["lidar"]["enabled"] = False                            # else build_autonomy falls back to the robot's ROS LivoxSource
+            cfg.setdefault("runner", {})["camera_obstacles"] = True    # a rig without lidar is camera-only: the camera is then the obstacle sensor (the runner refuses to build with neither)
         if behaviour_endpoint:                                          # the behaviour supervisor runs: the stack reports grab / walk to it (autonomy config `behaviour`)
             cfg["behaviour"] = {"endpoint": behaviour_endpoint}
         self.cfg = cfg

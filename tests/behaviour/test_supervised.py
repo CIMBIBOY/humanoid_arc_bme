@@ -162,17 +162,50 @@ def test_supervisor_summary_reads_the_newest_run_folder(tmp_path):
     assert SV.supervisor_summary(tmp_path)["loop"]["max_period_s"] == 0.07
 
 
-def test_sensors_are_drawn_only_while_sonic_owns_the_robot(served):
-    sup, ports = served
-    dep = SV.SupervisedDeploy(ports)
+class _Art:
+    def get_world_poses(self):
+        return [[0.0, 0.0, 0.8]], [[1.0, 0.0, 0.0, 0.0]]
+
+    def get_velocities(self):
+        return [[0.0] * 6]
+
+    def get_joint_positions(self):
+        return [[0.0] * 3]
+
+    def get_joint_velocities(self):
+        return [[0.0] * 3]
+
+
+class _Robot:
+    dof_names, passive, art = ("a", "b", "c"), False, _Art()
+
+
+def test_the_link_file_tells_the_render_process_who_owns_sonic(tmp_path):
+    """Two-process mode: the physics process publishes the supervisor's ports and the number of deploys it started; the render process reads them."""
+    from humanoid_arc_bme.isaac.remote import RemoteDeploy, StatePublisher
+    ports = SV.Ports.from_base(5800)
+    dep = type("Dep", (), {"epoch": 2, "booted": True, "status": lambda self: {"running": True, "exited": False}})()
+    pub = StatePublisher(_Robot(), str(tmp_path / "link.json"), supervisor=ports)
+    rem = RemoteDeploy(str(tmp_path / "link.json"), wait_s=2.0)
     try:
-        assert until(lambda: dep.link.state == "LYING")
-        assert dep.sensors_allowed is False
-        dep.link._stop.set()                                                 # no more polling: set the state by hand
-        time.sleep(0.3)
-        dep.link.status = {"state": "SONIC"}
-        assert dep.sensors_allowed is True
-        dep.link.status = {"state": "FALL_REFLEX"}
-        assert dep.sensors_allowed is False
+        assert rem.supervisor == ports and rem.restart_notice == SV.RESTART_NOTICE
+        for _ in range(100):                                                 # a SUB that connects late misses early messages
+            pub.publish(1.0, dep)
+            if rem.poll() is not None:
+                break
+            time.sleep(0.02)
+        assert rem.epoch == 2 and rem.ready and rem.running
     finally:
-        dep.close()
+        rem.close()
+        pub.close()
+
+
+def test_without_a_supervisor_the_link_file_says_so(tmp_path):
+    from humanoid_arc_bme.isaac.remote import RemoteDeploy, StatePublisher
+    pub = StatePublisher(_Robot(), str(tmp_path / "link.json"))
+    rem = RemoteDeploy(str(tmp_path / "link.json"), wait_s=2.0)
+    try:
+        assert rem.supervisor is None and not hasattr(rem, "restart_notice")
+    finally:
+        rem.close()
+        pub.close()

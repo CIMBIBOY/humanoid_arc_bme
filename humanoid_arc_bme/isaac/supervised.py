@@ -1,9 +1,10 @@
 """Isaac run in which the behaviour supervisor owns SONIC (humanoid_arc_bme/behaviour, docs/behaviour_chain.md), as on the robot.
 
-Isaac is only physics, the world and (optionally) the sensors, stack and web page. The supervisor is a separate process
-(`python -m humanoid_arc_bme.behaviour run --sim-loopback`): it spawns the patched SONIC deploy behind its gates, runs the get-up, the
-hand-over, the fall guard and the reflex. Both entry points use this module: `standup/sim/sup_chain.py` (headless harness that plays the
-operator) and `scripts/isaac/sim_ui.py --behaviour` (the web page is the operator).
+The physics process (Isaac: the world, the robot, rt/lowstate and the motors, nothing else) never renders, so no sensor frame can delay
+rt/lowstate. The supervisor is a separate process (`python -m humanoid_arc_bme.behaviour run --sim-loopback`): it spawns the patched SONIC
+deploy behind its gates, runs the get-up, the hand-over, the fall guard and the reflex. Both physics entry points use this module:
+`standup/sim/sup_chain.py` (headless harness that plays the operator) and `scripts/isaac/sim_physics.py --behaviour` (the web page, in the
+render process `scripts/isaac/sim_ui.py --physics-link`, is the operator; isaac/remote.py carries the robot's state and the planner messages).
 
 Contracts
 - ports: one `Ports` block (four consecutive TCP ports on loopback: the deploy's own output, the supervisor's control socket, the gateway
@@ -15,6 +16,7 @@ SIM ONLY: the floor slabs are made 1 m thick, a robot lying on its side is turne
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -42,6 +44,9 @@ class Ports:
     @classmethod
     def from_base(cls, base: int) -> "Ports":
         return cls(base, base + 1, base + 2, base + 3)
+
+    def to_dict(self) -> dict:
+        return dataclasses.asdict(self)
 
     @property
     def control_endpoint(self) -> str:
@@ -106,14 +111,15 @@ class SupervisorLink:
         self._client.close()
 
 
-RENDER_STATES = ("SONIC", "POLICY_HOLD")                 # supervisor states in which sensor frames may be drawn (see SupervisedDeploy.sensors_allowed)
+RESTART_NOTICE = "SONIC was (re)started by the supervisor: a new heading frame. Re-arm before commanding the robot."
 
 
 class SupervisedDeploy:
     """What `Bench` holds in place of `SonicDeploy` when the supervisor owns SONIC: the same small surface (`on_message`, `running`, `status`),
     but the runtime's planner messages go to the supervisor's gateway input. `epoch` counts the deploys the supervisor has started: every
     deploy is a new heading frame, which `LiveSim` answers with a disarm and `confirm_deploy_restarted`."""
-    restart_notice = "SONIC was (re)started by the supervisor: a new heading frame. Re-arm before commanding the robot."
+    restart_notice = RESTART_NOTICE
+    booted = True                                        # nothing to boot here: the supervisor starts the deploy at the operator's get-up
 
     def __init__(self, ports: Ports):
         from humanoid_arc_bme.onboard.runtime.groot_controller import ZmqPubTransport
@@ -124,13 +130,6 @@ class SupervisedDeploy:
     @property
     def epoch(self) -> int:
         return len(self.link.pids)
-
-    @property
-    def sensors_allowed(self) -> bool:
-        """Draw sensor frames only while SONIC owns the robot. A frame stalls the physics for tens of ms of wall time; the get-up runner and the
-        fall guard treat a silent rt/lowstate for more than 0.1 s as a fault (layout safety.stale_s), and SONIC tolerates it only sparsely.
-        Callers set `sim.render_paused = not deploy.sensors_allowed` before each step; the page keeps the last frames meanwhile."""
-        return self.link.state in RENDER_STATES
 
     @property
     def running(self) -> bool:                           # the supervisor owns the deploy: its state is the behaviour panel's business

@@ -20,6 +20,7 @@ stack's own `DepthNoise`.
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import os
 from pathlib import Path
@@ -43,10 +44,21 @@ def spherical_to_xyz(az_deg, el_deg, dist) -> np.ndarray:
     return np.stack([d * np.cos(el) * np.cos(az), d * np.cos(el) * np.sin(az), d * np.sin(el)], axis=-1)
 
 
+def rtx_lidar_available() -> bool:
+    """Does this Isaac Sim have the RTX lidar the rig uses (isaacsim.sensors.experimental.rtx, Isaac Sim 6; Isaac Sim 5.x has not)?"""
+    try:
+        return importlib.util.find_spec("isaacsim.sensors.experimental.rtx") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 class SensorRig:
     def __init__(self, robot_prim_path: str, mounts: MT.Mounts, world, seed: int = 0, cameras: tuple = ("d435", "head_rgbd"), lidar: bool = True,
                  segmentation: bool = False):
-        lidar = lidar and os.environ.get("HUMANOID_ARC_SIM_LIDAR", "1") != "0"   # 0 = no lidar (Isaac 6 port pending)
+        lidar = lidar and os.environ.get("HUMANOID_ARC_SIM_LIDAR", "1") != "0"   # 0 = no lidar, whatever the Isaac version
+        if lidar and not rtx_lidar_available():
+            print("[sensors] this Isaac Sim has no RTX lidar (isaacsim.sensors.experimental.rtx, Isaac Sim 6): camera-only rig", flush=True)
+            lidar = False
         import omni.replicator.core as rep
         import omni.usd
         from pxr import Gf, UsdGeom

@@ -101,15 +101,19 @@ operator, the runtime and the pushes, and writes `result.json` (per cycle: stood
 ## Isaac with the operator web page (supervised UI session)
 
     export ISAACLAB_DIR=... ARC_DATA_DIR=... SONIC_ENV=...   # as above; SONIC_ENV/env.sh sets DEPLOY and LDP
-    HUMANOID_ARC_SIM_LIDAR=0 IDX=1 scripts/isaac/e2e.sh NAME   # Isaac 5.1 has no RTX lidar port yet: camera-only
+    IDX=1 scripts/isaac/e2e.sh NAME
 
-One Isaac process = physics + sensors + the onboard stack + the page (`scripts/isaac/sim_ui.py --behaviour`); the supervisor is its child
-(`isaac/supervised.py`, the same code as `sup_chain.py`). The robot starts lying on its back; the page's behaviour panel (Get up with the
-"area is clear" confirm, Stop, Damp, Resume, walk / grab) drives the real chain, and arm, hold-to-run, velocity, click-to-go (`--nav`, on by
-default in e2e.sh) and sentences reach SONIC through the gateway (forwarded only in state SONIC). Every deploy the supervisor starts is a new
-heading frame: the page disarms and shows a notice; arm again once the state is SONIC. "Reset robot" is refused in this mode. Ctrl-C /
-SIGTERM on e2e.sh damps the robot, ends the supervisor and prints `SIM_UI_PERF` (real-time factor, sensor Hz, worst lag behind the wall
-clock) and `SIM_UI_SUPERVISOR_SUMMARY` (the supervisor's loop: max_period_s, n_over_2dt, unsafe_writes).
+Two Isaac processes, so that no sensor render can delay rt/lowstate (the get-up runner faults on 0.1 s of silence): the physics process
+(`sim_physics.py --behaviour`: world, robot, rt/lowstate, motors, and the supervisor as its child, `isaac/supervised.py`, the same code as
+`sup_chain.py`) and the render process (`sim_ui.py --physics-link`: sensors, onboard stack, the page; the robot is posed from the physics
+process, `isaac/remote.py`). The robot starts lying on its back; the page's behaviour panel (Get up with the "area is clear" confirm, Stop,
+Damp, Resume, walk / grab) drives the real chain, and arm, hold-to-run, velocity, click-to-go (`--nav`, on in e2e.sh) and sentences reach SONIC
+through the gateway (forwarded only in state SONIC). Every deploy the supervisor starts is a new heading frame: the page disarms and shows a
+notice; arm again once the state is SONIC. "Reset robot" is refused in this mode. Ctrl-C / SIGTERM on e2e.sh damps the robot, ends the
+supervisor and prints `SIM_UI_PERF` (real-time factor, slipped simulated seconds, sensor Hz), `SIM_PHYSICS_PERF` and
+`SIM_PHYSICS_SUPERVISOR_SUMMARY` (the supervisor's loop: max_period_s, n_over_2dt, unsafe_writes).
+A realtime session never runs faster than the wall clock (`G1Sim._pace`): after a stall it slips instead of sprinting, so the runtime's
+deadman (on the session clock) never sees time race ahead of the operator's heartbeat.
 
 ## Isaac rerun after the audit fixes (2026-12-15, run sup_chain_r4, 1 cycle, `--overrun-factor 4`, host load ~60)
 
