@@ -5,7 +5,8 @@
 
 Contract: NO second perception path. Every picture comes from the same objects the page reads: the camera images, the colour-mapped depth and
 the detector overlay are `LiveSim.snap["images"]`; the costmap is the runner's occupied cells (`navmap.sim_glue.sim_dynamic_cells`, the
-costmap the planner replans on, built from the DEPTH camera: Isaac Sim 5.1 has no lidar, so the panel is labelled "costmap (depth camera)");
+costmap the planner replans on: the lidar (the sim's Mid-360, isaac/lidar_raycast.py, on Isaac Sim 5.1) plus the depth camera; without a lidar the panel is
+labelled "costmap (depth camera)"); the lidar points under the costmap cells are the page's own cloud `snap["cloud"]["scan"]`, coloured by height band;
 the path and the goal are the goal service's status (`live.nav.status()`); the texts are `snap["state"]`. Each is recomputed only when the
 sensor frame number changes (10 Hz), not for every video frame. A missing source gives a dark panel with "no data", never an invented picture.
 """
@@ -58,9 +59,14 @@ def letterbox(img: np.ndarray, width: int, height: int) -> np.ndarray:
     return out
 
 
-def costmap_image(size: int, cells, pose, path=None, goal=None, half_m: float = 3.5, cell_m: float = 0.1) -> np.ndarray:
+# lidar points by height band (floor, low, body, overhead: isaac.ui.live.BANDS), colour-blind safe
+BAND_COLOURS = ((64, 74, 88), (86, 180, 233), (240, 228, 66), (204, 121, 167))
+
+
+def costmap_image(size: int, cells, pose, path=None, goal=None, half_m: float = 3.5, cell_m: float = 0.1, scan=None) -> np.ndarray:
     """Top-down robot-centred costmap, heading up: `cells` = occupied cells (x, y) in world metres, `pose` = (x, y, yaw), `path` = [(x, y)],
-    `goal` = (x, y). Range rings every metre, the robot a triangle at the centre. Returns (size, size, 3) uint8."""
+    `goal` = (x, y), `scan` = lidar points (N, 3) = world x, y in metres and the height band index, drawn under the cells.
+    Range rings every metre, the robot a triangle at the centre. Returns (size, size, 3) uint8."""
     from PIL import Image, ImageDraw
 
     im = Image.new("RGB", (size, size), BG)
@@ -78,6 +84,15 @@ def costmap_image(size: int, cells, pose, path=None, goal=None, half_m: float = 
         r = k * s
         d.ellipse([size / 2 - r, size / 2 - r, size / 2 + r, size / 2 + r], outline=(52, 56, 64))
     half = max(1.0, cell_m * s / 2.0)
+    if scan is not None and len(scan):
+        a = np.asarray(scan, float)
+        dx, dy = a[:, 0] - px, a[:, 1] - py
+        u, v = size / 2.0 - (-sn * dx + c * dy) * s, size / 2.0 - (c * dx + sn * dy) * s
+        band = np.clip(a[:, 2].astype(int), 0, len(BAND_COLOURS) - 1)
+        for b in range(len(BAND_COLOURS)):                      # floor first: the higher bands are drawn over it
+            for uu, vv in zip(u[band == b], v[band == b]):
+                if 0 <= uu < size and 0 <= vv < size:
+                    d.rectangle([uu - 1, vv - 1, uu + 1, vv + 1], fill=BAND_COLOURS[b])
     for x, y in cells or ():
         u, v = to_px(x, y)
         if -half <= u <= size + half and -half <= v <= size + half:
@@ -123,11 +138,12 @@ def text_strip(lines: list[str], width: int, height: int, font) -> np.ndarray:
     return np.asarray(im)
 
 
-def compose_column(width: int, height: int, lines: list[str], costmap, depth, rgb, font, strip_h: int = 150) -> np.ndarray:
+def compose_column(width: int, height: int, lines: list[str], costmap, depth, rgb, font, strip_h: int = 150,
+                   costmap_title: str = "costmap (depth camera), robot-centred, heading up") -> np.ndarray:
     """Text strip on top, then the costmap, the depth camera and the RGB camera with detections, equal heights. All inputs may be None."""
     ph = (height - strip_h) // 3
     parts = [text_strip(lines, width, strip_h, font),
-             titled("costmap (depth camera), robot-centred, heading up", costmap, width, ph, font),
+             titled(costmap_title, costmap, width, ph, font),
              titled("depth camera (colour-mapped)", depth, width, ph, font),
              titled("RGB camera + detections", rgb, width, height - strip_h - 2 * ph, font)]
     return np.concatenate(parts, axis=0)
@@ -147,6 +163,10 @@ def state_lines(state: dict, goal_status: dict | None = None) -> list[str]:
             f"task: {task.get('state', '-')} / {task.get('phase', '-')}   {task.get('message') or ''}".rstrip(),
             f"nav: {nav or '-'}   body: {'FALLEN' if tr.get('fallen') else 'upright'}  pelvis z {tr.get('z', 0):.2f} m",
             f"detector: {det.get('name', '-')}   sees: {seen}"]
+
+
+LIDAR_TITLE = "costmap (Livox MID-360 sim + depth) + lidar points by height"
+DEPTH_TITLE = "costmap (depth camera), robot-centred, heading up"
 
 
 class PanelSource:
@@ -173,11 +193,13 @@ class PanelSource:
         except Exception:                                                              # noqa: BLE001  (the loop lock is busy at a restart: the old picture stays)
             cells = self._cache.get("cells", [])
         pose = state.get("pose")
+        scan = (snap.get("cloud") or {}).get("scan")                                   # the page's lidar cloud: world cm [x, y, band, ...]
+        scan = None if not scan else np.asarray(scan, float).reshape(-1, 3) * np.array([0.01, 0.01, 1.0])
         cm = None if pose is None else costmap_image(
-            self._cost_px, cells, (pose["x"], pose["y"], pose["yaw"]), (gs or {}).get("path"), (gs or {}).get("goal"))
+            self._cost_px, cells, (pose["x"], pose["y"], pose["yaw"]), (gs or {}).get("path"), (gs or {}).get("goal"), scan=scan)
         self._column = None
         self._cache = {"cells": cells, "costmap": cm, "depth": get("d435_depth"), "rgb": get("d435_sem") if "d435_sem" in imgs else get("d435_rgb"),
-                       "lines": state_lines(state, gs)}
+                       "lines": state_lines(state, gs), "lidar": scan is not None}
 
     _cost_px = 400
 
@@ -190,5 +212,6 @@ class PanelSource:
             self._column = None
         if self._column is None or self._column.shape[:2] != (height, width):          # composed once per sensor frame, not per video frame
             c = self._cache
-            self._column = compose_column(width, height, c["lines"], c["costmap"], c["depth"], c["rgb"], self.font)
+            title = LIDAR_TITLE if c.get("lidar") else DEPTH_TITLE
+            self._column = compose_column(width, height, c["lines"], c["costmap"], c["depth"], c["rgb"], self.font, costmap_title=title)
         return self._column
