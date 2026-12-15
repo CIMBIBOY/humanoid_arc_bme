@@ -220,7 +220,7 @@ def nav_mission(ses: Session, goals: list[tuple[float, float]], what: str, timeo
     t = ses.state["truth"]
     if st.get("state") != "SUCCEEDED":
         raise StepFailed(f"{what}: {st.get('state')} {st.get('reason') or ''} after {seen['replans']} replans")
-    return f"nav mission {length} m, {seen['replans']} replans, ended at ({t['x']:.2f}, {t['y']:.2f})"
+    return f"nav mission {length} m, replans {seen['replans']}, ended at ({t['x']:.2f}, {t['y']:.2f})"
 
 
 def nav_retry(ses: Session, goals: list[tuple[float, float]], what: str, tries: int = 3) -> str:
@@ -276,7 +276,25 @@ def face(ses: Session, tx: float, ty: float, tol_deg: float = 8.0) -> str:
     return "facing"
 
 
-def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str, lead_in_m: float = 0.8) -> str:
+def close_in(ses: Session, look_at: tuple[float, float], close_to_m: float, legs: int = 3) -> list[str]:
+    """Close in (spoken legs, safety layer armed) to `close_to_m` from the object: the pick's docking only corrects the sideways error when it has a long
+    way to drive, which a desk-top object seen at 1 m or more does not allow; the robot at its final spot (0.46 m from it) has none."""
+    notes = []
+    for _ in range(legs):
+        t = ses.state["truth"]
+        ahead = math.hypot(look_at[0] - t["x"], look_at[1] - t["y"]) - close_to_m
+        if ahead < 0.08:
+            break
+        try:
+            say(ses, f"go forward {min(ahead, 1.0):.2f} meters", 60.0, "close in")
+        except StepFailed as exc:                                    # the safety layer is armed and holds the robot at its stop distance from the desk: the pick's own approach (guards off) goes on
+            notes.append(f"close in stopped ({exc})")
+            break
+        notes.append(f"closed in {min(ahead, 1.0):.2f} m")
+    return notes
+
+
+def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str, lead_in_m: float = 0.8, close_to_m: float = 0.5) -> str:
     """Nav missions to the standing point through a lead-in point `lead_in_m` further out (so the last leg already points at the object: the
     camera-only safety stage often fails closed on a turn in place near a desk), then a turn only when the heading is still off by > 10 deg."""
     sx, sy = stand["stand"]
@@ -291,14 +309,7 @@ def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str,
     err = abs(math.degrees((math.atan2(look_at[1] - t["y"], look_at[0] - t["x"]) - t["yaw"] + math.pi) % (2 * math.pi) - math.pi))
     if err > 10.0:
         face(ses, *look_at, tol_deg=10.0)
-    for _ in range(2):                                              # the mission stops up to 0.35 m short of the point: close in (spoken, safety layer armed) so the object is in the camera's view
-        t = ses.state["truth"]
-        d = math.hypot(sx - t["x"], sy - t["y"])
-        ahead = math.hypot(look_at[0] - t["x"], look_at[1] - t["y"]) - math.hypot(look_at[0] - sx, look_at[1] - sy)
-        if d < 0.2 or ahead < 0.15:
-            break
-        say(ses, f"go forward {min(ahead, 1.0):.1f} meters", 60.0, "close in")
-        notes.append(f"closed in {min(ahead, 1.0):.1f} m")
+    notes += close_in(ses, look_at, close_to_m)
     t = ses.state["truth"]
     return f"{'; '.join(notes)}; facing {math.degrees(t['yaw']):.0f} deg (want {math.degrees(stand['yaw']):.0f})"
 
@@ -342,9 +353,15 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
 
     def to_pick(_c):
         t0, ses.nav_replans = ses.sim_t(), 0
-        r = go_stand(ses, me["pick_stand"], me["pick"]["xy"], "walk to the desk")
+        r = go_stand(ses, me["pick_stand"], me["pick"]["xy"], "walk to the desk", close_to_m=args.dock_d_m)
         me["replans"] = ses.nav_replans
-        return f"{r}; {me['replans']} replans in total; safety {ses.safety_since(t0)}"
+        return f"{r}; replans {me['replans']} in total; safety {ses.safety_since(t0)}"
+
+    def tour(_c):
+        t0, ses.nav_replans = ses.sim_t(), 0
+        notes = [nav_retry(ses, [tuple(wp)], f"mission to ({wp[0]:.1f}, {wp[1]:.1f})") for wp in args.tour_points]
+        t = ses.state["truth"]
+        return f"{'; '.join(notes)}; replans {ses.nav_replans} in total; safety {ses.safety_since(t0)}; at ({t['x']:.2f}, {t['y']:.2f})"
 
     def pick(_c):
         t0 = ses.sim_t()
@@ -356,7 +373,7 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
                 if attempt == args.pick_tries - 1 or not any(w in str(exc) for w in ("line up", "do not see")):
                     raise
                 print(f"SHOWCASE   pick: {exc}; walking to the stand again", flush=True)
-                go_stand(ses, me["pick_stand"], me["pick"]["xy"], "walk to the desk (again)")
+                go_stand(ses, me["pick_stand"], me["pick"]["xy"], "walk to the desk (again)", close_to_m=args.dock_d_m)
         else:
             raise StepFailed("pick: no attempt left")
         ga = ses.state.get("grasp_assist") or {}
@@ -418,6 +435,16 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
         return f"{b.get('state')}, pose {b.get('pose')}, plan {b.get('plan')}"
 
     first = k == 0
+    if args.no_pick:
+        return [
+            *([Step("ready", "Robot lying on the floor", ready, on_fail="abort")] if first else []),
+            Step("getup" + sfx, "Operator: get up", getup, on_fail="abort"),
+            Step("arm" + sfx, "Operator: arm", arm_step, on_fail="abort"),
+            Step("tour" + sfx, "Mission: walk through the rooms (safety layer ARMED; it replans around obstacles)", tour),
+            Step("push" + sfx, "SIM-ONLY: large push", push, on_fail="abort"),
+            Step("reflex" + sfx, "Fall guard -> reflex -> settle", reflex, on_fail="abort"),
+            Step("settle" + sfx, "Settled on the floor", settle),
+        ]
     return [
         *([Step("ready", "Robot lying on the floor", ready, on_fail="abort")] if first else []),
         Step("targets" + sfx, f"Choosing the {args.label} and the desk from the scene", plan_targets, on_fail="abort"),
@@ -451,6 +478,9 @@ def main() -> int:
     ap.add_argument("--standoff-m", type=float, default=0.9, help="how far from the object the pick starts: the head camera looks down 47 deg, a small object on a desk is seen from about 1 m (it must be in view for the detector)")
     ap.add_argument("--label", default="cup", help="the object word of the sentence (COCO class of the detector)")
     ap.add_argument("--cycles", type=int, default=2)
+    ap.add_argument("--no-pick", action="store_true", help="the take without the object part: get up, arm, a mission through the rooms (--tour), push, fall, get up")
+    ap.add_argument("--tour", nargs="+", default=["3.7,1.7", "5.4,1.7", "2.2,1.2"], help="x,y of the mission's goals one after the other (--no-pick): through the door of the first room into the next one and back")
+    ap.add_argument("--dock-d-m", type=float, default=0.5, help="the robot closes in to this distance from the object before it says the pick (its final spot is 0.46 m from it)")
     ap.add_argument("--pick-tries", type=int, default=3, help="the pick is tried again from the stand when the docking misses the line-up or the object is out of view")
     ap.add_argument("--min-lift-m", type=float, default=0.05, help="the picked object must rise this far (truth height of the glued object) or the pick step fails")
     ap.add_argument("--only", nargs="+", help="debug: run only these steps (names without the _cN suffix), e.g. ready targets getup arm to_pick pick")
@@ -478,6 +508,7 @@ def main() -> int:
         if not url:
             raise SystemExit("showcase: no SIM_UI_READY in the log (the session is not up)")
     args.push_file = args.push_file or str((out or take) / "sim_only_push.json")
+    args.tour_points = [tuple(float(v) for v in w.split(",")) for w in args.tour]
     scene = None
     if args.scene and (Path(args.scene) / "scene.json").exists():
         scene = json.loads((Path(args.scene) / "scene.json").read_text())
