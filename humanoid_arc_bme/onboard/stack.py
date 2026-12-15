@@ -119,6 +119,9 @@ class RobotStack:
         self._safety, self._reasons = "ok", ()
         self._cands: Sequence = ()
         self._last_stamp: float | None = None
+        self._sensor_t = {"lidar": -math.inf, "camera": -math.inf}   # stamp of the newest frame of each obstacle sensor the guard was given
+        self._guard_t = -math.inf                                      # stamp of the last tick in which the guard (runner) ran
+        self._guard_off = False                                        # that tick was a grab: the runner's stop and caps did not apply
         self.body = shared_body()                       # the robot's own body, one per process (held object included)
         self.body.clear_held_object()                   # a new stack holds nothing yet (the executor sets it after a grasp)
         self._body_tracker = self.body.tracker()
@@ -182,6 +185,29 @@ class RobotStack:
     @property
     def reasons(self) -> tuple[str, ...]:
         return tuple(self._reasons)
+
+    def safety_status(self, now: float | None = None, fresh_s: float = 1.0) -> dict:
+        """Is the obstacle guard armed, on which sensors, and since when it is not? For the page and the video's status strip.
+        label: "ARMED (lidar+camera)" | "ARMED (camera only, no lidar)" | "ARMED (lidar only)" | "OFF (grab)" | "NO SENSOR (stops)" | "NOT STARTED".
+        A sensor counts when the guard was given one of its frames within `fresh_s` of `now` (default: the newest stamp seen). Grab is the only
+        switch-off (grabbing(): executor.grabbing(), reported to the supervisor as sub-mode and to the runtime's obstacle stage, which stands aside);
+        a guard that stops (level stop, no sensor, fail-closed) is still ARMED: it is doing its job."""
+        t = max(self._guard_t, *self._sensor_t.values()) if now is None else float(now)
+        src = [k for k, v in self._sensor_t.items() if t - v <= fresh_s]
+        if self._guard_t == -math.inf:
+            armed, label = False, "NOT STARTED"
+        elif self._guard_off or self.grabbing():
+            armed, label = False, "OFF (grab)"
+        elif not src:
+            armed, label = True, "NO SENSOR (stops)"
+        elif src == ["lidar"]:
+            armed, label = True, "ARMED (lidar only)"
+        elif src == ["camera"]:
+            armed, label = True, "ARMED (camera only, no lidar)"
+        else:
+            armed, label = True, "ARMED (lidar+camera)"
+        return {"armed": armed, "label": label, "level": self._safety, "reasons": list(self._reasons), "sources": src,
+                "mode": "grab" if self._guard_off or self.grabbing() else "walk"}
 
     def scene(self, stamp: float) -> tuple[SceneObject, ...]:
         """The newest scene if it is fresh at `stamp`, else nothing."""
@@ -293,6 +319,7 @@ class RobotStack:
                 # arm motion: the target is fixed and no guard applies (grabbing), so detection and the runner are skipped. They took
                 # over 1 s per step on the robot, and the arm target moved 9 times in 15 s (2026-12-15): the pick timed out.
                 out = self.executor.tick(self._obs(f), dt)
+                self._guard_t, self._guard_off = f.stamp, True
                 return StackOutput((0.0, 0.0, 0.0), out.arm, out.status, "ok", (), self._fresh_scene(f.stamp), out.info,
                                    getattr(out, "posture", None), bool(getattr(out, "brake", False)))
             self._perceive(f)
@@ -316,6 +343,11 @@ class RobotStack:
                 else:
                     self.runner.start_grasp(want)
             lidar, self_pts = self._lidar_in_body(f)
+            self._guard_t, self._guard_off = f.stamp, self.grabbing()
+            if lidar is not None:
+                self._sensor_t["lidar"] = f.stamp
+            if f.down_depth is not None:
+                self._sensor_t["camera"] = f.stamp
             r = self.runner.tick(TickInput(f.stamp, None, self._camera_in_body(f), f.pose, f.roll, f.pitch, f.rgb, out.base, lidar, self_pts))
             self._safety, self._reasons = r.safety.level, r.safety.reasons
             self.stop_detail = getattr(r, "stop_detail", None)

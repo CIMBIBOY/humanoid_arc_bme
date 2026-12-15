@@ -432,6 +432,7 @@ function renderSim() {
     ["Locomotion", "stand-in policy (AGILE)"], ["Pose", "simulator truth + noise"],
     ["Detector", esc(s.detector.name) + (s.detector.ms ? ` · ${s.detector.ms} ms` : "")], ["Language", "grammar · Jev is a fake"],
     ["Lidar", plan && plan.lidar ? "simulated" : "off (Isaac 6 port pending)"],
+    ["Grasp", s.grasp_assist ? `<b class='cb'>${esc(s.grasp_assist.note)}</b>${s.grasp_assist.glued ? " · glued: " + esc(s.grasp_assist.glued) : ""}` : "simulated fingers only"],
   ]);
   $("detname").textContent = s.detector.name;
   $("parsersrc").textContent = s.parser.mode === "grammar" ? "" : `Last sentence understood by ${s.parser.source}${s.parser.error ? " (" + s.parser.error + ")" : ""} · Jev calls ${s.parser.jev_calls}`;

@@ -32,6 +32,7 @@ ap.add_argument("--port-base", type=int, default=5900, help="--behaviour: four c
 ap.add_argument("--overrun-factor", type=float, default=0.0, help="--behaviour, SIM ONLY on a loaded shared PC: the get-up runner's loop-overrun factor (0 = the layout as pinned)")
 ap.add_argument("--floor-thick", type=float, default=1.0, help="--behaviour: floor slab thickness (m), so a fast fall does not tunnel")
 ap.add_argument("--seed", type=int, default=1, help="--behaviour: the lying start pose's joint jitter")
+ap.add_argument("--sim-push-file", default=None, help="SIM ONLY: a file the showcase driver drops {\"dir\", \"speed\"} into; the push (a root velocity step, isaac/sim_push.py) is applied once and the file deleted")
 ap.add_argument("--trace", action="store_true", help="write run_dir/truth_trace.npz at the end: 50 Hz ground truth of the pelvis and both feet (for a fall analysis next to the supervisor's fire_N.npz)")
 ap.add_argument("--add-obstacles", default="", help="test boxes 'x,y,w,d,h;...' (the same as the render process shows)")
 args, _ = ap.parse_known_args()
@@ -125,12 +126,21 @@ def main() -> None:
         bench.box.set_world_pose(bench.box_home)
         bench.box.set_linear_velocity(np.zeros(3))
 
+    from humanoid_arc_bme.isaac import sim_push as SP
+    push_file = SP.PushFile(args.sim_push_file) if args.sim_push_file else None
     import signal
     stop = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(True))              # leave the loop so the deploy child is closed
     t_end = time.time() + args.seconds
     while time.time() < t_end and not stop:
         sim.step()
+        req = push_file.take() if push_file else None
+        if req is not None:                                                 # SIM ONLY: the demo's push, in the robot's heading frame
+            if "error" in req:
+                print("SIM_ONLY_PUSH_REFUSED", req["error"], flush=True)
+            else:
+                SP.apply_root_velocity_step(robot.art, SP.push_vector(robot.truth()["yaw"], req["dir"], req["speed"]))
+                print("SIM_ONLY_PUSH", json.dumps({**req, "sim_t": round(sim.t, 3)}), flush=True)
         for m in server.poll_control():
             if m["type"] == "planner":
                 deploy.on_message(m["raw"], sim.t)

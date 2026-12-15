@@ -109,13 +109,16 @@ class SensorRig:
                               "pose": mounts.camera_pose(name, "sim"), "rgb": None, "depth": None, "depth_true": None, "seg": None, "stamp": -math.inf}
         # The asset's head shell is one closed visual mesh around the lidar and the D435 frames. RTX lidar rays do not cull back faces, so
         # the shell swallowed every ray above about 7 degrees (measured). The real unit looks out through the head's openings; how much
-        # of its field of view the real shell clips is UNMEASURED. Here the shell is hidden from all sensors.
-        inst = stage.GetPrimAtPath(f"{robot_prim_path}/torso_link/visuals")
-        if inst and inst.IsInstance():
-            inst.SetInstanceable(False)                                # the visuals are instanced: un-instance to edit one child
-        shell = stage.GetPrimAtPath(f"{robot_prim_path}/torso_link/visuals/head_link")
-        if shell:
-            UsdGeom.Imageable(shell).MakeInvisible()
+        # of its field of view the real shell clips is UNMEASURED. Here the shell is hidden from all sensors WHEN THERE IS A LIDAR. Hiding is
+        # renderer-wide: it also hides the head from every other camera, so the recorder's video showed a robot with no head (measured
+        # 2026-12-15: the camera-only rig of Isaac Sim 5.1, no lidar, hid it for nothing). Camera-only rig: the shell stays.
+        if lidar:
+            inst = stage.GetPrimAtPath(f"{robot_prim_path}/torso_link/visuals")
+            if inst and inst.IsInstance():
+                inst.SetInstanceable(False)                            # the visuals are instanced: un-instance to edit one child
+            shell = stage.GetPrimAtPath(f"{robot_prim_path}/torso_link/visuals/head_link")
+            if shell:
+                UsdGeom.Imageable(shell).MakeInvisible()
         self.lidar = None
         if lidar:
             from isaacsim.sensors.experimental.rtx import Lidar, LidarSensor

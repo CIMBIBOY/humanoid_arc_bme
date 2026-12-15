@@ -40,20 +40,23 @@ ap.add_argument("--nav", action="store_true", default=os.environ.get("G1_SIM_NAV
 ap.add_argument("--nav-map", default=os.environ.get("G1_SIM_NAV_MAP") or None, help="--nav on a SENSOR-built map (navmap GlobalMap folder, e.g. .../nav_maps/house3_m2; built by build_sim_map.py) instead of the scene's truth raster; implies --nav; env G1_SIM_NAV_MAP. Live costmap evidence on replans needs HAB_SIM_AUTONOMY_YAML=config/autonomy_sim_avoid.yaml (nav.evidence_min_hits 3)")
 ap.add_argument("--deploy-dir", default=None, help="--controller sonic: the gear_sonic_deploy folder (binary in target/release, models in policy/ and planner/)")
 ap.add_argument("--deploy-ld", default=os.environ.get("LD_LIBRARY_PATH", ""), help="--controller sonic: LD_LIBRARY_PATH for the deploy process only (TensorRT, CUDA, ONNX Runtime)")
-args, _ = ap.parse_known_args()
-
+ap.add_argument("--finger-grasp", action="store_true", help="a pick holds the object with the simulated fingers only (default: SIM-ONLY grasp assist, the object is glued to the hand while held)")
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 for _p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep)):
     sys.path.insert(0, _p)
+from humanoid_arc_bme.isaac import recorder as REC  # noqa: E402  (stdlib only at import time)
+from humanoid_arc_bme.isaac import scene as SC  # noqa: E402  (the view blockers of the video camera; stdlib only at import time)
 from humanoid_arc_bme.isaac.app import make_app  # noqa: E402
 
+REC.add_args(ap)                                      # --record OUT.mp4 (+ --record-cam/size/fps/fixed/distance)
+args, _ = ap.parse_known_args()
 app = make_app("sim_ui", lidar=True)
 STOP = threading.Event()
 
 
 def main() -> None:
-    global bench
+    global bench, recorder_
     import socket
     from humanoid_arc_bme.isaac.scenarios import Bench
     from humanoid_arc_bme.isaac.ui.live import LiveSim, RecordingSemantics
@@ -84,7 +87,13 @@ def main() -> None:
     if footprint_sim_guard.wanted():                                  # G1_SIM_GUARD=footprint: lidar + depth + body mask + floor-plane fit as the stage's source
         footprint_sim_guard.install(bench)
         print("SIM_UI_GUARD footprint (floor_plane on)", flush=True)
-    live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode))
+    live = LiveSim(bench, det, head_detector=head, jev_factory=lambda mode: FakeJev(mode=mode), grasp_assist=not args.finger_grasp)
+    if args.record:                                                  # third-person video on its own frame schedule of sim time (isaac/recorder.py)
+        recorder_ = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), clearance=bench.obstacles, blockers=SC.view_blockers(bench.man),
+                               status_cb=lambda: [f"sim_ui  {args.controller}"])
+        if recorder_.cfg.panel_width:                                # the pipeline panels from the page's own LiveSim (isaac/video_panels.py): no second perception path
+            from humanoid_arc_bme.isaac.video_panels import PanelSource
+            recorder_.panels_cb = PanelSource(live).column
     nav_planner = None
     if args.nav or args.nav_map:
         from humanoid_arc_bme.isaac import map_builder
@@ -147,6 +156,8 @@ except Exception:
     FAILED = True
 finally:
     try:
+        if "recorder_" in globals():
+            print("SIM_UI_RECORDER", recorder_.close(), flush=True)
         if "bench" in globals() and hasattr(bench.deploy, "close"):
             bench.deploy.close()
     except Exception:  # noqa: BLE001

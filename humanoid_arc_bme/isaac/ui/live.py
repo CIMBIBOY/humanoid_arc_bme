@@ -97,7 +97,8 @@ class RecordingSemantics:
 
 
 class LiveSim:
-    def __init__(self, bench, detector: RecordingSemantics, head_detector=None, jev_factory=None):
+    def __init__(self, bench, detector: RecordingSemantics, head_detector=None, jev_factory=None, grasp_assist: bool = True):
+        """`grasp_assist`: the picked object is glued to the hand while it is held (isaac/grasp_assist.py, SIM-ONLY; named on the page)."""
         self.b, self.det, self.head_det = bench, detector, head_detector
         self.ses, self.sim = bench.ses, bench.sim
         self.ses.external_heartbeat = True
@@ -127,6 +128,11 @@ class LiveSim:
         self.plan = self._plan()
         from humanoid_arc_bme.isaac.ui.view3d import View3D
 
+        self.assist = None
+        if grasp_assist:
+            from humanoid_arc_bme.isaac.grasp_assist import GraspAssist
+
+            self.assist = GraspAssist.for_bench(bench)
         self.view = View3D(bench)                                       # meshes read from the stage here, in the main thread
         self._view_t = self.sim.t
         if head_detector is not None:
@@ -259,16 +265,16 @@ class LiveSim:
                 "armed": bool(sup.armed), "held": bool(sup.held), "supervisor": sup.state, "stop_latched": bool(sup.stop_latched), "mode": rt.mode, "owner": rt.owner,
                 "fault": rt.fault, "cmd": [round(float(v), 3) for v in rt.last_cmd], "target": [round(float(v), 3) for v in sup.target],
                 "limits": [float(v) for v in rt.safety.limits.base_vel_max],
-                "safety": {"level": ses.stack.safety, "reasons": list(ses.stack.reasons)},
+                "safety": ses.stack.safety_status(self.sim.t),      # level, reasons + armed, label ("ARMED (lidar+camera)" / "OFF (grab)" ...), sources, mode: the video's status strip
                 "task": {"state": st.state, "phase": st.phase, "message": st.message, "command": st.command},
-                "pose": self._pose(), "truth": {"x": tr["pos"][0], "y": tr["pos"][1], "yaw": tr["yaw"], "fallen": tr["fallen"], "tilt_deg": round(tr["tilt_deg"], 1)},
+                "pose": self._pose(), "truth": {"x": tr["pos"][0], "y": tr["pos"][1], "z": round(float(tr["pos"][2]), 3), "yaw": tr["yaw"], "fallen": tr["fallen"], "tilt_deg": round(tr["tilt_deg"], 1)},
                 "scene": scene, "goal": self._goal, "nav": {k: nav.get(k) for k in ("state", "active", "reason")},
                 "parser": {"mode": self.parser_mode, "source": getattr(parser, "last_source", "local"), "error": getattr(parser, "last_error", ""),
                            "jev_calls": len(self._jev.calls) if self._jev is not None else 0},
                 "detector": {"name": self.det.name, "ms": None if self.det.last is None else round(self.det.last[2], 1)},
                 "teleop_guard": (rt.obstacle_info or {}).get("warning"), "obstacle": {k: _finite((rt.obstacle_info or {}).get(k)) for k in ("distance", "scale", "reason")}, "faults": dict(self.faults), "motors_passive": self.b.robot.passive,
                 "notice": self.notice, "deploy": {"running": self.b.deploy.running, "mode": self.b.deploy.status()["mode"]}, "autonomy_error": ses.loop.last_error,
-                "guard_profile": b.guard}
+                "guard_profile": b.guard, "grasp_assist": None if self.assist is None else self.assist.status()}
 
     def _publish(self) -> None:
         rig, state = self.b.rig, self._state()

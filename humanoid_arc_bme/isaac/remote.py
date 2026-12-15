@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from humanoid_arc_bme.isaac.lowlevel import LoopbackLink
+from humanoid_arc_bme.isaac.pose_interp import SampleBuffer
 from humanoid_arc_bme.isaac.sim import G1Sim
 from humanoid_arc_bme.isaac.supervised import RESTART_NOTICE, Ports
 
@@ -209,12 +210,15 @@ class RemoteDeploy:
 class RemoteG1Sim(G1Sim):
     """G1Sim whose robot is driven by the physics process: every physics step the robot is posed from the newest state. Nothing is simulated for
     the robot here; the sensors, the stack and the UI see it where the physics process has it. Simulated time runs on this process's own clock
-    (wall-paced when `realtime`, `G1Sim._pace`); the stack's state goes stale (None) when the physics process stops sending."""
+    (wall-paced when `realtime`, `G1Sim._pace`); the stack's state goes stale (None) when the physics process stops sending.
+    The shown robot is the physics process's state INTERPOLATED to this process's own simulation time (`pose_interp.SampleBuffer`, `delay_s` behind
+    the newest sample; 0 = the newest sample as it is): the motion in a recorded video is then continuous whatever the sample phase or a render stall."""
 
-    def __init__(self, world, robot, remote: RemoteDeploy, rig=None, physics_hz=None, control_hz=None, realtime: bool = False):
+    def __init__(self, world, robot, remote: RemoteDeploy, rig=None, physics_hz=None, control_hz=None, realtime: bool = False, delay_s: float = 0.04):
         kw = {k: v for k, v in (("physics_hz", physics_hz), ("control_hz", control_hz)) if v is not None}
         super().__init__(world, robot, link=LoopbackLink(), controller=None, rig=rig, realtime=realtime, **kw)
         self.remote = remote
+        self.buf = SampleBuffer(delay_s=delay_s) if delay_s > 0 else None
         try:                                                      # nothing here should push the shown robot around
             n = len(robot.art.body_names)
             robot.art.set_body_disable_gravities(np.ones((1, n), dtype=bool))
@@ -227,11 +231,18 @@ class RemoteG1Sim(G1Sim):
             return
         a = got[0]
         n = self.remote.n_dof
+        vec = a[5:18]                                             # pos(3) quat(4) vel(6), then the joints and their velocities
+        if self.buf is not None:
+            self.buf.push(a[0], np.concatenate([vec, a[HEAD:]]))
+            shown = self.buf.at(self.t)
+            vec, jv = shown[:13], shown[13:]
+        else:
+            jv = a[HEAD:]
         art = self.robot.art
-        art.set_world_poses(a[5:8][None], a[8:12][None])
-        art.set_velocities(a[12:18][None])
-        art.set_joint_positions(a[HEAD:HEAD + n][None])
-        art.set_joint_velocities(a[HEAD + n:][None])
+        art.set_world_poses(vec[0:3][None], vec[3:7][None])
+        art.set_velocities(vec[7:13][None])
+        art.set_joint_positions(jv[:n][None])
+        art.set_joint_velocities(jv[n:][None])
         self.robot._passive = bool(a[2])
 
     def _before_physics(self, _step_size) -> None:

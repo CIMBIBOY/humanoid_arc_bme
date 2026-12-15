@@ -14,10 +14,14 @@
 #   IDX            instance: private DDS domain 80+2*IDX (loopback, tagged), supervised ports 5700+30*IDX.., page port 8780+IDX (UI_PORT)
 #   UI_HOST        bind address of the page (default 127.0.0.1; loopback or a Tailscale address only)     NICE   default 5
 #   OVERRUN_FACTOR SIM ONLY on a loaded shared PC: the get-up runner's loop-overrun factor (default 4; empty or 0 = the layout as pinned)
+#   (SIM ONLY) $OUT/sim_only_push.json is the push trigger of scripts/isaac/showcase.py (isaac/sim_push.py)
 #   TRACE=1        physics process writes physics/truth_trace.npz (50 Hz pelvis / feet ground truth) at the end
 #   G1_SIM_LIMITS  the limits file of the session (default config/g1_limits_today.yaml, the robot's run profile: vx 0.5 m/s; the shipped
 #                  g1_limits.yaml caps forward at 0.2 m/s, below SONIC's 0.3 m/s walking dead band, so the robot would stand)
 #   YOLO           optional YOLO-seg ONNX file for the detector
+#   G1_SIM_ROBOT_CONFIG  default 1 here: the session's operator runtime and obstacle stage take config/robot_runtime.yaml (turn clearances, walk hold,
+#                  deadman inhibit ...) exactly as `serve` does on the robot; 0 = the plain sim defaults. The safety layer is armed during walking and
+#                  off only in the grab sub-mode (state.safety.label of the page: "ARMED (camera only, no lidar)" / "OFF (grab)").
 # Isaac Sim 5.1 has no RTX lidar (Isaac Sim 6 does): the rig is then camera-only, the camera is the obstacle sensor (isaac/sensors.py, session.py).
 set -euo pipefail
 H=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -31,10 +35,11 @@ SCENE=${SCENE:-$ARC_DATA_DIR/datasets/worldgen/scenes/wg0.2.0-house-001124}
 mkdir -p "$OUT"
 rm -f "$OUT/link.json"
 export HUMANOID_ARC_DDS_DOMAIN=$((80 + 2 * IDX))
+export G1_SIM_ROBOT_CONFIG=${G1_SIM_ROBOT_CONFIG:-1}
 export G1_SIM_LIMITS=${G1_SIM_LIMITS:-$H/../../config/g1_limits_today.yaml}
 PY=$H/../../standup/sim/py.sh
 PHYS_ARGS=(--scene "$SCENE" --behaviour --port-base $((5700 + 30 * IDX)) --link-file "$OUT/link.json" --run-dir "$OUT/physics"
-           --overrun-factor "${OVERRUN_FACTOR-4}" --seconds 86400)
+           --overrun-factor "${OVERRUN_FACTOR-4}" --seconds 86400 --sim-push-file "$OUT/sim_only_push.json")
 [[ -n ${TRACE:-} ]] && PHYS_ARGS+=(--trace)      # TRACE=1: 50 Hz ground truth of the pelvis and feet in $OUT/physics/truth_trace.npz (next to the supervisor's fire_N.npz)
 UI_ARGS=(--scene "$SCENE" --host "${UI_HOST:-127.0.0.1}" --port "${UI_PORT:-$((8780 + IDX))}" --physics-link "$OUT/link.json" --run-dir "$OUT/ui" --nav)
 [[ -n ${YOLO:-} ]] && UI_ARGS+=(--yolo "$YOLO")
