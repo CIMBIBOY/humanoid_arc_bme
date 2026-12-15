@@ -113,8 +113,8 @@ says so, nothing else changes.
   (player_core, balance, fall_guard + fall_guard_spec_v3.json, traj/): the get-up engine, imported by behaviour/. standup/README.md.
 - plans: only the robot-proven ones: getup_back_i2w, getup_front_f3w (+ their layouts, sha256-pinned). Engine test fixtures (v8/v9
   plans, their layouts) live in standup/runner/tests/fixtures/ and nothing outside the tests points there.
-- standup/handover/PROTOCOL.md: the hand-over protocol; standup/sim/: the Isaac full-chain harness (run_instance.sh, py.sh, sup_chain.py,
-  colliders.py); standup/robot_logs/: real-robot runs.
+- standup/handover/PROTOCOL.md: the hand-over protocol; standup/sim/: the Isaac full-chain harness (run_instance.sh, py.sh, sup_chain.py; the shared Isaac side is
+  humanoid_arc_bme/isaac/supervised.py + colliders.py, also used by `scripts/isaac/e2e.sh`, the supervised web-page session); standup/robot_logs/: real-robot runs.
 - deploy/sonic_patches/: the three deploy patches (apply order and build: docs/behaviour_runbook.md).
 - Removed (git history keeps them): the experiment trees (night, dev, hf_*, spec_v*, policy, sonic_ref, bc, handover harnesses), the plan
   generators and the envelope optimiser, every other plan, the RL-policy (ONNX) path of the runner, the old demo stack (envs, policies,

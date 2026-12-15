@@ -25,21 +25,14 @@ import argparse
 import json
 import math
 import os
-import queue
-import signal
-import socket
-import subprocess
 import sys
-import threading
 import time
 import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-DEPS = Path(os.environ.get("ARC_DEPS", str(REPO / ".deps")))   # numpy<2 overlay (py.sh exports it)
 if not os.environ.get("ISAAC_PYSH"):
     sys.exit("sup_chain.py: run it through standup/sim/py.sh (it sets ISAAC_PYSH, Isaac's python.sh, which runs the supervisor process)")
-PYSH = Path(os.environ["ISAAC_PYSH"])
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--scene", required=True)
@@ -68,65 +61,23 @@ from humanoid_arc_bme.isaac.app import make_app  # noqa: E402
 app = make_app("sup_chain", lidar=False)
 
 
-def free(port: int) -> bool:
-    with socket.socket() as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)   # as ZMQ binds: a TIME_WAIT left by the previous run is not "in use"
-        try:
-            s.bind(("127.0.0.1", port))
-            return True
-        except OSError:
-            return False
-
-
 def main(out: dict) -> None:
     import numpy as np
-    from humanoid_arc_bme.behaviour import plans as P
-    from humanoid_arc_bme.behaviour.client import BehaviourClient
     from humanoid_arc_bme.behaviour.standup_core import SS
     from humanoid_arc_bme.isaac import scene as SC
+    from humanoid_arc_bme.isaac import supervised as SV
     from humanoid_arc_bme.isaac.scenarios import Bench
-    from humanoid_arc_bme.onboard.runtime.groot_controller import ZmqPubTransport, build_planner_message
+    from humanoid_arc_bme.onboard.runtime.groot_controller import build_planner_message
 
     run_dir = Path(args.out).parent
-    P0 = args.zmq_out_port0
-    ports = {"deploy_out": P0, "control": P0 + 1, "input": P0 + 2, "sonic": P0 + 3}
-    busy = [p for p in ports.values() if not free(p)]
+    ports = SV.Ports.from_base(args.zmq_out_port0)
+    busy = ports.busy()
     if busy:
         raise RuntimeError(f"ports in use: {busy}")
-
-    def setup_hook(b):
-        from pxr import Gf, PhysxSchema, UsdGeom, UsdPhysics
-        import omni.usd
-        stage = omni.usd.get_context().get_stage()
-        for p in stage.Traverse():
-            if str(p.GetPath()).startswith(b.robot.prim_path) and p.HasAPI(UsdPhysics.RigidBodyAPI):
-                PhysxSchema.PhysxContactReportAPI.Apply(p).CreateThresholdAttr().Set(0.0)
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from colliders import add_extra_colliders
-        add_extra_colliders(stage, b.robot.prim_path)
-        for p in stage.Traverse():
-            if "/Structure/Floors/" in str(p.GetPath()) and p.GetTypeName() == "Cube":
-                ops = UsdGeom.Xformable(p).GetOrderedXformOps()
-                m = Gf.Matrix4d(ops[0].Get())
-                m[2][2], m[3][2] = float(args.floor_thick), -0.5 * float(args.floor_thick)
-                ops[0].Set(m)
-
-    bench = Bench(args.scene, str(run_dir / "bench"), realtime=True, controller="sonic", role="physics", deploy_dir=args.deploy_dir,
-                  deploy_ld=args.deploy_ld, defer_boot=True, setup_hook=setup_hook, seed=args.seed)
-    sim, robot, art = bench.sim, bench.robot, bench.robot.art
-    bench.deploy.tx._sock.close(0)                     # the bench's own ZMQ sender: unused (the supervisor's gateway talks to SONIC)
-    sim.decim = 1                                      # rt/lowstate at 200 Hz (the get-up runner's precheck needs >= 100/s; robot: 500)
-    art.set_enabled_self_collisions(np.array([True]))
-    from pxr import PhysxSchema, Sdf, UsdPhysics, UsdShade
-    import omni.usd
-    stage = omni.usd.get_context().get_stage()
-    mat = UsdShade.Material.Define(stage, Sdf.Path("/World/SupFloorMat"))          # friction 1.0, combine min
-    mapi = UsdPhysics.MaterialAPI.Apply(mat.GetPrim())
-    mapi.CreateStaticFrictionAttr(1.0), mapi.CreateDynamicFrictionAttr(1.0), mapi.CreateRestitutionAttr(0.0)
-    PhysxSchema.PhysxMaterialAPI.Apply(mat.GetPrim()).CreateFrictionCombineModeAttr().Set("min")
-    for p in stage.Traverse():
-        if p.HasAPI(UsdPhysics.CollisionAPI):
-            UsdShade.MaterialBindingAPI.Apply(p).Bind(mat, UsdShade.Tokens.strongerThanDescendants, "physics")
+    bench = Bench(args.scene, str(run_dir / "bench"), realtime=True, controller="sonic", role="physics", defer_boot=True,
+                  setup_hook=SV.stage_hook(args.floor_thick), seed=args.seed, supervisor=ports)
+    SV.finish_world(bench)
+    sim, robot, art, link = bench.sim, bench.robot, bench.robot.art, bench.deploy.link       # link: the supervisor's control socket (status poller, requests)
 
     # ------------------------------------------------------------ contacts (hands vs floor), the rt/lowcmd tap, truth
     bn = list(art.body_names)
@@ -177,94 +128,34 @@ def main(out: dict) -> None:
     sim.every(0.02, truth_cb)
 
     # ------------------------------------------------------------ spawn lying on the back
-    man, obst = bench.man, bench.obstacles
-    sx, sy, _ = SC.spawn_pose(man)
-    back = P.load_plan(P.BACK_PLAN)
-    lim = np.asarray(art.get_dof_limits()).reshape(-1, len(robot.dof_names), 2)[0][robot.i_motor]
+    sx, sy, _ = SC.spawn_pose(bench.man)
     rng = np.random.default_rng(args.seed)
-
-    def qmul(a, b):
-        w1, x1, y1, z1 = a
-        w2, x2, y2, z2 = b
-        return np.array([w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
-                         w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2])
-
-    def spawn_back(xy, yaw):
-        qa = np.zeros(len(robot.dof_names))
-        qa[robot.i_motor] = np.clip(np.asarray(back.traj["q_ref"][0], float) + rng.uniform(-0.05, 0.05, 29), lim[:, 0], lim[:, 1])
-        pt = -math.pi / 2
-        q = qmul(np.array([math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)]), np.array([math.cos(pt / 2), 0, math.sin(pt / 2), 0]))
-        for z in (1.0, None):
-            if z is None:
-                z = 1.0 - float(np.min(np.asarray(art._physics_view.get_link_transforms())[0][:, 2])) + 0.04
-            art.set_world_poses(np.array([[xy[0], xy[1], z]]), q[None])
-            art.set_velocities(np.zeros((1, 6)))
-            art.set_joint_positions(qa[None])
-            art.set_joint_velocities(np.zeros((1, len(robot.dof_names))))
-            sim.advance(0.01)
-
-    best_h = max((i * math.pi / 8 for i in range(16)), key=lambda h: SC.free_run(obst, sx, sy, h, 0.35, max_m=4.0))
-    out["walk_heading"], out["walk_free_m"] = best_h, SC.free_run(obst, sx, sy, best_h, 0.35, max_m=4.0)
-    spawn_back((sx, sy), float(rng.uniform(-math.pi, math.pi)))
+    best_h = max((i * math.pi / 8 for i in range(16)), key=lambda h: SC.free_run(bench.obstacles, sx, sy, h, 0.35, max_m=4.0))
+    out["walk_heading"], out["walk_free_m"] = best_h, SC.free_run(bench.obstacles, sx, sy, best_h, 0.35, max_m=4.0)
+    SV.spawn_lying(bench, (sx, sy), float(rng.uniform(-math.pi, math.pi)), rng)
     sim.advance(2.0)
 
     # ------------------------------------------------------------ the supervisor process
     sup_dir = run_dir / "sup"
-    cfg = {"iface": "lo", "run_dir": str(sup_dir), "control_endpoint": f"tcp://127.0.0.1:{ports['control']}",
-           "sonic_input_endpoint": f"tcp://127.0.0.1:{ports['input']}",
-           "sonic": {"deploy_dir": args.deploy_dir, "zmq_port": ports["sonic"], "ld_library_path": args.deploy_ld, "exclusive_host": False,
-                     "extra_args": ["--disable-crc-check", "--zmq-out-port", str(ports["deploy_out"])]},
-           "supervisor": {"auto_getup": False}, "fall_guard": {"cfg": {"tilt_step": 15}}}
-    if args.overrun_factor:
-        cfg["getup_layout_overrides"] = {"safety": {"overrun_factor": args.overrun_factor}}
-    (run_dir / "behaviour_sim.yaml").write_text(json.dumps(cfg, indent=1))       # JSON is YAML
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join([str(DEPS), str(REPO), *filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pathsep))])
-    env["LD_LIBRARY_PATH"] = os.environ.get("ARC_DDS_LD", "")
-    slog = open(run_dir / "supervisor.log", "w")
-    sup = subprocess.Popen([str(PYSH), "-m", "humanoid_arc_bme.behaviour", "run", "--config", str(run_dir / "behaviour_sim.yaml"), "--sim-loopback"],
-                           cwd=str(REPO), env=env, stdout=slog, stderr=subprocess.STDOUT, start_new_session=True)
+    cfg = SV.sim_config(ports, sup_dir, bench.link.domain, args.deploy_dir, args.deploy_ld, args.overrun_factor)
+    sup = SV.start_supervisor(cfg, run_dir, os.environ["ISAAC_PYSH"])
     out["supervisor_pid"] = sup.pid
-    PROCS["sup"], PROCS["sonic_port"] = sup, ports["sonic"]
-    (run_dir / "supervisor.pid").write_text(str(sup.pid))
+    PROCS["sup"], PROCS["link"], PROCS["sonic_port"] = sup, link, ports.sonic
     print(f"[sup_chain] supervisor pid {sup.pid}", flush=True)
 
-    # ------------------------------------------------------------ operator / runtime side (status poller thread)
-    S = {"st": None, "t": 0.0, "deploy_pids": set()}
-    reqs: queue.SimpleQueue = queue.SimpleQueue()
-    stop_poll = threading.Event()
-
-    def poller():
-        c = BehaviourClient(cfg["control_endpoint"], timeout_s=1.0)
-        while not stop_poll.is_set():
-            try:
-                op, kw, box = reqs.get(timeout=0.1)
-                box["rep"] = c.request(op, **kw)
-                box["done"] = True
-            except queue.Empty:
-                pass
-            st = c.status()
-            if st.get("state"):
-                S["st"], S["t"] = st, time.time()
-                if (st.get("sonic") or {}).get("pid"):
-                    S["deploy_pids"].add(int(st["sonic"]["pid"]))
-                    out["deploy_pids"] = sorted(S["deploy_pids"])
-        c.close()
-    threading.Thread(target=poller, daemon=True).start()
-
+    # ------------------------------------------------------------ operator / runtime side
     def request(op, **kw):
-        box = {"done": False}
-        reqs.put((op, kw, box))
+        box = link.submit(op, **kw)
         w0 = time.time()
         while not box["done"] and time.time() - w0 < 5:
             sim.advance(0.02)
         t_rep = time.time()
-        while S["t"] <= t_rep and time.time() - t_rep < 3:   # a status taken after the reply (state() is never stale afterwards)
+        while link.status_t <= t_rep and time.time() - t_rep < 3:   # a status taken after the reply (state() is never stale afterwards)
             sim.advance(0.02)
         return box.get("rep", {"ok": False, "error": "no reply"})
 
     def state():
-        return (S["st"] or {}).get("state")
+        return link.state
 
     def wait(cond, wall_s, step=0.02):
         w0 = time.time()
@@ -276,7 +167,7 @@ def main(out: dict) -> None:
             sim.advance(step)
         return cond()
 
-    rt = ZmqPubTransport(cfg["sonic_input_endpoint"], connect=True)
+    rt = bench.deploy.tx                                 # the runtime's planner messages to the gateway input
     t_wall0 = time.time()
     if not wait(lambda: state() in ("LYING", "SETTLE"), 120):
         raise RuntimeError(f"supervisor never reported LYING (state {state()})")
@@ -289,13 +180,13 @@ def main(out: dict) -> None:
         if time.time() - t_wall0 > args.max_wall:
             c["notes"].append("wall budget spent")
             break
-        st = S["st"]
+        st = link.status
         c["start_pose"], c["plan"] = st["pose"], st["plan"]
         if st["plan"] is None:                          # side / other: sim-only teleport onto the back (the operator would roll it)
             tr = robot.truth()
-            spawn_back(tr["pos"][:2], tr["yaw"])
+            SV.spawn_lying(bench, tr["pos"][:2], tr["yaw"], rng)
             c["notes"].append(f"teleported onto the back from pose {st['pose']}")
-            wait(lambda: (S["st"] or {}).get("plan") is not None, 30)
+            wait(lambda: (link.status or {}).get("plan") is not None, 30)
         n0 = len(W["msgs"])
         t_req = sim.t
         for _ in range(10):                             # a refusal while the last deploy is still being terminated: retry
@@ -316,7 +207,7 @@ def main(out: dict) -> None:
         c["load_s"] = None if t_plan is None else round(t_plan - t_req, 1)
         if state() != "SONIC" or t_son is None:
             c["notes"].append(f"no SONIC (state {state()})")
-            c["events"] = (S["st"] or {}).get("events")
+            c["events"] = (link.status or {}).get("events")
             out["getup_failures"] = out.get("getup_failures", 0) + 1
             if state() == "FAULT" or out["getup_failures"] > 2:
                 break
@@ -326,7 +217,7 @@ def main(out: dict) -> None:
         win = [x for x in TR if t_son <= x[0] <= t_son + 3.0]
         c["swap_pitch_gyro_peak"] = round(max(abs(x[3]) for x in win), 3) if win else None
         c["stood"] = bool(TR[-1][1] > 0.6 and TR[-1][2] < 30)
-        c["status_sonic"] = {kk: S["st"][kk] for kk in ("sub_mode", "fall_guard", "sonic")}
+        c["status_sonic"] = {kk: link.status[kk] for kk in ("sub_mode", "fall_guard", "sonic")}
         n_ok += 1
         if n_ok > args.cycles:                           # the final get-up only
             break
@@ -344,7 +235,7 @@ def main(out: dict) -> None:
         c["walked_m"] = round(float(np.linalg.norm(np.asarray(robot.truth()["pos"][:2]) - p0)), 2)
         c["grab_reply"] = request("sub_mode", value="grab")
         sim.advance(0.5)
-        c["guard_in_grab"] = (S["st"] or {}).get("fall_guard")
+        c["guard_in_grab"] = (link.status or {}).get("fall_guard")
         c["stood_before_push"] = bool(TR[-1][1] > 0.6 and state() == "SONIC")
         n1 = len(W["msgs"])
         for dv in args.push_ladder:
@@ -359,7 +250,7 @@ def main(out: dict) -> None:
         cont["on"] = True
         wait(lambda: state() in ("SETTLE", "LYING", "FAULT", "STOPPED"), 40)
         cont["on"] = False
-        st = S["st"]
+        st = link.status
         c["landed_pose"], c["next_plan"], c["state_end"] = st["pose"], st["plan"], st["state"]
         c["hand_floor_contacts"], c["hand_floor_pairs"] = cont["n"], dict(cont["pairs"])
         msgs = W["msgs"][n1:]
@@ -389,53 +280,28 @@ def main(out: dict) -> None:
     out["wall_s"] = round(time.time() - t_wall0, 1)
     out["final_state"] = state()
     # ------------------------------------------------------------ teardown: damp (stop gate + damping), then the supervisor exits
-    if state() in ("SONIC", "POLICY_HOLD"):
-        request("damp")
-        wait(lambda: state() in ("SETTLE", "DAMP", "LYING"), 20)
-        wait(lambda: state() in ("SETTLE", "LYING"), 15)
-    out["supervisor_status_end"] = S["st"]
-    stop_poll.set()
-    os.killpg(sup.pid, signal.SIGTERM)                 # python.sh (bash) + its python: the supervisor's own session (the deploy has another)
-    w0 = time.time()
-    while group_alive(sup.pid) and time.time() - w0 < 15:
-        sim.advance(0.05)
+    out["supervisor_status_end"] = link.status
+    out["supervisor_killed"] = SV.shutdown_supervisor(sup, link, lambda: sim.advance(0.05))
     out["supervisor_exit"] = sup.poll()
-    out["supervisor_group_alive_after_15s"] = group_alive(sup.pid)
-    rt.close()
+    out["supervisor_summary"] = SV.supervisor_summary(sup_dir)
+    out["deploy_pids"] = link.pids
 
 
 OUT: dict = {"args": vars(args)}
 PROCS: dict = {}
 
 
-def group_alive(pgid: int) -> bool:
-    try:
-        os.killpg(pgid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-
-
 def cleanup() -> None:
-    """Only what this run started: the supervisor (its Popen object, never a recycled pid) and deploys it reported, re-identified by
-    their command line (the deploy binary with this run's private SONIC port)."""
+    """Only what this run started: the supervisor (its Popen object, never a recycled pid) and the deploys it reported."""
+    from humanoid_arc_bme.isaac import supervised as SV
     sup = PROCS.get("sup")
-    if sup is not None:
-        w0 = time.time()
-        while group_alive(sup.pid) and time.time() - w0 < 5:
-            time.sleep(0.1)
-        if group_alive(sup.pid):
-            os.killpg(sup.pid, signal.SIGKILL)
-            OUT["supervisor_killed"] = True
-        sup.poll()
-    for p in OUT.get("deploy_pids") or []:
-        try:
-            argv = open(f"/proc/{int(p)}/cmdline", "rb").read().split(b"\0")
-        except OSError:
-            continue
-        if any(a.endswith(b"g1_deploy_onnx_ref") for a in argv) and str(PROCS.get("sonic_port")).encode() in argv:
-            os.kill(int(p), signal.SIGKILL)
-            OUT.setdefault("killed_deploys", []).append(int(p))
+    if sup is not None and SV.stop_supervisor(sup):
+        OUT["supervisor_killed"] = True
+    if "link" in PROCS:
+        OUT["deploy_pids"] = PROCS["link"].pids
+        OUT["killed_deploys"] = SV.kill_deploys(PROCS["link"].pids, PROCS["sonic_port"])
+
+
 try:
     main(OUT)
     print("SUP_CHAIN_DONE", flush=True)

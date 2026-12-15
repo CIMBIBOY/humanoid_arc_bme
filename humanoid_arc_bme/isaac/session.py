@@ -105,7 +105,7 @@ class DeployTransport:
 
 class RobotSession:
     def __init__(self, sim, robot, rig, deploy_transport, run_dir, mounts, semantics, localizer=None, lidar: bool = True, arm_tasks: bool = True,
-                 autonomy_yaml=None, obstacle=None, ctrl_kwargs=None, ctrl_cls=None):
+                 autonomy_yaml=None, obstacle=None, ctrl_kwargs=None, ctrl_cls=None, behaviour_endpoint=None):
         lidar = lidar and rig.lidar is not None   # a rig without lidar gives an autonomy loop without one
         from humanoid_arc_bme.onboard.nav.obstacle_stage import (RECOMMENDED_CAP_FLIP_S, RECOMMENDED_CAP_FLIP_TICKS, RECOMMENDED_CONFIRM_FRAMES,
                                                                        RECOMMENDED_CONFIRM_S, RECOMMENDED_WALK_HOLD_S, ObstacleStage)
@@ -166,6 +166,8 @@ class RobotSession:
         cfg.update({"pelvis_height_m": over["pelvis_height_m"], "camera": {**cfg["camera"], **over["camera"]}, "lidar": {**cfg.get("lidar", {}), **over["lidar"]}})
         if not lidar:
             cfg["lidar"]["enabled"] = False                            # else build_autonomy falls back to the robot's ROS LivoxSource
+        if behaviour_endpoint:                                          # the behaviour supervisor runs: the stack reports grab / walk to it (autonomy config `behaviour`)
+            cfg["behaviour"] = {"endpoint": behaviour_endpoint}
         self.cfg = cfg
         camera = _Source(lambda: (rig.rgb("d435"), rig.depth("d435")))
         lidar_src = _Source(rig.lidar_frame) if lidar else None

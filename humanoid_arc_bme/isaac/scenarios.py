@@ -54,8 +54,12 @@ except Exception:  # noqa: BLE001
 class Bench:
     def __init__(self, scene_dir, run_dir, seed: int = 0, guard: str = "fitted", record_dir=None, semantics=None, realtime: bool = False,
                  controller: str = "standin", deploy_dir=None, deploy_ld: str = "", deploy_log=None, defer_boot: bool = False, sensor_hz: float | None = None, role: str = "full", link_file=None, setup_hook=None, localizer_drift=None, min_walk_speed: float | None = None,
-                 costmap_corridor: str | None = None, nav_permit: bool = False, cameras: tuple | None = None, ctrl_extra: dict | None = None):
-        """`controller`: "standin" (in-process DeployStandIn, the default) or "sonic" (NVIDIA's real gear_sonic_deploy as a child process over DDS + ZMQ).
+                 costmap_corridor: str | None = None, nav_permit: bool = False, cameras: tuple | None = None, ctrl_extra: dict | None = None,
+                 supervisor=None):
+        """`supervisor` (a `supervised.Ports`, controller="sonic" only): the behaviour supervisor owns SONIC. No deploy is started here; the runtime's
+        planner messages go to the supervisor's gateway input, its sub-mode reports and the page's behaviour panel to its control socket, and
+        `reset()` is refused (the chain's own get-up replaces it).
+        `controller`: "standin" (in-process DeployStandIn, the default) or "sonic" (NVIDIA's real gear_sonic_deploy as a child process over DDS + ZMQ).
         `role` (sonic only): "full" = physics, sensors and stack in this process; "physics" = scene, robot and deploy, no sensors, serves the robot's
         state (the other process draws the sensors); "render" = scene, sensors, stack and UI, the robot posed from the physics process (`link_file`)."""
         from isaacsim.core.api import World
@@ -104,6 +108,9 @@ class Bench:
         if self.rig is not None:
             self.rig.start(self.robot.art)
         self.controller_kind = controller
+        if supervisor is not None and controller != "sonic":
+            raise ValueError("supervisor needs controller='sonic'")
+        self.supervisor = supervisor
         from humanoid_arc_bme.isaac.sonic import sonic_planner_controller_class
         if controller == "sonic":
             from humanoid_arc_bme.isaac import dds
@@ -119,6 +126,16 @@ class Bench:
                 self.deploy = RemoteDeploy(str(link_file))
                 self.sim = RemoteG1Sim(self.world, self.robot, self.deploy, rig=self.rig, realtime=realtime)
                 self.boot_info = None
+            elif supervisor is not None:
+                from humanoid_arc_bme.isaac.supervised import SupervisedDeploy
+                self.link = dds.DdsLink("sim", dds.pick_domain())
+                self.deploy = SupervisedDeploy(supervisor)
+                self.sim = G1Sim(self.world, self.robot, link=self.link, controller=None, rig=self.rig, realtime=realtime)
+                self.boot_info = {"supervised": supervisor.control_endpoint}
+                if role == "physics":
+                    self.box_home = np.array([100.0, 100.0, 0.45])
+                    self._doors: dict = {}
+                    return
             else:
                 domain = dds.pick_domain()
                 self.link = dds.DdsLink("sim", domain)
@@ -164,9 +181,10 @@ class Bench:
 
         self.ses = RobotSession(self.sim, self.robot, self.rig, DeployTransport(self.deploy, lambda: self.sim.t), run_dir, self.mounts,
                                 semantics if semantics is not None else GroundTruthSemantics(seg),
-                                ctrl_kwargs={**(({"start_control": True, **({} if min_walk_speed is None else {"min_walk_speed": float(min_walk_speed)})} if controller == "sonic" else
+                                ctrl_kwargs={**(({"start_control": supervisor is None, **({} if min_walk_speed is None else {"min_walk_speed": float(min_walk_speed)})} if controller == "sonic" else
                                              ({} if min_walk_speed is None else {"min_walk_speed": float(min_walk_speed)}))), **(ctrl_extra or {})},
-                                ctrl_cls=sonic_planner_controller_class() if controller == "sonic" else None)
+                                ctrl_cls=sonic_planner_controller_class() if controller == "sonic" else None,
+                                behaviour_endpoint=None if supervisor is None else supervisor.control_endpoint)
         self.guard = guard
         prof = GUARD_PROFILES[guard]
         if prof is not None:                                               # same runner class, other numbers; nothing in the stack is edited
@@ -268,6 +286,8 @@ class Bench:
 
     def reset(self, pose=None, settle: float = 1.5, settle_after_arm: bool = True) -> dict:
         """Put the robot back on its feet at `pose` (x, y, yaw), restart the controller, clear faults and re-arm. Pose restore only."""
+        if self.supervisor is not None:
+            raise RuntimeError("reset is not available while the behaviour supervisor owns SONIC: use its get-up (and, for a robot on its side, a new run)")
         a = time.perf_counter()
         x, y, yaw = pose or self.home
         art, ses = self.robot.art, self.ses

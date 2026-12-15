@@ -1,4 +1,4 @@
-"""Shared Isaac Sim helper: give the G1 the collision geometry the shipped USD lacks.
+"""Give the simulated G1 the collision geometry the shipped USD lacks (Isaac Sim only; imports pxr inside the function).
 
 humanoid_arc/assets/G1_29dof/g1.usd only has colliders on the Dex3 hand links, wrist_yaw, pelvis_contour, torso, head, knees and the feet; the
 shoulder, upper arm, elbow/forearm, wrist roll/pitch, hip pitch/roll/yaw, ankle pitch and waist links have none, so in Isaac arms and thighs
@@ -7,7 +7,7 @@ link as a collision geom (the `contype 0` copy is only visual). This module does
 CollisionAPI + MeshCollisionAPI(convexHull).  Visual meshes are instanceable in g1.usd, so the `visuals` scopes of those links are de-instanced.
 
 Usage (BEFORE world.reset() / the first physics step, right after the robot prim is referenced):
-    sys.path to this directory, then `from colliders import add_extra_colliders`
+    from humanoid_arc_bme.isaac.colliders import add_extra_colliders
     info = add_extra_colliders(stage, "/World/Robot")        # returns {"added": [...], "filtered": [...], "skipped": [...]}
 Parent-child link pairs never collide inside a PhysX articulation. Extra pairs that overlap at the default pose can be listed in FILTERED_PAIRS.
 Self collisions must additionally be on: art.set_enabled_self_collisions(np.array([True])) (Isaac Lab: enabled_self_collisions=True).
@@ -117,17 +117,3 @@ def add_extra_colliders(stage, robot_prim_path: str = "/World/Robot", links=None
     if verbose:
         print(f"[colliders] mesh colliders added on {len(added)} links {added}; no mesh found {skipped}; filtered pairs {filtered}", flush=True)
     return {"added": added, "filtered": filtered, "skipped": skipped}
-
-
-def add_capsules(stage, robot_prim_path: str = "/World/Robot") -> list[str]:
-    """Simple entry point (name kept for the callers that expect capsules): adds the missing link colliders (convex hulls of the link meshes, as the
-    G1 MJCF collision geoms) and returns the prim paths of the colliders that now exist on those links."""
-    from pxr import Usd, UsdPhysics
-
-    info = add_extra_colliders(stage, robot_prim_path)
-    out = []
-    for pr in stage.Traverse():
-        ps = pr.GetPath().pathString
-        if ps.startswith(robot_prim_path) and pr.HasAPI(UsdPhysics.CollisionAPI) and "/visuals/" in ps:
-            out.append(ps)
-    return out
