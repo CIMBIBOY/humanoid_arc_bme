@@ -1,0 +1,12 @@
+VARIANT -0.4,0.5,0.6
+items 196 falls 160 events with hand contact 156 nonfall w/ self contact 0 kinds of falls {'push': 48, 'trip_box': 66, 'trip_snag': 46}
+VARIANT -0.2,0.5,0.6
+items 197 falls 140 events with hand contact 135 nonfall w/ self contact 0 kinds of falls {'push': 45, 'trip_box': 53, 'trip_snag': 42}
+VARIANT 0.0,0.5,0.6
+items 199 falls 113 events with hand contact 106 nonfall w/ self contact 0 kinds of falls {'push': 49, 'trip_box': 33, 'trip_snag': 31}
+VARIANT 0.2,0.8,0.6
+items 199 falls 76 events with hand contact 68 nonfall w/ self contact 0 kinds of falls {'push': 46, 'trip_box': 15, 'trip_snag': 15}
+VARIANT -0.2,0.8,0.6
+items 197 falls 143 events with hand contact 139 nonfall w/ self contact 0 kinds of falls {'push': 45, 'trip_box': 54, 'trip_snag': 44}
+VARIANT 0.0,0.35,1.2
+items 199 falls 75 events with hand contact 199 nonfall w/ self contact 124 kinds of falls {'push': 46, 'trip_box': 15, 'trip_snag': 14}

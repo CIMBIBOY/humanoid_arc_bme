@@ -1,0 +1,58 @@
+{
+ "bodies": [
+  "pelvis",
+  "left_hip_roll_link",
+  "left_knee_link",
+  "left_ankle_roll_link",
+  "right_hip_roll_link",
+  "right_knee_link",
+  "right_ankle_roll_link",
+  "torso_link",
+  "left_shoulder_roll_link",
+  "left_elbow_link",
+  "left_wrist_yaw_link",
+  "right_shoulder_roll_link",
+  "right_elbow_link",
+  "right_wrist_yaw_link"
+ ],
+ "pos_err_m_max_per_body": [
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0,
+  0.0
+ ],
+ "rot_err_deg_max_per_body": [
+  0.13,
+  0.14,
+  0.15,
+  0.13,
+  0.13,
+  0.15,
+  0.14,
+  0.14,
+  0.14,
+  0.15,
+  0.14,
+  0.13,
+  0.14,
+  0.14
+ ],
+ "pos_err_m_max": 0.0,
+ "rot_err_deg_max": 0.15,
+ "joint_vel_is_forward_diff_err": 4.9000000002741295e-05,
+ "squat_pelvis_z_first": 0.792563,
+ "squat_knee_range": [
+  0.020504,
+  2.575624
+ ]
+}

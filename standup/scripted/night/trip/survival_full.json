@@ -1,0 +1,8461 @@
+{
+ "R": [
+  {
+   "ci": 0,
+   "ok": false
+  },
+  {
+   "ci": 1,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -137.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -129.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -76.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -26.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 18.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 70.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 124.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 159.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -145.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -121.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -84.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -27.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 12.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 79.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 112.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 179.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -147.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -111.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -83.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -1.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 5.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 73.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 118.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 176.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -156.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -114.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -61.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -7.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 12.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 83.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 113.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 169.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -143.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -104.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -81.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -9.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 4.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 83.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 129.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 156.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -180.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -106.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -52.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -32.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 29.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 81.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 97.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 157.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -161.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -108.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -60.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -4.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 40.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 75.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 125.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": 145.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -177.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -98.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -73.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": -31.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 8.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 63.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": 102.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 154.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -152.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -118.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -61.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -26.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 28.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 81.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 114.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 144.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.127
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.111
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.094
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.103
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.103
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.082
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.1
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.137
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.11,
+     "box_h": 0.044,
+     "box_dist": 0.021
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.106,
+     "box_h": 0.049,
+     "box_dist": 0.002
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.11,
+     "box_h": 0.043,
+     "box_dist": 0.034
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.129,
+     "box_h": 0.033,
+     "box_dist": 0.041
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.124,
+     "box_h": 0.077,
+     "box_dist": 0.006
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.125,
+     "box_h": 0.067,
+     "box_dist": 0.002
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.109,
+     "box_h": 0.06,
+     "box_dist": 0.057
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.086,
+     "box_h": 0.051,
+     "box_dist": 0.01
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.1,
+     "snag_fmax": 154
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.112,
+     "snag_fmax": 198
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.09,
+     "snag_fmax": 224
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.093,
+     "snag_fmax": 177
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.083,
+     "snag_fmax": 132
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.126,
+     "snag_fmax": 130
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.12,
+     "snag_fmax": 143
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.096,
+     "snag_fmax": 214
+    }
+   ]
+  },
+  {
+   "ci": 2,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -167.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -98.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -63.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -12.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 2.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 57.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 115.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 142.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -150.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -116.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -46.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -14.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 8.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 61.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 130.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 170.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -138.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -114.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -85.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -40.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 40.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 76.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 119.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 153.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -153.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -96.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -50.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -17.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 22.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 76.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 114.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 145.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -178.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 14,
+     "ang": -103.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -50.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -7.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 44.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 72.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 108.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 144.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -172.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -108.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -89.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -8.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 20.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 67.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 113.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": 177.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -154.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -107.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": -47.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -35.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": 25.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 47.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 132.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 170.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -167.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -135.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -85.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": -42.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 20.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 59.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 108.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 151.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -180.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -128.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -70.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -31.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 13.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 86.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": 93.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 144.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.136
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.121
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.082
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.105
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.09
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.133
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.116
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.117
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.093,
+     "box_h": 0.06,
+     "box_dist": 0.048
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.131,
+     "box_h": 0.032,
+     "box_dist": 0.014
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.093,
+     "box_h": 0.041,
+     "box_dist": 0.046
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.117,
+     "box_h": 0.046,
+     "box_dist": 0.028
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.113,
+     "box_h": 0.035,
+     "box_dist": 0.039
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.133,
+     "box_h": 0.065,
+     "box_dist": 0.023
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.139,
+     "box_h": 0.032,
+     "box_dist": 0.026
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "side",
+     "side": "R",
+     "stride": 0.105,
+     "box_h": 0.063,
+     "box_dist": 0.037
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.113,
+     "snag_fmax": 130
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "side",
+     "side": "R",
+     "stride": 0.096,
+     "snag_fmax": 165
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.108,
+     "snag_fmax": 204
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.135,
+     "snag_fmax": 220
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.117,
+     "snag_fmax": 199
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.109,
+     "snag_fmax": 172
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.088,
+     "snag_fmax": 199
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.124,
+     "snag_fmax": 220
+    }
+   ]
+  },
+  {
+   "ci": 3,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -169.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -99.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -86.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -26.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 7.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 78.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 108.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 158.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -154.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -102.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -77.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -16.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 13.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 45.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 103.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 149.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -154.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -114.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -89.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -13.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 4.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 75.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 99.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 163.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -147.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -103.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -53.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -15.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 37.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 64.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 130.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 140.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -162.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -113.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -59.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -32.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 12.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 70.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 118.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 144.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -146.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -101.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -49.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -36.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 8.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 88.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": 117.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 179.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -144.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -133.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -86.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": -36.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 39.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 51.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 112.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 173.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 25,
+     "ang": -148.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -125.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -58.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": -43.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 17.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 72.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 120.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": 159.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -171.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -113.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -68.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -21.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 18.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 46.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 99.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 168.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.081
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.089
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.125
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.12
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.104
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.093
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.114
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.091
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.113,
+     "box_h": 0.038,
+     "box_dist": 0.016
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.091,
+     "box_h": 0.072,
+     "box_dist": 0.055
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.139,
+     "box_h": 0.06,
+     "box_dist": 0.005
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.097,
+     "box_h": 0.052,
+     "box_dist": 0.049
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.096,
+     "box_h": 0.05,
+     "box_dist": 0.047
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.113,
+     "box_h": 0.052,
+     "box_dist": 0.009
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.082,
+     "box_h": 0.039,
+     "box_dist": 0.052
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.136,
+     "box_h": 0.044,
+     "box_dist": 0.006
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.085,
+     "snag_fmax": 238
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.107,
+     "snag_fmax": 215
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.12,
+     "snag_fmax": 219
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.095,
+     "snag_fmax": 211
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.124,
+     "snag_fmax": 121
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.082,
+     "snag_fmax": 229
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "side",
+     "side": "R",
+     "stride": 0.086,
+     "snag_fmax": 246
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.129,
+     "snag_fmax": 168
+    }
+   ]
+  },
+  {
+   "ci": 4,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -157.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -91.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -63.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -28.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 8.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 84.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 131.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 156.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -144.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -91.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -46.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -3.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 27.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 77.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 120.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 141.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -158.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -112.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -74.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -35.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 29.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 87.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 102.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 177.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -150.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -114.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -59.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -10.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 21.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 61.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 100.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 178.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -163.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 14,
+     "ang": -102.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -49.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -21.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 12.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 62.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 134.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 154.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -137.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -94.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -76.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -9.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 18.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 84.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 101.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": 139.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -152.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -124.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -87.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": -13.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 32.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 49.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 107.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 157.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -151.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -109.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": -87.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -35.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 17.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 67.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 120.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": 157.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -153.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -93.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -86.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -38.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 15.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 79.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": 107.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 168.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.124
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.123
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.129
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.13
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.127
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.118
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.133
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.088
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.135,
+     "box_h": 0.078,
+     "box_dist": 0.015
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.133,
+     "box_h": 0.059,
+     "box_dist": 0.028
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.087,
+     "box_h": 0.057,
+     "box_dist": 0.007
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.095,
+     "box_h": 0.033,
+     "box_dist": 0.036
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.118,
+     "box_h": 0.068,
+     "box_dist": 0.014
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.129,
+     "box_h": 0.078,
+     "box_dist": 0.021
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.105,
+     "box_h": 0.056,
+     "box_dist": 0.028
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.127,
+     "box_h": 0.069,
+     "box_dist": 0.036
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.131,
+     "snag_fmax": 189
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.086,
+     "snag_fmax": 238
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.103,
+     "snag_fmax": 168
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.115,
+     "snag_fmax": 235
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.112,
+     "snag_fmax": 205
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.131,
+     "snag_fmax": 127
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.1,
+     "snag_fmax": 178
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.109,
+     "snag_fmax": 185
+    }
+   ]
+  },
+  {
+   "ci": 5,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -144.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -112.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -88.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -28.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 2.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 47.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 119.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 146.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -136.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -95.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -72.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -23.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 3.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 70.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 130.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 138.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -141.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -125.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -51.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -44.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 0.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 68.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 99.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 150.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -166.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -128.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -70.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -9.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 14.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 81.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 113.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 146.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -138.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -131.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -73.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -2.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 42.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 70.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 123.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 165.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -159.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -125.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -85.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -14.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 17.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 81.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": 108.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 171.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -148.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -107.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -45.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -12.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 7.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 77.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": 108.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": 160.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 25,
+     "ang": -137.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -121.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -90.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -26.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 42.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 87.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": 134.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 25,
+     "ang": 143.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -173.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -117.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -51.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -8.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 24.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 57.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": 115.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 140.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.121
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.125
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.126
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.082
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "side",
+     "side": "L",
+     "stride": 0.086
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.105
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.129
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.103
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.127,
+     "box_h": 0.032,
+     "box_dist": 0.014
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.124,
+     "box_h": 0.03,
+     "box_dist": 0.046
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "side",
+     "side": "L",
+     "stride": 0.122,
+     "box_h": 0.038,
+     "box_dist": 0.025
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "supine",
+     "side": "R",
+     "stride": 0.133,
+     "box_h": 0.044,
+     "box_dist": 0.04
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.13,
+     "box_h": 0.064,
+     "box_dist": 0.028
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.132,
+     "box_h": 0.048,
+     "box_dist": 0.007
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.119,
+     "box_h": 0.042,
+     "box_dist": 0.052
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.123,
+     "box_h": 0.039,
+     "box_dist": 0.051
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.109,
+     "snag_fmax": 187
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "supine",
+     "side": "R",
+     "stride": 0.13,
+     "snag_fmax": 202
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.104,
+     "snag_fmax": 199
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "side",
+     "side": "L",
+     "stride": 0.105,
+     "snag_fmax": 212
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "supine",
+     "side": "R",
+     "stride": 0.113,
+     "snag_fmax": 246
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.103,
+     "snag_fmax": 205
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.112,
+     "snag_fmax": 158
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "side",
+     "side": "L",
+     "stride": 0.088,
+     "snag_fmax": 138
+    }
+   ]
+  },
+  {
+   "ci": 6,
+   "ok": false
+  },
+  {
+   "ci": 7,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -140.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -100.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -76.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -6.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 37.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 81.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 104.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 148.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -160.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -112.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -45.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -9.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 45.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 55.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 118.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 137.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -157.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -114.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -62.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -22.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 11.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 46.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 121.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 144.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -180.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -98.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -78.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -5.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 38.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 74.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 94.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 159.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -141.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 14,
+     "ang": -119.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -87.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -28.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 7.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 82.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 134.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 162.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -151.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -105.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -70.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -34.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 4.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 89.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": 120.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 149.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -150.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -129.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -47.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -4.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 7.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 54.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 115.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": 143.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -151.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -109.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": -72.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -34.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 39.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 66.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": 104.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 169.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -163.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -134.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -46.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -15.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 24.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 84.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": 117.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": 166.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.12
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.098
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.087
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.115
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.112
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.121
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.113
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.098
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.097,
+     "box_h": 0.075,
+     "box_dist": 0.005
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.08,
+     "box_h": 0.043,
+     "box_dist": 0.057
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.102,
+     "box_h": 0.05,
+     "box_dist": 0.001
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.096,
+     "box_h": 0.05,
+     "box_dist": 0.038
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.09,
+     "box_h": 0.055,
+     "box_dist": 0.051
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.081,
+     "box_h": 0.064,
+     "box_dist": 0.059
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.109,
+     "box_h": 0.07,
+     "box_dist": 0.045
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.113,
+     "box_h": 0.065,
+     "box_dist": 0.048
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.086,
+     "snag_fmax": 133
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "supine",
+     "side": "R",
+     "stride": 0.118,
+     "snag_fmax": 143
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.087,
+     "snag_fmax": 128
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.129,
+     "snag_fmax": 199
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.102,
+     "snag_fmax": 216
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.122,
+     "snag_fmax": 125
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "side",
+     "side": "L",
+     "stride": 0.101,
+     "snag_fmax": 213
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.089,
+     "snag_fmax": 181
+    }
+   ]
+  },
+  {
+   "ci": 8,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -136.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -121.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -51.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -27.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 17.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 50.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 101.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 147.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -171.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -98.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -78.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -18.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 29.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 86.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 107.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 148.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -172.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -117.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -62.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -25.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 10.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 51.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 94.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 151.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -148.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -96.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -47.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -13.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 5.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 62.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 124.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 149.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -168.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 14,
+     "ang": -115.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -65.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": -13.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 28.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 49.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 111.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 141.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -177.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -118.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -68.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -42.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 14.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 58.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 117.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 165.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -170.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -128.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -75.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -37.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 44.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 78.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 104.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": 170.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -152.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -123.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -83.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -25.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 9.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 65.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": 133.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": 163.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 30,
+     "ang": -151.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -122.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -53.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -24.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 8.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 46.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 122.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 180.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.087
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.082
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.097
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.08
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.14
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.129
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.105
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.085
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.081,
+     "box_h": 0.078,
+     "box_dist": 0.036
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.097,
+     "box_h": 0.055,
+     "box_dist": 0.008
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.139,
+     "box_h": 0.07,
+     "box_dist": 0.039
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.13,
+     "box_h": 0.061,
+     "box_dist": 0.028
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.099,
+     "box_h": 0.075,
+     "box_dist": 0.016
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.132,
+     "box_h": 0.067,
+     "box_dist": 0.06
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.084,
+     "box_h": 0.075,
+     "box_dist": 0.058
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.134,
+     "box_h": 0.039,
+     "box_dist": 0.003
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.11,
+     "snag_fmax": 220
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.121,
+     "snag_fmax": 170
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "supine",
+     "side": "L",
+     "stride": 0.122,
+     "snag_fmax": 216
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.125,
+     "snag_fmax": 246
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.127,
+     "snag_fmax": 232
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.135,
+     "snag_fmax": 145
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.139,
+     "snag_fmax": 187
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.103,
+     "snag_fmax": 215
+    }
+   ]
+  },
+  {
+   "ci": 9,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -167.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -108.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -58.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -4.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 41.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 46.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 112.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 138.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -143.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -91.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -76.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -13.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 33.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 58.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 134.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 179.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -139.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -103.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -48.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -41.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 27.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 66.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 99.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 138.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -137.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -129.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -73.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -17.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 4.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 87.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 104.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 144.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -153.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 14,
+     "ang": -123.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -56.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -15.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 10.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 78.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 90.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 143.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -156.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -107.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -61.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -30.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 1.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 62.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 96.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 176.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -144.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -108.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": -54.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -17.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 25.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 71.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": 120.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": 153.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -158.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -101.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": -88.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -10.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 15.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 78.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": 112.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 141.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -142.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -121.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -56.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -22.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 9.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 55.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 115.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": 158.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.09
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.107
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.104
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.086
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.098
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.087
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.099
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.126
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.129,
+     "box_h": 0.038,
+     "box_dist": 0.033
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.122,
+     "box_h": 0.077,
+     "box_dist": 0.001
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.124,
+     "box_h": 0.043,
+     "box_dist": 0.013
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.092,
+     "box_h": 0.053,
+     "box_dist": 0.033
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.118,
+     "box_h": 0.037,
+     "box_dist": 0.031
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.111,
+     "box_h": 0.071,
+     "box_dist": 0.057
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "side",
+     "side": "L",
+     "stride": 0.134,
+     "box_h": 0.05,
+     "box_dist": 0.037
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.125,
+     "box_h": 0.063,
+     "box_dist": 0.027
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.127,
+     "snag_fmax": 214
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.124,
+     "snag_fmax": 246
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.12,
+     "snag_fmax": 139
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.129,
+     "snag_fmax": 220
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.094,
+     "snag_fmax": 137
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.101,
+     "snag_fmax": 199
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.085,
+     "snag_fmax": 237
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "side",
+     "side": "R",
+     "stride": 0.108,
+     "snag_fmax": 236
+    }
+   ]
+  },
+  {
+   "ci": 10,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -171.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -98.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -67.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -39.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 38.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 64.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 127.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 150.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -146.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -98.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -83.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -11.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 41.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 55.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 104.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 179.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -165.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -122.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -75.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -14.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 11.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 84.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 102.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 142.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -169.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -118.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -52.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": -10.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 7.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 66.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 116.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 152.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -175.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 14,
+     "ang": -125.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -46.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": -9.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 36.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 66.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 116.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 155.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -141.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -132.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -50.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -26.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 15.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 68.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 99.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": 150.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -159.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -105.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -66.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -24.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 15.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 53.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 119.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": 138.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -167.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -127.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -74.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -41.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 36.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 47.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 101.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 154.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -156.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -134.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -72.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -5.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 20.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 51.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": 107.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 151.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.102
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.11
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.095
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.121
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.113
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.096
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.125
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "side",
+     "side": "R",
+     "stride": 0.111
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.129,
+     "box_h": 0.035,
+     "box_dist": 0.054
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.098,
+     "box_h": 0.075,
+     "box_dist": 0.0
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.085,
+     "box_h": 0.045,
+     "box_dist": 0.059
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.086,
+     "box_h": 0.05,
+     "box_dist": 0.033
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.103,
+     "box_h": 0.07,
+     "box_dist": 0.056
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.125,
+     "box_h": 0.041,
+     "box_dist": 0.047
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.116,
+     "box_h": 0.046,
+     "box_dist": 0.045
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.094,
+     "box_h": 0.053,
+     "box_dist": 0.005
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.086,
+     "snag_fmax": 190
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.104,
+     "snag_fmax": 231
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.13,
+     "snag_fmax": 153
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.118,
+     "snag_fmax": 199
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.106,
+     "snag_fmax": 231
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.106,
+     "snag_fmax": 164
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.086,
+     "snag_fmax": 213
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.112,
+     "snag_fmax": 187
+    }
+   ]
+  },
+  {
+   "ci": 11,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -158.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -108.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -83.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -3.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 6.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 88.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 107.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 158.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -168.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -129.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -60.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -22.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 25.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 89.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 115.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 157.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -153.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -124.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -51.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -39.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 12.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 49.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 109.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 142.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -171.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -94.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -89.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -36.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 21.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 86.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 105.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 136.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -135.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": -114.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -88.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -43.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 26.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 59.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 94.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 143.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -142.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -114.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -57.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -36.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 27.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 85.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 126.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": 144.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -179.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -122.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -68.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -7.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 14.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 57.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 132.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": 150.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -166.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -101.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": -87.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -27.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 38.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 78.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": 120.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": 166.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -138.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -128.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -84.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -25.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 40.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 79.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": 106.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 142.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.105
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.121
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.137
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.13
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.109
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.131
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.129
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.109
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.133,
+     "box_h": 0.064,
+     "box_dist": 0.011
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.13,
+     "box_h": 0.074,
+     "box_dist": 0.016
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.132,
+     "box_h": 0.038,
+     "box_dist": 0.055
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.107,
+     "box_h": 0.079,
+     "box_dist": 0.046
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.097,
+     "box_h": 0.042,
+     "box_dist": 0.016
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.129,
+     "box_h": 0.06,
+     "box_dist": 0.012
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.111,
+     "box_h": 0.035,
+     "box_dist": 0.018
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.105,
+     "box_h": 0.049,
+     "box_dist": 0.058
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.125,
+     "snag_fmax": 250
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.089,
+     "snag_fmax": 135
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.099,
+     "snag_fmax": 243
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.113,
+     "snag_fmax": 188
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.103,
+     "snag_fmax": 187
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.123,
+     "snag_fmax": 183
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.091,
+     "snag_fmax": 183
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.133,
+     "snag_fmax": 170
+    }
+   ]
+  },
+  {
+   "ci": 12,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -137.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -126.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -74.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -35.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 5.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 85.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 90.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 159.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -168.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -116.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -69.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -3.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 8.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 75.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 132.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 175.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -138.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -106.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -72.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -35.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 30.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 80.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 96.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 169.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -137.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -129.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -71.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -30.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 35.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 86.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 117.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 167.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -155.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -94.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -80.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": -2.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 21.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 81.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 133.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 139.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -157.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 17,
+     "ang": -115.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": -62.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -25.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 41.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 82.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 108.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": 169.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -137.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -124.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -59.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -42.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 8.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 48.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 104.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 166.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -141.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -104.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": -63.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -24.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 42.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 52.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 95.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 140.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -140.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -114.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -51.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -21.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 13.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 52.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 90.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 138.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.139
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.131
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.093
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.138
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.119
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.114
+    },
+    {
+     "kind": "trip_none",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.138
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.086
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.105,
+     "box_h": 0.042,
+     "box_dist": 0.029
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.116,
+     "box_h": 0.041,
+     "box_dist": 0.06
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.121,
+     "box_h": 0.075,
+     "box_dist": 0.045
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.105,
+     "box_h": 0.073,
+     "box_dist": 0.014
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.102,
+     "box_h": 0.069,
+     "box_dist": 0.046
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.107,
+     "box_h": 0.033,
+     "box_dist": 0.028
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.132,
+     "box_h": 0.055,
+     "box_dist": 0.018
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.118,
+     "box_h": 0.043,
+     "box_dist": 0.051
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.089,
+     "snag_fmax": 145
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.112,
+     "snag_fmax": 187
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.133,
+     "snag_fmax": 159
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.101,
+     "snag_fmax": 200
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.138,
+     "snag_fmax": 220
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.1,
+     "snag_fmax": 245
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.102,
+     "snag_fmax": 150
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.131,
+     "snag_fmax": 174
+    }
+   ]
+  },
+  {
+   "ci": 13,
+   "ok": true,
+   "push": [
+    {
+     "J": 2,
+     "ang": -142.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -99.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -87.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": -2.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 0.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 86.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 103.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 2,
+     "ang": 172.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -160.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -98.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -67.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": -40.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 22.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 56.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 134.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 5,
+     "ang": 159.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -135.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -134.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -46.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": -40.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 25.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 78.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 115.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 8,
+     "ang": 137.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -166.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -132.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -60.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": -24.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 11,
+     "ang": 22.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 51.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 124.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 11,
+     "ang": 168.0,
+     "where": "torso",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -138.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": -92.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -73.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": -33.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 29.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 14,
+     "ang": 52.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 110.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 14,
+     "ang": 135.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -162.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -92.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": -48.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 17,
+     "ang": -4.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 8.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 81.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 17,
+     "ang": 104.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 17,
+     "ang": 165.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -159.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 20,
+     "ang": -121.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": -74.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": -8.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 4.0,
+     "where": "pelvis",
+     "fell": false,
+     "pose": "upright"
+    },
+    {
+     "J": 20,
+     "ang": 70.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 20,
+     "ang": 108.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 20,
+     "ang": 179.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -157.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": -112.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -73.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 25,
+     "ang": -10.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 33.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 66.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 25,
+     "ang": 128.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 25,
+     "ang": 148.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -158.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "supine"
+    },
+    {
+     "J": 30,
+     "ang": -111.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": -73.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": -11.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 8.0,
+     "where": "torso",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 80.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "side"
+    },
+    {
+     "J": 30,
+     "ang": 116.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "prone"
+    },
+    {
+     "J": 30,
+     "ang": 179.0,
+     "where": "pelvis",
+     "fell": true,
+     "pose": "supine"
+    }
+   ],
+   "trip": [
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.098
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.1
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.126
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.129
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.085
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.115
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.106
+    },
+    {
+     "kind": "trip_none",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.128
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.112,
+     "box_h": 0.045,
+     "box_dist": 0.046
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.116,
+     "box_h": 0.033,
+     "box_dist": 0.047
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.133,
+     "box_h": 0.077,
+     "box_dist": 0.06
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.105,
+     "box_h": 0.044,
+     "box_dist": 0.048
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.096,
+     "box_h": 0.069,
+     "box_dist": 0.008
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "side",
+     "side": "L",
+     "stride": 0.103,
+     "box_h": 0.037,
+     "box_dist": 0.007
+    },
+    {
+     "kind": "trip_box",
+     "fell": false,
+     "pose": "upright",
+     "side": "L",
+     "stride": 0.084,
+     "box_h": 0.053,
+     "box_dist": 0.054
+    },
+    {
+     "kind": "trip_box",
+     "fell": true,
+     "pose": "prone",
+     "side": "R",
+     "stride": 0.13,
+     "box_h": 0.057,
+     "box_dist": 0.002
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.104,
+     "snag_fmax": 146
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.1,
+     "snag_fmax": 221
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.126,
+     "snag_fmax": 212
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.132,
+     "snag_fmax": 177
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.101,
+     "snag_fmax": 234
+    },
+    {
+     "kind": "trip_snag",
+     "fell": false,
+     "pose": "upright",
+     "side": "R",
+     "stride": 0.092,
+     "snag_fmax": 212
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.083,
+     "snag_fmax": 207
+    },
+    {
+     "kind": "trip_snag",
+     "fell": true,
+     "pose": "prone",
+     "side": "L",
+     "stride": 0.111,
+     "snag_fmax": 184
+    }
+   ]
+  }
+ ],
+ "table": "| impulse N*s | dv m/s | n | survived |\n|---|---|---|---|\n| 2 | 0.06 | 96 | 100 % |\n| 5 | 0.14 | 96 | 100 % |\n| 8 | 0.22 | 96 | 100 % |\n| 11 | 0.30 | 96 | 88 % |\n| 14 | 0.39 | 96 | 66 % |\n| 17 | 0.47 | 96 | 34 % |\n| 20 | 0.55 | 96 | 11 % |\n| 25 | 0.69 | 96 | 2 % |\n| 30 | 0.83 | 96 | 0 % |\n\npush at pelvis: survived 66 % of 443 (all J in 2..30)\npush at torso: survived 45 % of 421 (all J in 2..30)\n\n| push direction (heading frame) | falls | prone | supine | side |\n|---|---|---|---|---|\n| front | 105 | 105 | 0 | 0 |\n| side | 188 | 106 | 23 | 59 |\n| back | 90 | 5 | 81 | 4 |\nsurvival fraction under the loop's uniform J in 2..30: 49 %\n\n| trip kind | n | fell |\n|---|---|---|\n| trip_none | 96 | 36 (38 %) |\n| trip_box | 96 | 39 (41 %) |\n| trip_snag | 96 | 51 (53 %) |\ntrip_box h 3-5 cm: fell 20 of 41\ntrip_box h 5-8 cm: fell 19 of 55"
+}

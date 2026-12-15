@@ -1,0 +1,5058 @@
+{
+ "args": {
+  "back": "standup/scripted/traj/getup_candA9.npz",
+  "front": "",
+  "reflex": "none",
+  "episodes": 20,
+  "cycles": 3,
+  "seed": 11,
+  "mix": [
+   [
+    "push",
+    0.5
+   ],
+   [
+    "trip_box",
+    0.3
+   ],
+   [
+    "trip_snag",
+    0.2
+   ]
+  ],
+  "floor": "full",
+  "push_j": null,
+  "trip_j": [
+   6.0,
+   16.0
+  ],
+  "watch": 4.0,
+  "max_tries": 2,
+  "assist": "reset",
+  "max_assists": 8,
+  "selfcol": false,
+  "procs": 3,
+  "out": "baseline_none.json"
+ },
+ "aggregate": {
+  "episodes": 20,
+  "errors": 0,
+  "cycles": 57,
+  "events": 57,
+  "by_kind": {
+   "push": {
+    "n": 33,
+    "fell": 18,
+    "protected": 0,
+    "fired": 0,
+    "false_alarm": 0
+   },
+   "trip_snag": {
+    "n": 11,
+    "fell": 1,
+    "protected": 0,
+    "fired": 0,
+    "false_alarm": 0
+   },
+   "trip_box": {
+    "n": 13,
+    "fell": 2,
+    "protected": 0,
+    "fired": 0,
+    "false_alarm": 0
+   }
+  },
+  "falls": 21,
+  "protected_falls": 0,
+  "fall_poses": {
+   "prone": 18,
+   "supine": 2,
+   "side": 1
+  },
+  "false_alarms": 0,
+  "recovered_falls": 3,
+  "assisted_resets": 47,
+  "getup_by_pose": {
+   "supine": {
+    "attempts": 112,
+    "ok": 31,
+    "noplan": 0
+   },
+   "prone": {
+    "attempts": 19,
+    "ok": 0,
+    "noplan": 19
+   },
+   "side": {
+    "attempts": 1,
+    "ok": 1,
+    "noplan": 0
+   }
+  },
+  "initial_getup_ok": 11,
+  "complete_cycles": 39,
+  "hand_contacts_fall_phase": {
+   "events_with_floor": 19,
+   "events_with_self": 19,
+   "n": 21
+  },
+  "hand_contacts_getup_phase": {
+   "attempts_with_floor": 81,
+   "attempts_with_self": 101,
+   "n": 113
+  },
+  "impacts_N_falls": {
+   "torso": {
+    "median": 4854.0,
+    "max": 7989.0
+   },
+   "pelvis": {
+    "median": 0.0,
+    "max": 2892.0
+   },
+   "hand": {
+    "median": 771.0,
+    "max": 992.0
+   },
+   "leg": {
+    "median": 962.0,
+    "max": 3198.0
+   },
+   "arm": {
+    "median": 0.0,
+    "max": 4997.0
+   }
+  },
+  "tau_peak_over_EFF": {
+   "fall_phase_max": 1.0,
+   "getup_phase_max": 1.0,
+   "fall_phase_events_over_0.95": 21,
+   "getup_attempts_over_0.95": 112
+  },
+  "no_plan": 19,
+  "episodes_unfinished": 1,
+  "hand_seconds": {
+   "fall_floor_med": 1.49,
+   "fall_self_med": 0.11,
+   "getup_floor_med": 0.19,
+   "getup_self_med": 0.11
+  }
+ },
+ "episodes": [
+  {
+   "cycles": 3,
+   "falls": 1,
+   "protected": 0,
+   "assisted_resets": 2,
+   "floor": {
+    "friction": 0.78,
+    "slope_pitch": 2.6,
+    "slope_roll": -2.5,
+    "bumps": 10
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.756,
+       "hands": {
+        "t_floor": 2.51,
+        "t_self": 0.04
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.16,
+       "imp": {
+        "torso": 653,
+        "pelvis": 1563
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 22.3,
+     "dur": 0.286,
+     "F": 78.0,
+     "ang_deg": 66.0,
+     "dv_ms": 0.56,
+     "t_end": 27.285767009396487,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.55,
+      "t_self": 0.0
+     },
+     "min_clear": -0.011,
+     "imp_N": {
+      "torso": 6142,
+      "pelvis": 0,
+      "foot": 365,
+      "arm": 0,
+      "hand": 710,
+      "leg": 764
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.46,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.756,
+       "hands": {
+        "t_floor": 2.52,
+        "t_self": 0.05
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.2,
+       "imp": {
+        "torso": 823,
+        "pelvis": 1178
+       }
+      }
+     ]
+    },
+    {
+     "kind": "trip_snag",
+     "side": "L",
+     "stride": 0.082,
+     "mom_J": 8.08,
+     "snag_fmax": 154,
+     "snag_dur": 0.6,
+     "t_end": 28.882032726348466,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.05
+     },
+     "min_clear": 0.397,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 491,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.7,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 3.9,
+     "dur": 0.213,
+     "F": 18.3,
+     "ang_deg": 161.0,
+     "dv_ms": 0.1,
+     "t_end": 34.41329092480575,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.488,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 211,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.23,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 102 > 100 deg in phase tuck",
+      "t": 9.6,
+      "z_end": 0.084,
+      "hands": {
+       "t_floor": 3.73,
+       "t_self": 0.02
+      },
+      "tau_peak": 1.0,
+      "t_sat": 1.68,
+      "imp": {
+       "torso": 3322,
+       "pelvis": 1142
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.61,
+       "t_self": 0.0
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.28,
+      "imp": {
+       "torso": 1474,
+       "pelvis": 1313
+      }
+     }
+    ]
+   },
+   "idx": 0,
+   "wall_s": 5.4
+  },
+  {
+   "cycles": 3,
+   "falls": 1,
+   "protected": 0,
+   "assisted_resets": 7,
+   "floor": {
+    "friction": 0.95,
+    "slope_pitch": -0.3,
+    "slope_roll": 1.8,
+    "bumps": 13
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.06,
+        "t_self": 0.0
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.12,
+       "imp": {
+        "torso": 1552,
+        "pelvis": 1506
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 2.42,
+        "t_self": 0.35
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.64,
+       "imp": {
+        "torso": 2979,
+        "pelvis": 765
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.072,
+       "hands": {
+        "t_floor": 2.42,
+        "t_self": 0.25
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.18,
+       "imp": {
+        "torso": 3051,
+        "pelvis": 1598
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.07,
+       "hands": {
+        "t_floor": 2.3,
+        "t_self": 0.67
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.54,
+       "imp": {
+        "torso": 1974,
+        "pelvis": 1206
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 2.47,
+        "t_self": 0.24
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.16,
+       "imp": {
+        "torso": 2764,
+        "pelvis": 1495
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 2.28,
+        "t_self": 0.35
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.3,
+       "imp": {
+        "torso": 2865,
+        "pelvis": 1123
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 2.86,
+        "t_self": 1.15
+       },
+       "tau_peak": 1.0,
+       "t_sat": 1.7,
+       "imp": {
+        "torso": 2957,
+        "pelvis": 1390
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.21,
+        "t_self": 0.15
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.2,
+       "imp": {
+        "torso": 1554,
+        "pelvis": 985
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 81 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 2.99,
+        "t_self": 0.1
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.24,
+       "imp": {
+        "torso": 2707,
+        "pelvis": 1527
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 2.42,
+        "t_self": 0.4
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.68,
+       "imp": {
+        "torso": 2765,
+        "pelvis": 1028
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 81 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.077,
+       "hands": {
+        "t_floor": 0.05,
+        "t_self": 0.0
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.16,
+       "imp": {
+        "torso": 1514,
+        "pelvis": 1484
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 80 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.079,
+       "hands": {
+        "t_floor": 2.62,
+        "t_self": 0.15
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.22,
+       "imp": {
+        "torso": 1596,
+        "pelvis": 1126
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.754,
+       "hands": {
+        "t_floor": 2.69,
+        "t_self": 0.12
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.24,
+       "imp": {
+        "torso": 424,
+        "pelvis": 1563
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 6.97,
+     "dur": 0.222,
+     "F": 31.3,
+     "ang_deg": -161.0,
+     "dv_ms": 0.18,
+     "t_end": 27.222402091492903,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.482,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 216,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.26,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 10.25,
+     "dur": 0.215,
+     "F": 47.7,
+     "ang_deg": 83.0,
+     "dv_ms": 0.26,
+     "t_end": 32.75490664896732,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.479,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 274,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.23,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 25.07,
+     "dur": 0.246,
+     "F": 101.8,
+     "ang_deg": 138.0,
+     "dv_ms": 0.64,
+     "t_end": 38.30630819073477,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.11,
+     "hands": {
+      "t_floor": 1.68,
+      "t_self": 1.44
+     },
+     "min_clear": -0.019,
+     "imp_N": {
+      "torso": 801,
+      "pelvis": 0,
+      "foot": 466,
+      "arm": 3403,
+      "hand": 589,
+      "leg": 1362
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.7,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.08,
+       "t_self": 0.22
+      },
+      "tau_peak": 0.95,
+      "t_sat": 0.02,
+      "imp": {
+       "torso": 1558,
+       "pelvis": 1261
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 2.16,
+       "t_self": 0.54
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.62,
+      "imp": {
+       "torso": 3054,
+       "pelvis": 1106
+      }
+     }
+    ]
+   },
+   "idx": 1,
+   "wall_s": 12.6
+  },
+  {
+   "cycles": 3,
+   "falls": 0,
+   "protected": 0,
+   "assisted_resets": 4,
+   "floor": {
+    "friction": 0.73,
+    "slope_pitch": -2.2,
+    "slope_roll": 0.7,
+    "bumps": 10
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.07
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.18,
+       "imp": {
+        "torso": 925,
+        "pelvis": 1622
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.09,
+        "t_self": 0.56
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.78,
+       "imp": {
+        "torso": 1626,
+        "pelvis": 983
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 84 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.068,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.14
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.2,
+       "imp": {
+        "torso": 1414,
+        "pelvis": 1593
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.07,
+       "hands": {
+        "t_floor": 0.05,
+        "t_self": 0.67
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.76,
+       "imp": {
+        "torso": 1641,
+        "pelvis": 900
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.04
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.2,
+       "imp": {
+        "torso": 1024,
+        "pelvis": 1581
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.09,
+        "t_self": 0.56
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.62,
+       "imp": {
+        "torso": 1718,
+        "pelvis": 1063
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.07,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.04
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.18,
+       "imp": {
+        "torso": 1289,
+        "pelvis": 1577
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.757,
+       "hands": {
+        "t_floor": 2.88,
+        "t_self": 0.98
+       },
+       "tau_peak": 1.0,
+       "t_sat": 1.1,
+       "imp": {
+        "torso": 687,
+        "pelvis": 1288
+       }
+      }
+     ]
+    },
+    {
+     "kind": "trip_snag",
+     "side": "L",
+     "stride": 0.12,
+     "mom_J": 6.75,
+     "snag_fmax": 125,
+     "snag_dur": 0.32,
+     "t_end": 41.50203272634831,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.11
+     },
+     "min_clear": 0.398,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 455,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.71,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 11.66,
+     "dur": 0.216,
+     "F": 53.9,
+     "ang_deg": -176.0,
+     "dv_ms": 0.29,
+     "t_end": 47.03648799842682,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.484,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 217,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.23,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_snag",
+     "side": "R",
+     "stride": 0.131,
+     "mom_J": 8.52,
+     "snag_fmax": 223,
+     "snag_dur": 0.33,
+     "t_end": 54.22203272635482,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.05
+     },
+     "min_clear": 0.398,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 506,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.73,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.0,
+       "t_self": 0.04
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.16,
+      "imp": {
+       "torso": 1399,
+       "pelvis": 1101
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.09,
+       "t_self": 0.64
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.76,
+      "imp": {
+       "torso": 1540,
+       "pelvis": 997
+      }
+     }
+    ]
+   },
+   "idx": 2,
+   "wall_s": 8.5
+  },
+  {
+   "cycles": 3,
+   "falls": 0,
+   "protected": 0,
+   "assisted_resets": 0,
+   "floor": {
+    "friction": 0.86,
+    "slope_pitch": -1.9,
+    "slope_roll": 2.3,
+    "bumps": 10
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "trip_box",
+     "side": "L",
+     "stride": 0.089,
+     "mom_J": 10.24,
+     "box_h": 0.049,
+     "box_dist": 0.005,
+     "t_end": 28.882032726348466,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.04
+     },
+     "min_clear": 0.458,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 340,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.77,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 7.07,
+     "dur": 0.101,
+     "F": 69.7,
+     "ang_deg": 116.0,
+     "dv_ms": 0.18,
+     "t_end": 34.30142638946606,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.479,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 251,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.22,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_snag",
+     "side": "R",
+     "stride": 0.124,
+     "mom_J": 12.88,
+     "snag_fmax": 125,
+     "snag_dur": 0.35,
+     "t_end": 41.50203272634831,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.04
+     },
+     "min_clear": 0.415,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 548,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.68,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.755,
+      "hands": {
+       "t_floor": 3.07,
+       "t_self": 0.08
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.16,
+      "imp": {
+       "torso": 497,
+       "pelvis": 1164
+      }
+     }
+    ]
+   },
+   "idx": 3,
+   "wall_s": 2.6
+  },
+  {
+   "cycles": 3,
+   "falls": 0,
+   "protected": 0,
+   "assisted_resets": 2,
+   "floor": {
+    "friction": 0.96,
+    "slope_pitch": -2.2,
+    "slope_roll": 2.7,
+    "bumps": 8
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 81 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.04,
+        "t_self": 0.09
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 1524,
+        "pelvis": 1373
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 81 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.27
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 1525,
+        "pelvis": 1007
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.19,
+        "t_self": 0.23
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.44,
+       "imp": {
+        "torso": 2428,
+        "pelvis": 1479
+       }
+      }
+     ]
+    },
+    {
+     "kind": "trip_snag",
+     "side": "L",
+     "stride": 0.088,
+     "mom_J": 9.09,
+     "snag_fmax": 196,
+     "snag_dur": 0.64,
+     "t_end": 28.882032726348466,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.05
+     },
+     "min_clear": 0.416,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 433,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.67,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 2.51,
+     "dur": 0.278,
+     "F": 9.0,
+     "ang_deg": 6.0,
+     "dv_ms": 0.06,
+     "t_end": 34.47790205963355,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.487,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 210,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.25,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_box",
+     "side": "L",
+     "stride": 0.136,
+     "mom_J": 9.56,
+     "box_h": 0.07,
+     "box_dist": 0.033,
+     "t_end": 41.66203272634839,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.11
+     },
+     "min_clear": 0.409,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 503,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.68,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.0,
+       "t_self": 0.0
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.22,
+      "imp": {
+       "torso": 1817,
+       "pelvis": 1125
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.03,
+       "t_self": 0.55
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.52,
+      "imp": {
+       "torso": 1098,
+       "pelvis": 1044
+      }
+     }
+    ]
+   },
+   "idx": 4,
+   "wall_s": 5.3
+  },
+  {
+   "cycles": 3,
+   "falls": 2,
+   "protected": 0,
+   "assisted_resets": 1,
+   "floor": {
+    "friction": 0.89,
+    "slope_pitch": -2.0,
+    "slope_roll": -1.1,
+    "bumps": 11
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 25.72,
+     "dur": 0.222,
+     "F": 116.1,
+     "ang_deg": 66.0,
+     "dv_ms": 0.65,
+     "t_end": 39.84160382117581,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.11,
+     "hands": {
+      "t_floor": 1.82,
+      "t_self": 1.69
+     },
+     "min_clear": -0.011,
+     "imp_N": {
+      "torso": 3277,
+      "pelvis": 0,
+      "foot": 361,
+      "arm": 2262,
+      "hand": 771,
+      "leg": 877
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.8,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.758,
+       "hands": {
+        "t_floor": 2.27,
+        "t_self": 0.04
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.18,
+       "imp": {
+        "torso": 486,
+        "pelvis": 1219
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 21.17,
+     "dur": 0.194,
+     "F": 109.4,
+     "ang_deg": 149.0,
+     "dv_ms": 0.53,
+     "t_end": 27.19356757833058,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.47,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 342,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.4,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_box",
+     "side": "R",
+     "stride": 0.126,
+     "mom_J": 13.65,
+     "box_h": 0.063,
+     "box_dist": 0.03,
+     "t_end": 34.382032726347376,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.43,
+      "t_self": 1.15
+     },
+     "min_clear": -0.015,
+     "imp_N": {
+      "torso": 4169,
+      "pelvis": 0,
+      "foot": 367,
+      "arm": 0,
+      "hand": 804,
+      "leg": 1187
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.16,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.07,
+      "hands": {
+       "t_floor": 2.89,
+       "t_self": 0.24
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.44,
+      "imp": {
+       "torso": 3034,
+       "pelvis": 751
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.755,
+      "hands": {
+       "t_floor": 2.89,
+       "t_self": 0.54
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.48,
+      "imp": {
+       "torso": 907,
+       "pelvis": 1176
+      }
+     }
+    ]
+   },
+   "idx": 5,
+   "wall_s": 4.3
+  },
+  {
+   "cycles": 3,
+   "falls": 2,
+   "protected": 0,
+   "assisted_resets": 3,
+   "floor": {
+    "friction": 0.4,
+    "slope_pitch": 1.1,
+    "slope_roll": -2.1,
+    "bumps": 15
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "trip_box",
+     "side": "R",
+     "stride": 0.104,
+     "mom_J": 14.61,
+     "box_h": 0.078,
+     "box_dist": 0.025,
+     "t_end": 28.882032726348466,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.47,
+      "t_self": 0.26
+     },
+     "min_clear": -0.019,
+     "imp_N": {
+      "torso": 6243,
+      "pelvis": 0,
+      "foot": 388,
+      "arm": 0,
+      "hand": 947,
+      "leg": 1285
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.58,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.54,
+        "t_self": 0.04
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.18,
+       "imp": {
+        "torso": 555,
+        "pelvis": 1229
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 29.95,
+     "dur": 0.103,
+     "F": 291.9,
+     "ang_deg": 91.0,
+     "dv_ms": 0.75,
+     "t_end": 27.102617104196806,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.11,
+     "hands": {
+      "t_floor": 1.8,
+      "t_self": 1.51
+     },
+     "min_clear": -0.008,
+     "imp_N": {
+      "torso": 520,
+      "pelvis": 0,
+      "foot": 457,
+      "arm": 4997,
+      "hand": 433,
+      "leg": 3198
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.68,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.07,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.06
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.18,
+       "imp": {
+        "torso": 602,
+        "pelvis": 1284
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.05,
+        "t_self": 0.59
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.74,
+       "imp": {
+        "torso": 1691,
+        "pelvis": 1196
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.47,
+        "t_self": 0.01
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.1,
+       "imp": {
+        "torso": 526,
+        "pelvis": 1570
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 10.77,
+     "dur": 0.068,
+     "F": 159.4,
+     "ang_deg": -112.0,
+     "dv_ms": 0.27,
+     "t_end": 27.06753894278547,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.482,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 319,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.26,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.755,
+      "hands": {
+       "t_floor": 2.34,
+       "t_self": 0.15
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.08,
+      "imp": {
+       "torso": 493,
+       "pelvis": 1099
+      }
+     }
+    ]
+   },
+   "idx": 6,
+   "wall_s": 6.7
+  },
+  {
+   "cycles": 3,
+   "falls": 0,
+   "protected": 0,
+   "assisted_resets": 0,
+   "floor": {
+    "friction": 0.41,
+    "slope_pitch": -0.3,
+    "slope_roll": -0.8,
+    "bumps": 7
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "trip_snag",
+     "side": "L",
+     "stride": 0.104,
+     "mom_J": 6.21,
+     "snag_fmax": 185,
+     "snag_dur": 0.56,
+     "t_end": 28.882032726348466,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.13
+     },
+     "min_clear": 0.403,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 491,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.82,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 12.23,
+     "dur": 0.112,
+     "F": 109.6,
+     "ang_deg": -125.0,
+     "dv_ms": 0.3,
+     "t_end": 34.311567575356946,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.474,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 351,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.4,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_box",
+     "side": "R",
+     "stride": 0.091,
+     "mom_J": 6.95,
+     "box_h": 0.043,
+     "box_dist": 0.011,
+     "t_end": 41.50203272634831,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.16
+     },
+     "min_clear": 0.386,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 630,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.76,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.753,
+      "hands": {
+       "t_floor": 2.27,
+       "t_self": 0.0
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.22,
+      "imp": {
+       "torso": 586,
+       "pelvis": 1120
+      }
+     }
+    ]
+   },
+   "idx": 7,
+   "wall_s": 2.9
+  },
+  {
+   "cycles": 3,
+   "falls": 2,
+   "protected": 0,
+   "assisted_resets": 0,
+   "floor": {
+    "friction": 0.97,
+    "slope_pitch": -1.6,
+    "slope_roll": 1.0,
+    "bumps": 11
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "trip_box",
+     "side": "L",
+     "stride": 0.135,
+     "mom_J": 13.94,
+     "box_h": 0.042,
+     "box_dist": 0.007,
+     "t_end": 28.882032726348466,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.06
+     },
+     "min_clear": 0.442,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 701,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.82,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 27.16,
+     "dur": 0.078,
+     "F": 350.0,
+     "ang_deg": -158.0,
+     "dv_ms": 0.68,
+     "t_end": 34.277613723434555,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "supine",
+     "z_lying": 0.06,
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.05
+     },
+     "min_clear": 0.066,
+     "imp_N": {
+      "torso": 6279,
+      "pelvis": 2627,
+      "foot": 397,
+      "arm": 1330,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 1.0,
+     "t_sat": 0.04,
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.32,
+        "t_self": 0.01
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.24,
+       "imp": {
+        "torso": 504,
+        "pelvis": 1231
+       }
+      }
+     ],
+     "recovered": true
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 11.58,
+     "dur": 0.06,
+     "F": 192.0,
+     "ang_deg": -37.0,
+     "dv_ms": 0.29,
+     "t_end": 63.920295300003154,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.79,
+      "t_self": 0.11
+     },
+     "min_clear": -0.015,
+     "imp_N": {
+      "torso": 4854,
+      "pelvis": 0,
+      "foot": 289,
+      "arm": 0,
+      "hand": 774,
+      "leg": 954
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.8,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.755,
+      "hands": {
+       "t_floor": 2.67,
+       "t_self": 0.07
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.2,
+      "imp": {
+       "torso": 506,
+       "pelvis": 1216
+      }
+     }
+    ]
+   },
+   "idx": 8,
+   "wall_s": 3.8
+  },
+  {
+   "cycles": 3,
+   "falls": 2,
+   "protected": 0,
+   "assisted_resets": 1,
+   "floor": {
+    "friction": 0.52,
+    "slope_pitch": -2.7,
+    "slope_roll": 0.8,
+    "bumps": 8
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 20.58,
+     "dur": 0.114,
+     "F": 180.3,
+     "ang_deg": -136.0,
+     "dv_ms": 0.53,
+     "t_end": 27.114127926236772,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.12,
+     "hands": {
+      "t_floor": 1.67,
+      "t_self": 1.35
+     },
+     "min_clear": -0.013,
+     "imp_N": {
+      "torso": 3050,
+      "pelvis": 0,
+      "foot": 412,
+      "arm": 0,
+      "hand": 982,
+      "leg": 1093
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.64,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.6,
+        "t_self": 0.14
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.22,
+       "imp": {
+        "torso": 570,
+        "pelvis": 1193
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 17.28,
+     "dur": 0.264,
+     "F": 65.4,
+     "ang_deg": -121.0,
+     "dv_ms": 0.44,
+     "t_end": 27.264347974560362,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.475,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 333,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.33,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 15.08,
+     "dur": 0.282,
+     "F": 53.5,
+     "ang_deg": 168.0,
+     "dv_ms": 0.39,
+     "t_end": 32.86206534687782,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "supine",
+     "z_lying": 0.07,
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.074,
+     "imp_N": {
+      "torso": 6009,
+      "pelvis": 2892,
+      "foot": 261,
+      "arm": 1267,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 1.0,
+     "t_sat": 0.1,
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.756,
+       "hands": {
+        "t_floor": 2.61,
+        "t_self": 0.11
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.2,
+       "imp": {
+        "torso": 588,
+        "pelvis": 1145
+       }
+      }
+     ],
+     "recovered": true
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.756,
+      "hands": {
+       "t_floor": 2.99,
+       "t_self": 0.11
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.2,
+      "imp": {
+       "torso": 570,
+       "pelvis": 1176
+      }
+     }
+    ]
+   },
+   "idx": 9,
+   "wall_s": 5.1
+  },
+  {
+   "cycles": 3,
+   "falls": 2,
+   "protected": 0,
+   "assisted_resets": 2,
+   "floor": {
+    "friction": 0.8,
+    "slope_pitch": -2.0,
+    "slope_roll": -0.1,
+    "bumps": 14
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 24.97,
+     "dur": 0.162,
+     "F": 154.5,
+     "ang_deg": -110.0,
+     "dv_ms": 0.64,
+     "t_end": 27.16168597751417,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.11,
+     "hands": {
+      "t_floor": 1.97,
+      "t_self": 1.5
+     },
+     "min_clear": -0.007,
+     "imp_N": {
+      "torso": 558,
+      "pelvis": 0,
+      "foot": 450,
+      "arm": 4003,
+      "hand": 363,
+      "leg": 2163
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.88,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 89 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.34,
+       "hands": {
+        "t_floor": 4.48,
+        "t_self": 0.09
+       },
+       "tau_peak": 1.0,
+       "t_sat": 1.46,
+       "imp": {
+        "torso": 481,
+        "pelvis": 1208
+       }
+      },
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 2,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.754,
+       "hands": {
+        "t_floor": 2.19,
+        "t_self": 0.03
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.06,
+       "imp": {
+        "torso": 590,
+        "pelvis": 1082
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 6.1,
+     "dur": 0.288,
+     "F": 21.2,
+     "ang_deg": -1.0,
+     "dv_ms": 0.16,
+     "t_end": 27.28840995041284,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.48,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 203,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.34,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 22.85,
+     "dur": 0.121,
+     "F": 188.7,
+     "ang_deg": -11.0,
+     "dv_ms": 0.59,
+     "t_end": 32.72108953049681,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.41,
+      "t_self": 0.07
+     },
+     "min_clear": -0.019,
+     "imp_N": {
+      "torso": 3708,
+      "pelvis": 0,
+      "foot": 249,
+      "arm": 0,
+      "hand": 884,
+      "leg": 1028
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.46,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.754,
+      "hands": {
+       "t_floor": 2.49,
+       "t_self": 0.3
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.08,
+      "imp": {
+       "torso": 467,
+       "pelvis": 1157
+      }
+     }
+    ]
+   },
+   "idx": 10,
+   "wall_s": 4.3
+  },
+  {
+   "cycles": 3,
+   "falls": 1,
+   "protected": 0,
+   "assisted_resets": 0,
+   "floor": {
+    "friction": 0.41,
+    "slope_pitch": 1.4,
+    "slope_roll": 0.2,
+    "bumps": 7
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "trip_box",
+     "side": "L",
+     "stride": 0.097,
+     "mom_J": 11.19,
+     "box_h": 0.044,
+     "box_dist": 0.035,
+     "t_end": 28.882032726348466,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.05
+     },
+     "min_clear": 0.449,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 368,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.69,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_box",
+     "side": "L",
+     "stride": 0.109,
+     "mom_J": 6.31,
+     "box_h": 0.047,
+     "box_dist": 0.008,
+     "t_end": 36.08203272634703,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.1
+     },
+     "min_clear": 0.423,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 683,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.61,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 27.31,
+     "dur": 0.078,
+     "F": 350.0,
+     "ang_deg": 79.0,
+     "dv_ms": 0.7,
+     "t_end": 41.478020414512216,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "side",
+     "z_lying": 0.17,
+     "hands": {
+      "t_floor": 2.21,
+      "t_self": 0.05
+     },
+     "min_clear": -0.007,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 515,
+      "arm": 4321,
+      "hand": 361,
+      "leg": 2692
+     },
+     "tau_peak": 1.0,
+     "t_sat": 0.2,
+     "getup": [
+      {
+       "pose": "side",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 3.02,
+        "t_self": 0.01
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.48,
+       "imp": {
+        "torso": 1387,
+        "pelvis": 866
+       }
+      }
+     ],
+     "recovered": true
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.755,
+      "hands": {
+       "t_floor": 6.02,
+       "t_self": 0.04
+      },
+      "tau_peak": 1.0,
+      "t_sat": 3.7,
+      "imp": {
+       "torso": 671,
+       "pelvis": 1251
+      }
+     }
+    ]
+   },
+   "idx": 11,
+   "wall_s": 4.3
+  },
+  {
+   "cycles": 3,
+   "falls": 0,
+   "protected": 0,
+   "assisted_resets": 1,
+   "floor": {
+    "friction": 0.93,
+    "slope_pitch": -1.3,
+    "slope_roll": -1.8,
+    "bumps": 10
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 81 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.076,
+       "hands": {
+        "t_floor": 2.12,
+        "t_self": 0.01
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 2727,
+        "pelvis": 1482
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.81,
+        "t_self": 0.16
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.22,
+       "imp": {
+        "torso": 535,
+        "pelvis": 1147
+       }
+      }
+     ]
+    },
+    {
+     "kind": "trip_box",
+     "side": "L",
+     "stride": 0.13,
+     "mom_J": 14.17,
+     "box_h": 0.045,
+     "box_dist": 0.013,
+     "t_end": 41.50203272634831,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.04
+     },
+     "min_clear": 0.443,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 600,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.69,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 14.81,
+     "dur": 0.248,
+     "F": 59.7,
+     "ang_deg": -54.0,
+     "dv_ms": 0.37,
+     "t_end": 47.06826035055985,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.466,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 301,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.46,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_box",
+     "side": "R",
+     "stride": 0.101,
+     "mom_J": 13.69,
+     "box_h": 0.033,
+     "box_dist": 0.003,
+     "t_end": 54.26203272635484,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.458,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 329,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.76,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 81 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.077,
+      "hands": {
+       "t_floor": 0.0,
+       "t_self": 0.22
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.24,
+      "imp": {
+       "torso": 1171,
+       "pelvis": 1453
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.07,
+      "hands": {
+       "t_floor": 0.17,
+       "t_self": 0.0
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.16,
+      "imp": {
+       "torso": 1595,
+       "pelvis": 1001
+      }
+     }
+    ]
+   },
+   "idx": 12,
+   "wall_s": 4.4
+  },
+  {
+   "cycles": 3,
+   "falls": 1,
+   "protected": 0,
+   "assisted_resets": 0,
+   "floor": {
+    "friction": 0.78,
+    "slope_pitch": -1.8,
+    "slope_roll": -0.8,
+    "bumps": 9
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 9.69,
+     "dur": 0.153,
+     "F": 63.5,
+     "ang_deg": -158.0,
+     "dv_ms": 0.25,
+     "t_end": 27.15267587365213,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.481,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 236,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.24,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_box",
+     "side": "L",
+     "stride": 0.124,
+     "mom_J": 13.06,
+     "box_h": 0.064,
+     "box_dist": 0.038,
+     "t_end": 34.342032726347384,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.04
+     },
+     "min_clear": 0.428,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 669,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.66,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 16.96,
+     "dur": 0.1,
+     "F": 169.8,
+     "ang_deg": 70.0,
+     "dv_ms": 0.43,
+     "t_end": 39.75991248902415,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.37,
+      "t_self": 1.02
+     },
+     "min_clear": -0.013,
+     "imp_N": {
+      "torso": 7228,
+      "pelvis": 0,
+      "foot": 400,
+      "arm": 0,
+      "hand": 715,
+      "leg": 873
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.36,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.756,
+      "hands": {
+       "t_floor": 2.53,
+       "t_self": 0.0
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.22,
+      "imp": {
+       "torso": 383,
+       "pelvis": 885
+      }
+     }
+    ]
+   },
+   "idx": 13,
+   "wall_s": 2.4
+  },
+  {
+   "cycles": 3,
+   "falls": 1,
+   "protected": 0,
+   "assisted_resets": 3,
+   "floor": {
+    "friction": 0.52,
+    "slope_pitch": 0.3,
+    "slope_roll": 0.6,
+    "bumps": 13
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 2.3,
+        "t_self": 0.91
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.18,
+       "imp": {
+        "torso": 2915,
+        "pelvis": 895
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.05,
+        "t_self": 0.71
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.52,
+       "imp": {
+        "torso": 1695,
+        "pelvis": 914
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 78 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.077,
+       "hands": {
+        "t_floor": 0.09,
+        "t_self": 0.2
+       },
+       "tau_peak": 0.96,
+       "t_sat": 0.04,
+       "imp": {
+        "torso": 1126,
+        "pelvis": 1125
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.81,
+        "t_self": 0.37
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.28,
+       "imp": {
+        "torso": 621,
+        "pelvis": 1408
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 18.02,
+     "dur": 0.124,
+     "F": 145.6,
+     "ang_deg": -22.0,
+     "dv_ms": 0.46,
+     "t_end": 39.74379378097335,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.52,
+      "t_self": 0.05
+     },
+     "min_clear": -0.017,
+     "imp_N": {
+      "torso": 5666,
+      "pelvis": 0,
+      "foot": 262,
+      "arm": 0,
+      "hand": 992,
+      "leg": 962
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.58,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.91,
+        "t_self": 0.09
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.04,
+       "imp": {
+        "torso": 467,
+        "pelvis": 852
+       }
+      }
+     ]
+    },
+    {
+     "kind": "trip_snag",
+     "side": "R",
+     "stride": 0.115,
+     "mom_J": 6.37,
+     "snag_fmax": 208,
+     "snag_dur": 0.44,
+     "t_end": 28.882032726348466,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.07
+     },
+     "min_clear": 0.42,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 405,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.56,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_snag",
+     "side": "L",
+     "stride": 0.081,
+     "mom_J": 10.72,
+     "snag_fmax": 125,
+     "snag_dur": 0.34,
+     "t_end": 36.08203272634703,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.04
+     },
+     "min_clear": 0.43,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 514,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.64,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 2.58,
+       "t_self": 0.03
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.04,
+      "imp": {
+       "torso": 3250,
+       "pelvis": 1033
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 2.52,
+       "t_self": 0.46
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.34,
+      "imp": {
+       "torso": 2925,
+       "pelvis": 976
+      }
+     }
+    ]
+   },
+   "idx": 14,
+   "wall_s": 7.6
+  },
+  {
+   "cycles": 0,
+   "falls": 0,
+   "protected": 0,
+   "assisted_resets": 8,
+   "floor": {
+    "friction": 0.61,
+    "slope_pitch": 0.3,
+    "slope_roll": 1.5,
+    "bumps": 12
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.07,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.09
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.24,
+       "imp": {
+        "torso": 1883,
+        "pelvis": 1248
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.09,
+        "t_self": 0.8
+       },
+       "tau_peak": 1.0,
+       "t_sat": 1.04,
+       "imp": {
+        "torso": 1985,
+        "pelvis": 902
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.05
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 1335,
+        "pelvis": 1251
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.19,
+        "t_self": 0.01
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 2085,
+        "pelvis": 1219
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.0
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.24,
+       "imp": {
+        "torso": 2382,
+        "pelvis": 1112
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.2,
+        "t_self": 0.05
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.3,
+       "imp": {
+        "torso": 2367,
+        "pelvis": 1102
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.06
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 1745,
+        "pelvis": 1093
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.23,
+        "t_self": 0.16
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.24,
+       "imp": {
+        "torso": 1753,
+        "pelvis": 1080
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.05
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.24,
+       "imp": {
+        "torso": 1293,
+        "pelvis": 1252
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.18,
+        "t_self": 0.05
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 2375,
+        "pelvis": 1231
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.03
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.28,
+       "imp": {
+        "torso": 1809,
+        "pelvis": 1185
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.39
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.28,
+       "imp": {
+        "torso": 1724,
+        "pelvis": 1148
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 81 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.075,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.03
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 1893,
+        "pelvis": 1634
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.18,
+        "t_self": 0.3
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 757,
+        "pelvis": 1347
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.04
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.26,
+       "imp": {
+        "torso": 1267,
+        "pelvis": 1261
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.19,
+        "t_self": 0.01
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.24,
+       "imp": {
+        "torso": 2181,
+        "pelvis": 1101
+       }
+      }
+     ]
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.0,
+       "t_self": 0.03
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.26,
+      "imp": {
+       "torso": 1122,
+       "pelvis": 1153
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.1,
+       "t_self": 0.68
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.9,
+      "imp": {
+       "torso": 1742,
+       "pelvis": 1156
+      }
+     }
+    ]
+   },
+   "idx": 15,
+   "wall_s": 11.1
+  },
+  {
+   "cycles": 3,
+   "falls": 1,
+   "protected": 0,
+   "assisted_resets": 3,
+   "floor": {
+    "friction": 0.87,
+    "slope_pitch": -2.9,
+    "slope_roll": -0.1,
+    "bumps": 15
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.08
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.14,
+       "imp": {
+        "torso": 1574,
+        "pelvis": 1542
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.58
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.38,
+       "imp": {
+        "torso": 1439,
+        "pelvis": 1043
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.07,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.06
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.14,
+       "imp": {
+        "torso": 1254,
+        "pelvis": 1479
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.04,
+        "t_self": 0.52
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.62,
+       "imp": {
+        "torso": 1568,
+        "pelvis": 1159
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 86 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.178,
+       "hands": {
+        "t_floor": 4.12,
+        "t_self": 0.96
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.94,
+       "imp": {
+        "torso": 387,
+        "pelvis": 1530
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.57,
+        "t_self": 0.24
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.08,
+       "imp": {
+        "torso": 608,
+        "pelvis": 1064
+       }
+      }
+     ]
+    },
+    {
+     "kind": "trip_box",
+     "side": "R",
+     "stride": 0.128,
+     "mom_J": 15.41,
+     "box_h": 0.039,
+     "box_dist": 0.017,
+     "t_end": 41.50203272634831,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.13
+     },
+     "min_clear": 0.407,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 489,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.82,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 2.87,
+     "dur": 0.223,
+     "F": 12.9,
+     "ang_deg": -14.0,
+     "dv_ms": 0.07,
+     "t_end": 47.0429388717083,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.478,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 210,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.33,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 17.36,
+     "dur": 0.2,
+     "F": 86.7,
+     "ang_deg": -101.0,
+     "dv_ms": 0.43,
+     "t_end": 52.56015516300986,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.11,
+     "hands": {
+      "t_floor": 1.82,
+      "t_self": 1.5
+     },
+     "min_clear": -0.012,
+     "imp_N": {
+      "torso": 566,
+      "pelvis": 0,
+      "foot": 425,
+      "arm": 2838,
+      "hand": 415,
+      "leg": 1949
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.76,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.07,
+      "hands": {
+       "t_floor": 0.06,
+       "t_self": 0.0
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.18,
+      "imp": {
+       "torso": 2079,
+       "pelvis": 1089
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.07,
+      "hands": {
+       "t_floor": 0.29,
+       "t_self": 0.24
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.6,
+      "imp": {
+       "torso": 2223,
+       "pelvis": 1422
+      }
+     }
+    ]
+   },
+   "idx": 16,
+   "wall_s": 6.7
+  },
+  {
+   "cycles": 3,
+   "falls": 3,
+   "protected": 0,
+   "assisted_resets": 2,
+   "floor": {
+    "friction": 0.58,
+    "slope_pitch": 0.3,
+    "slope_roll": 2.4,
+    "bumps": 8
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "trip_snag",
+     "side": "L",
+     "stride": 0.119,
+     "mom_J": 14.94,
+     "snag_fmax": 157,
+     "snag_dur": 0.59,
+     "t_end": 28.882032726348466,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.49,
+      "t_self": 0.11
+     },
+     "min_clear": -0.017,
+     "imp_N": {
+      "torso": 5536,
+      "pelvis": 0,
+      "foot": 437,
+      "arm": 0,
+      "hand": 951,
+      "leg": 951
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.5,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.61,
+        "t_self": 0.15
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.08,
+       "imp": {
+        "torso": 574,
+        "pelvis": 1114
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 25.89,
+     "dur": 0.282,
+     "F": 91.8,
+     "ang_deg": 4.0,
+     "dv_ms": 0.67,
+     "t_end": 27.28211857291165,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.11,
+     "hands": {
+      "t_floor": 1.4,
+      "t_self": 1.25
+     },
+     "min_clear": -0.016,
+     "imp_N": {
+      "torso": 4416,
+      "pelvis": 0,
+      "foot": 225,
+      "arm": 0,
+      "hand": 903,
+      "leg": 1025
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.48,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.755,
+       "hands": {
+        "t_floor": 2.76,
+        "t_self": 0.04
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.12,
+       "imp": {
+        "torso": 576,
+        "pelvis": 1239
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 25.26,
+     "dur": 0.141,
+     "F": 178.7,
+     "ang_deg": -34.0,
+     "dv_ms": 0.65,
+     "t_end": 27.14137101506002,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.42,
+      "t_self": 0.11
+     },
+     "min_clear": -0.014,
+     "imp_N": {
+      "torso": 7177,
+      "pelvis": 0,
+      "foot": 292,
+      "arm": 0,
+      "hand": 961,
+      "leg": 818
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.34,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.755,
+      "hands": {
+       "t_floor": 2.59,
+       "t_self": 0.01
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.06,
+      "imp": {
+       "torso": 574,
+       "pelvis": 1076
+      }
+     }
+    ]
+   },
+   "idx": 17,
+   "wall_s": 5.0
+  },
+  {
+   "cycles": 3,
+   "falls": 0,
+   "protected": 0,
+   "assisted_resets": 0,
+   "floor": {
+    "friction": 0.8,
+    "slope_pitch": -0.3,
+    "slope_roll": 1.9,
+    "bumps": 12
+   },
+   "initial_ok": true,
+   "events": [
+    {
+     "kind": "trip_box",
+     "side": "L",
+     "stride": 0.101,
+     "mom_J": 8.12,
+     "box_h": 0.039,
+     "box_dist": 0.015,
+     "t_end": 28.882032726348466,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.435,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 752,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.6,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "pelvis",
+     "J": 14.5,
+     "dur": 0.077,
+     "F": 187.4,
+     "ang_deg": -112.0,
+     "dv_ms": 0.36,
+     "t_end": 34.27735205785485,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.0
+     },
+     "min_clear": 0.469,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 343,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.41,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "trip_snag",
+     "side": "R",
+     "stride": 0.11,
+     "mom_J": 12.11,
+     "snag_fmax": 123,
+     "snag_dur": 0.63,
+     "t_end": 41.46203272634829,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.03
+     },
+     "min_clear": 0.431,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 578,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.55,
+     "t_sat": 0.0
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": true,
+      "abort": null,
+      "t": 21.4,
+      "z_end": 0.756,
+      "hands": {
+       "t_floor": 2.42,
+       "t_self": 0.01
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.2,
+      "imp": {
+       "torso": 704,
+       "pelvis": 1211
+      }
+     }
+    ]
+   },
+   "idx": 18,
+   "wall_s": 2.7
+  },
+  {
+   "cycles": 3,
+   "falls": 2,
+   "protected": 0,
+   "assisted_resets": 8,
+   "floor": {
+    "friction": 0.91,
+    "slope_pitch": -1.6,
+    "slope_roll": 2.2,
+    "bumps": 12
+   },
+   "initial_ok": false,
+   "events": [
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.17
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.2,
+       "imp": {
+        "torso": 1556,
+        "pelvis": 847
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.48
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.28,
+       "imp": {
+        "torso": 2273,
+        "pelvis": 1087
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.02
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.12,
+       "imp": {
+        "torso": 1447,
+        "pelvis": 1059
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.16,
+        "t_self": 0.45
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.28,
+       "imp": {
+        "torso": 2241,
+        "pelvis": 1079
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.05,
+        "t_self": 0.0
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.16,
+       "imp": {
+        "torso": 1508,
+        "pelvis": 1225
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.11,
+        "t_self": 0.6
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.66,
+       "imp": {
+        "torso": 1677,
+        "pelvis": 1216
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.0
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.06,
+       "imp": {
+        "torso": 2296,
+        "pelvis": 1060
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.18,
+        "t_self": 0.62
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.38,
+       "imp": {
+        "torso": 807,
+        "pelvis": 989
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.04
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.12,
+       "imp": {
+        "torso": 1513,
+        "pelvis": 887
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 80 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.078,
+       "hands": {
+        "t_floor": 0.18,
+        "t_self": 0.48
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.32,
+       "imp": {
+        "torso": 951,
+        "pelvis": 1301
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 80 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.076,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.27
+       },
+       "tau_peak": 0.93,
+       "t_sat": 0.0,
+       "imp": {
+        "torso": 1785,
+        "pelvis": 1656
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.756,
+       "hands": {
+        "t_floor": 2.62,
+        "t_self": 0.1
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.06,
+       "imp": {
+        "torso": 583,
+        "pelvis": 1315
+       }
+      }
+     ]
+    },
+    {
+     "kind": "trip_snag",
+     "side": "R",
+     "stride": 0.126,
+     "mom_J": 15.22,
+     "snag_fmax": 197,
+     "snag_dur": 0.42,
+     "t_end": 41.50203272634831,
+     "fell": false,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "upright",
+     "hands": {
+      "t_floor": 0.0,
+      "t_self": 0.05
+     },
+     "min_clear": 0.423,
+     "imp_N": {
+      "torso": 0,
+      "pelvis": 0,
+      "foot": 446,
+      "arm": 0,
+      "hand": 0,
+      "leg": 0
+     },
+     "tau_peak": 0.66,
+     "t_sat": 0.0
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 29.53,
+     "dur": 0.201,
+     "F": 147.0,
+     "ang_deg": -41.0,
+     "dv_ms": 0.73,
+     "t_end": 47.02092029065724,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.11,
+     "hands": {
+      "t_floor": 1.47,
+      "t_self": 0.1
+     },
+     "min_clear": -0.014,
+     "imp_N": {
+      "torso": 7989,
+      "pelvis": 0,
+      "foot": 315,
+      "arm": 0,
+      "hand": 770,
+      "leg": 786
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.42,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.01
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.2,
+       "imp": {
+        "torso": 1507,
+        "pelvis": 792
+       }
+      },
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 2,
+       "plan": "supine",
+       "ok": false,
+       "abort": "tilt 82 > 49 deg in phase rise",
+       "t": 11.6,
+       "z_end": 0.071,
+       "hands": {
+        "t_floor": 0.0,
+        "t_self": 0.49
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.28,
+       "imp": {
+        "torso": 1833,
+        "pelvis": 1126
+       }
+      }
+     ]
+    },
+    {
+     "kind": "assisted_reset",
+     "getup": [
+      {
+       "pose": "supine",
+       "use": "supine",
+       "try": 1,
+       "plan": "supine",
+       "ok": true,
+       "abort": null,
+       "t": 21.4,
+       "z_end": 0.756,
+       "hands": {
+        "t_floor": 2.57,
+        "t_self": 0.28
+       },
+       "tau_peak": 1.0,
+       "t_sat": 0.04,
+       "imp": {
+        "torso": 615,
+        "pelvis": 1225
+       }
+      }
+     ]
+    },
+    {
+     "kind": "push",
+     "where": "torso",
+     "J": 15.87,
+     "dur": 0.283,
+     "F": 56.1,
+     "ang_deg": -37.0,
+     "dv_ms": 0.39,
+     "t_end": 27.283067922893938,
+     "fell": true,
+     "fired": false,
+     "t_fire_rel": null,
+     "false_alarm": false,
+     "protected": false,
+     "pose": "prone",
+     "z_lying": 0.1,
+     "hands": {
+      "t_floor": 1.43,
+      "t_self": 0.01
+     },
+     "min_clear": -0.013,
+     "imp_N": {
+      "torso": 5568,
+      "pelvis": 0,
+      "foot": 263,
+      "arm": 0,
+      "hand": 824,
+      "leg": 747
+     },
+     "tau_peak": 1.0,
+     "t_sat": 1.0,
+     "getup": [
+      {
+       "pose": "prone",
+       "use": "prone",
+       "try": 1,
+       "ok": false,
+       "noplan": true,
+       "msg": "no plan for prone"
+      }
+     ],
+     "recovered": false
+    }
+   ],
+   "initial": {
+    "kind": "initial",
+    "getup": [
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 1,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.0,
+       "t_self": 0.0
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.04,
+      "imp": {
+       "torso": 2661,
+       "pelvis": 1287
+      }
+     },
+     {
+      "pose": "supine",
+      "use": "supine",
+      "try": 2,
+      "plan": "supine",
+      "ok": false,
+      "abort": "tilt 82 > 49 deg in phase rise",
+      "t": 11.6,
+      "z_end": 0.071,
+      "hands": {
+       "t_floor": 0.0,
+       "t_self": 0.41
+      },
+      "tau_peak": 1.0,
+      "t_sat": 0.18,
+      "imp": {
+       "torso": 1609,
+       "pelvis": 841
+      }
+     }
+    ]
+   },
+   "idx": 19,
+   "wall_s": 12.8
+  }
+ ],
+ "wall_s": 47.5
+}
