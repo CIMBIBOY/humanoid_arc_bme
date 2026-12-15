@@ -90,6 +90,9 @@ def main() -> None:
     if args.record:                                                  # third-person video on its own frame schedule of sim time (isaac/recorder.py)
         recorder_ = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), clearance=bench.obstacles,
                                status_cb=lambda: [f"sim_ui  {args.controller}"])
+        if recorder_.cfg.panel_width:                                # the pipeline panels from the page's own LiveSim (isaac/video_panels.py): no second perception path
+            from humanoid_arc_bme.isaac.video_panels import PanelSource
+            recorder_.panels_cb = PanelSource(live).column
     nav_planner = None
     if args.nav or args.nav_map:
         from humanoid_arc_bme.isaac import map_builder

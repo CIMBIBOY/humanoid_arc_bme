@@ -48,12 +48,19 @@ from dataclasses import dataclass
 class RecorderConfig:
     width: int = 1280
     height: int = 720
-    fps: int = 30                          # frames per second of SIMULATION time
-    camera: str = "chase"                  # "chase" | "fixed"
+    fps: int = 0                           # frames per second of SIMULATION time; 0 = one frame per render slice of the simulation (auto; 30 without sensors)
+    camera: str = "orbit"                  # "orbit" (cinematic, default) | "chase" | "fixed"
+    panel_width: int = 0                   # > 0: a right column of this width with the pipeline panels (video_panels.py); the output is width + panel_width wide
+    orbit_deg_s: float = 8.0               # orbit: the eye circles the robot at this rate (deg/s; the sign sets the direction)
+    orbit_radius: float = 3.0              # orbit: horizontal distance eye <-> robot (m)
+    orbit_height: float = 1.6              # orbit: eye height above the floor (m)
+    orbit_focus_tau: float = 0.5           # orbit: time constant of the critically damped follow of the pelvis (s)
+    orbit_radius_tau: float = 0.5          # orbit: time constant of the critically damped radius change near walls (s)
+    orbit_look_ahead_s: float = 1.5        # orbit: the radius reacts to walls this far ahead along the orbit (s)
     distance: float = 3.0                  # chase: horizontal distance eye <-> robot (m)
     height_m: float = 2.1                  # chase: eye height above the floor (m): above head height of the standing G1
     side_deg: float = 35.0                 # chase: the eye sits this many degrees to the side of straight behind the robot
-    look_dz: float = 0.25                  # chase: look at the smoothed pelvis + this height (m)
+    look_dz: float = 0.3                   # orbit / chase: look at the smoothed pelvis + this height (m)
     follow_tau: float = 0.6                # chase: position time constant (s)
     turn_tau: float = 1.5                  # chase: azimuth time constant (s)
     min_distance: float = 1.3
@@ -87,9 +94,11 @@ def add_args(ap: argparse.ArgumentParser) -> None:
     """The recorder's command-line flags for a script that has its own parser."""
     g = ap.add_argument_group("recorder")
     g.add_argument("--record", default=None, metavar="OUT.mp4", help="record a third-person video (1280x720, 30 fps of simulation time) to this MP4 through ffmpeg")
-    g.add_argument("--record-cam", default="chase", choices=("chase", "fixed"))
+    g.add_argument("--record-cam", default="orbit", choices=("orbit", "chase", "fixed"), help="orbit (default): slow orbit round the robot; chase: behind the robot, follows its heading; fixed")
     g.add_argument("--record-size", default="1280x720", help="WxH")
-    g.add_argument("--record-fps", type=int, default=30)
+    g.add_argument("--record-fps", type=int, default=0, help="frames per second of simulation time (0 = one per render slice: no repeated frames)")
+    g.add_argument("--record-panels", action="store_true", help="1920x1080: the pipeline panels (costmap, depth, RGB + detections, text) in a 640 px column right of the main view")
+    g.add_argument("--record-orbit-deg-s", type=float, default=None, help="orbit camera speed (deg/s, default 8)")
     g.add_argument("--record-fixed", default=None, metavar="X,Y,Z,LX,LY,LZ", help="--record-cam fixed: eye and look-at point (world frame)")
     g.add_argument("--record-light", default=None, choices=("neutral", "scene"), help="neutral (default): add shadowless neutral key + fill lights for the video; scene: the scene's own lights only")
     g.add_argument("--record-key", type=float, default=None, help="key light intensity (uncalibrated default 300)")
@@ -113,6 +122,11 @@ def config_from_args(args) -> RecorderConfig:
             setattr(cfg, field, getattr(args, flag))
     if args.record_distance:
         cfg.distance = args.record_distance
+        cfg.orbit_radius = args.record_distance
+    if args.record_panels:
+        cfg.panel_width, cfg.width, cfg.height = 640, 1280, 1080
+    if args.record_orbit_deg_s is not None:
+        cfg.orbit_deg_s = args.record_orbit_deg_s
     return cfg
 
 
@@ -217,6 +231,62 @@ def apply_lut(rgb, lut):
         return np.stack([lut[c][rgb[..., c]] for c in range(3)], axis=-1)
 
 
+def smooth_damp(x: float, v: float, target: float, tau: float, dt: float) -> tuple[float, float]:
+    """One step of a critically damped second-order follower (exact for a constant target): returns (x, v). Position AND velocity are
+    continuous, so a jump of the target gives a bounded acceleration (~ jump / tau^2 at the very start), no velocity jump."""
+    w = 1.0 / max(tau, 1e-6)
+    d = x - target
+    tmp = v + w * d
+    e = math.exp(-w * dt)
+    return target + (d + tmp * dt) * e, (v - w * tmp * dt) * e
+
+
+class OrbitCamera:
+    """Cinematic camera: a slow orbit round the robot. `update(dt, pos, clearance)` -> (eye, look_at), once per VIDEO frame.
+
+    Contract: the azimuth advances at a constant `orbit_deg_s` (never follows the robot's heading); the focus (smoothed pelvis, look-at =
+    focus + look_dz) and the radius are critically damped (`smooth_damp`), so the eye path is C1: no velocity jump, a bounded second
+    difference. The eye height and the field of view are fixed. Walls: `clearance(x, y)` (distance to the nearest obstacle) is probed along
+    the eye's own orbit `orbit_look_ahead_s` ahead; the radius TARGET is the free distance there (>= min_distance), and the damped radius
+    follows it, so a wall pulls the eye in smoothly and releases it smoothly, it never snaps to another side."""
+
+    def __init__(self, cfg: RecorderConfig):
+        self.cfg = cfg
+        self.focus = None
+        self.vel = [0.0, 0.0, 0.0]
+        self.theta = None                       # azimuth of the eye round the focus (rad)
+        self.r, self.vr = cfg.orbit_radius, 0.0
+
+    def _target_radius(self, dt: float, clearance) -> float:
+        c = self.cfg
+        if clearance is None:
+            return c.orbit_radius
+        w, n = math.radians(c.orbit_deg_s), 4
+        best = c.orbit_radius
+        for k in range(n + 1):                 # now ... look-ahead along the orbit
+            th = self.theta + w * c.orbit_look_ahead_s * k / n
+            d = 0.0
+            while d + 0.15 <= c.orbit_radius + 1e-9:
+                if clearance(self.focus[0] + math.cos(th) * (d + 0.15), self.focus[1] + math.sin(th) * (d + 0.15)) < c.wall_margin:
+                    break
+                d += 0.15
+            best = min(best, d)
+        return max(best, c.min_distance)
+
+    def update(self, dt, pos, clearance=None):
+        c = self.cfg
+        if self.focus is None:
+            self.focus = [float(v) for v in pos]
+            self.theta = math.radians(-60.0)
+        else:
+            for i in range(3):
+                self.focus[i], self.vel[i] = smooth_damp(self.focus[i], self.vel[i], float(pos[i]), c.orbit_focus_tau, dt)
+            self.theta += math.radians(c.orbit_deg_s) * dt
+        self.r, self.vr = smooth_damp(self.r, self.vr, self._target_radius(dt, clearance), c.orbit_radius_tau, dt)
+        f = self.focus
+        return ((f[0] + math.cos(self.theta) * self.r, f[1] + math.sin(self.theta) * self.r, c.orbit_height), (f[0], f[1], f[2] + c.look_dz))
+
+
 class ChaseCamera:
     """Smoothed follow camera. `update(dt, pos, heading, clearance)` -> (eye, look_at); call it once per VIDEO frame with dt = 1/fps.
 
@@ -290,7 +360,8 @@ class Recorder:
         self.hold_cb = None                                  # callable() -> bool: True = do not render now (the last picture is repeated, no stall)
         self._raw = None
         self._gains, self._wb_init = (1.0, 1.0, 1.0), False
-        self.cam = ChaseCamera(self.cfg)
+        self.cam = (OrbitCamera if self.cfg.camera == "orbit" else ChaseCamera)(self.cfg)
+        self.panels_cb = None                                # callable(width, height) -> (height, width, 3) uint8 column drawn right of the main view
         self.n = 0                                           # frames written
         self._next = 0.0                                     # simulation time of the next frame
         self._t0 = 0.0                                       # simulation time of frame 0
@@ -313,6 +384,8 @@ class Recorder:
 
         c = self.cfg
         self.sim, self.robot = sim, robot
+        if c.fps <= 0:                          # one frame per render slice of the simulation: every frame has its own sim time, none is repeated
+            c.fps = max(1, round(1.0 / (sim.dt * sim.steps_per_outer))) if sim.rig is not None else 30
         stage = omni.usd.get_context().get_stage()
         cam = UsdGeom.Camera.Define(stage, c.cam_path)
         ap = 20.955
@@ -366,7 +439,7 @@ class Recorder:
         import os
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         c = self.cfg
-        self._ff = subprocess.Popen(ffmpeg_command(self.path, c.width, c.height, c.fps, c.crf, c.preset, c.ffmpeg_threads, c.ffmpeg),
+        self._ff = subprocess.Popen(ffmpeg_command(self.path, c.width + c.panel_width, c.height, c.fps, c.crf, c.preset, c.ffmpeg_threads, c.ffmpeg),
                                     stdin=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         self._thread = threading.Thread(target=self._writer, daemon=True)
         self._thread.start()
@@ -419,7 +492,9 @@ class Recorder:
             self._pose((c.fixed_eye, c.fixed_look))
         else:
             tr = self.robot.truth()
-            self._pose(self.cam.update(self._overdue(sim.t) / c.fps, tr["pos"], heading_of(tr["quat"]), self.clearance))
+            dt = self._overdue(sim.t) / c.fps
+            self._pose(self.cam.update(dt, tr["pos"], self.clearance) if c.camera == "orbit"
+                       else self.cam.update(dt, tr["pos"], heading_of(tr["quat"]), self.clearance))
         self._enable(True)
         self._t_render = time.perf_counter()
 
@@ -458,6 +533,9 @@ class Recorder:
         t1 = t1 or time.perf_counter()
         if self.cfg.overlay:
             self._draw(rgb, t)
+        if self.cfg.panel_width and self.panels_cb is not None:
+            import numpy as np
+            rgb = np.concatenate([rgb, self.panels_cb(self.cfg.panel_width, rgb.shape[0])], axis=1)
         self._st["overlay_s"].append(time.perf_counter() - t1)
         self._put(rgb.tobytes(), self._overdue(t))
 
@@ -485,17 +563,8 @@ class Recorder:
     # ---- overlay
     def _get_font(self):
         if self._font is None:
-            from PIL import ImageFont
-            cands = [self.cfg.font, "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
-            for p in cands:
-                if p:
-                    try:
-                        self._font = ImageFont.truetype(p, self.cfg.font_px)
-                        break
-                    except OSError:
-                        continue
-            if self._font is None:
-                self._font = ImageFont.load_default(self.cfg.font_px)
+            from humanoid_arc_bme.isaac.video_panels import load_font
+            self._font = load_font(self.cfg.font_px, self.cfg.font)
         return self._font
 
     def _text_band(self, lines: tuple):

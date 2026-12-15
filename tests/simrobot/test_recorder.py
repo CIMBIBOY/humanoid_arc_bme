@@ -3,6 +3,8 @@ avoidance, the heading from a quaternion. No Isaac."""
 
 import math
 
+import numpy as np
+
 import pytest
 
 from humanoid_arc_bme.isaac import recorder as R
@@ -139,3 +141,69 @@ def test_schedule_repeats_frames_when_the_sim_steps_in_slices():
     rec._put(b"b", rec._overdue(0.07))                                               # a slice that passes frames 1 and 2 (at 33 and 67 ms)
     assert rec.n == 3 and rec._next == pytest.approx(3 / 30)
     assert rec._overdue(0.5) == 6                                                    # a long stall is capped, not a burst of hundreds
+
+
+def _second_diff_max(seq):
+    a = np.asarray(seq, float)
+    return float(np.abs(a[2:] - 2 * a[1:-1] + a[:-2]).max())
+
+
+def test_orbit_camera_circles_at_a_constant_rate_and_ignores_the_heading():
+    cfg = R.RecorderConfig(orbit_deg_s=8.0)
+    cam = R.OrbitCamera(cfg)
+    eyes = [cam.update(1 / 20, (0.0, 0.0, 0.75))[0] for _ in range(400)]           # 20 s at 20 fps, robot standing
+    ang = np.unwrap([math.atan2(e[1], e[0]) for e in eyes])
+    assert np.degrees(np.diff(ang)) == pytest.approx(8.0 / 20, abs=1e-6)             # 0.4 deg per frame, exactly constant
+    assert all(e[2] == cfg.orbit_height for e in eyes) and math.hypot(*eyes[-1][:2]) == pytest.approx(cfg.orbit_radius, abs=1e-6)
+    _, look = cam.update(1 / 20, (0.0, 0.0, 0.75))
+    assert look == pytest.approx((0.0, 0.0, 0.75 + cfg.look_dz), abs=1e-3)
+
+
+def test_orbit_camera_has_no_velocity_jump_when_the_robot_starts_walking_or_jumps():
+    cam = R.OrbitCamera(R.RecorderConfig())
+    eyes, looks = [], []
+    for k in range(600):                                                              # stands 5 s, walks 1 m/s 10 s, a 0.5 m localisation jump, stops
+        t = k / 20
+        x = 0.0 if t < 5 else min(t - 5, 10.0) + (0.5 if t > 12 else 0.0)
+        e, l = cam.update(1 / 20, (x, 0.0, 0.75))
+        eyes.append(e), looks.append(l)
+    for seq in (eyes, looks):
+        for ax in range(3):
+            assert _second_diff_max([p[ax] for p in seq]) < 0.02                      # m per frame^2: bounded, a step of the target never shows as a velocity jump
+    assert looks[-1][0] == pytest.approx(10.5, abs=0.3)                               # and it has followed
+
+
+def test_orbit_camera_wall_changes_the_radius_smoothly_never_snaps():
+    wall_x = 1.5                                                                      # a wall plane at x = 1.5 m: clearance = distance to it
+    clearance = lambda x, y: abs(wall_x - x)                                          # noqa: E731
+    cfg = R.RecorderConfig()
+    cam = R.OrbitCamera(cfg)
+    radii, eyes = [], []
+    for _ in range(1200):                                                             # 60 s: several full orbits past the wall
+        eye, look = cam.update(1 / 20, (0.0, 0.0, 0.75), clearance)
+        radii.append(math.hypot(eye[0] - look[0], eye[1] - look[1]))
+        eyes.append(eye)
+        assert eye[0] < wall_x - 0.05 or radii[-1] > 0 and eye[0] <= wall_x + 0.4     # the eye never goes far through the wall
+    assert min(radii) < cfg.orbit_radius - 0.5 and max(radii) == pytest.approx(cfg.orbit_radius, abs=0.05)   # it did pull in, and out again
+    assert min(radii) >= cfg.min_distance - 0.05
+    assert _second_diff_max(radii) < 0.01                                             # no snap
+    for ax in range(2):
+        assert _second_diff_max([e[ax] for e in eyes]) < 0.02
+
+
+def test_smooth_damp_converges_without_overshoot_and_keeps_velocity_continuous():
+    x, v, xs = 0.0, 0.0, []
+    for _ in range(200):
+        x, v = R.smooth_damp(x, v, 1.0, 0.5, 0.05)
+        xs.append(x)
+    assert max(xs) <= 1.0 + 1e-9 and xs[-1] == pytest.approx(1.0, abs=1e-3)
+    assert _second_diff_max(xs) < 0.02
+
+
+def test_recorder_fps_zero_means_auto_and_config_flags():
+    ap = __import__("argparse").ArgumentParser()
+    R.add_args(ap)
+    d = R.config_from_args(ap.parse_args([]))
+    assert d.fps == 0 and d.camera == "orbit" and d.panel_width == 0
+    p = R.config_from_args(ap.parse_args(["--record-panels"]))
+    assert (p.width, p.height, p.panel_width) == (1280, 1080, 640)
