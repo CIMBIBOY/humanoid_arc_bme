@@ -274,7 +274,7 @@ def face(ses: Session, tx: float, ty: float, tol_deg: float = 8.0) -> str:
 
 def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str, lead_in_m: float = 0.8) -> str:
     """Nav missions to the standing point through a lead-in point `lead_in_m` further out (so the last leg already points at the object: the
-    camera-only safety stage often fails closed on a turn in place near a desk), then a turn only when the heading is still off by > 25 deg."""
+    camera-only safety stage often fails closed on a turn in place near a desk), then a turn only when the heading is still off by > 10 deg."""
     sx, sy = stand["stand"]
     ux, uy = -math.cos(stand["yaw"]), -math.sin(stand["yaw"])
     notes = []
@@ -285,8 +285,8 @@ def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str,
     notes.append(nav_retry(ses, [(sx, sy)], what))
     t = ses.state["truth"]
     err = abs(math.degrees((math.atan2(look_at[1] - t["y"], look_at[0] - t["x"]) - t["yaw"] + math.pi) % (2 * math.pi) - math.pi))
-    if err > 25.0:
-        face(ses, *look_at, tol_deg=25.0)
+    if err > 10.0:
+        face(ses, *look_at, tol_deg=10.0)
     for _ in range(2):                                              # the mission stops up to 0.35 m short of the point: close in (spoken, safety layer armed) so the object is in the camera's view
         t = ses.state["truth"]
         d = math.hypot(sx - t["x"], sy - t["y"])

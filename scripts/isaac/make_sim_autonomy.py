@@ -13,7 +13,11 @@ import yaml
 
 CONFIG = Path(__file__).resolve().parents[2] / "config"
 # nav: keys of the goal service that only the sim sets (config/autonomy.yaml documents them; the robot runs them off until the robot test):
-SIM_NAV = {"evidence_min_hits": 3, "evidence_route_clear_m": 0.30, "avoid_replan_s": 1.0}
+SIM_NAV = {"evidence_min_hits": 3, "evidence_route_clear_m": 0.30, "avoid_replan_s": 1.0,
+           "tol_sonic_m": 0.20}      # goal arrival 0.20 m (robot default 0.45): a pick stand needs the dock line-up within ~0.12 m
+# executor: SIM ONLY: the pick closes the fingers once the hand is this close to the grasp pose (robot default 0.01 m). The simulated arm under SONIC's
+# upper-body hold tracks about 2-3 cm worse than that; the SIM-ONLY grasp assist then glues the object. Reported in the take's notes.
+SIM_EXECUTOR = {"pick_align_tol_m": 0.035}
 
 
 def merge(base: dict, over: dict) -> dict:
@@ -26,6 +30,7 @@ def merge(base: dict, over: dict) -> dict:
 def build() -> dict:
     cfg = merge(yaml.safe_load((CONFIG / "autonomy.yaml").read_text()), yaml.safe_load((CONFIG / "autonomy_lidar.yaml").read_text()))
     cfg["nav"] = {**(cfg.get("nav") or {}), **SIM_NAV}
+    cfg["executor"] = {**(cfg.get("executor") or {}), **SIM_EXECUTOR}
     return {"sim_only": True, **cfg}
 
 
