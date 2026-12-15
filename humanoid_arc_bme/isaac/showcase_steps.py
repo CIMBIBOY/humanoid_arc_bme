@@ -215,7 +215,7 @@ def pick_stand(scene: dict, target: dict, stance_m: tuple[float, float] = (0.42,
     by_id = {o["id"]: o for o in scene["objects"]}
     sup = by_id[target["support"]]
     tx, ty = target["xy"]
-    fixed = [o for o in scene["objects"] if o.get("mobility") == "fixed" and o.get("aabb") and o.get("class") not in ("door", "window")]
+    fixed = [o for o in scene["objects"] if o.get("aabb") and o.get("class") not in ("door", "window", "clutter")]   # furniture, movable chairs too: the planner and the guard see them
     rect = next((r["rect"] for r in scene["rooms"] if r["id"] == target.get("room")), None)
     ahead, side = stance_m
     rho = math.hypot(ahead, side)

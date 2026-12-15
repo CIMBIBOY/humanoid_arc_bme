@@ -72,3 +72,21 @@ def test_released_once_nothing_is_held_and_the_grasp_is_over():
     ex.status.phase = "place:release"
     glue.step()
     assert glue.glued is None and glue.events[-1]["event"] == "released"
+
+
+def test_lift_is_the_highest_rise_of_the_glued_object_and_is_logged_at_the_release():
+    ex, hand, glue = rig((0.05, 0.0, 0.75))
+    hand["p"] = np.array([0.0, 0.0, 0.75])
+    ex.status.phase = CAPTURE_PHASE
+    glue.step()
+    assert glue.status()["lift_m"] == 0.0
+    ex.status.phase, ex.held = "grasp:lift", ("cylinder", (0.04, 0.1), "right", (0, 0, 0))
+    for dz in (0.05, 0.12, 0.08):                                          # up, higher, a little down again
+        hand["p"] = np.array([0.0, 0.0, 0.75 + dz])
+        glue.step()
+    assert glue.status()["lift_m"] == 0.12
+    ex.held = None
+    ex.status.phase = "done"
+    glue.step()                                                            # released
+    assert glue.events[-1]["event"] == "released" and glue.events[-1]["lift_m"] == 0.12
+    assert glue.status()["lift_m"] is None

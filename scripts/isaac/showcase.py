@@ -56,6 +56,8 @@ class Session:
         self._last_mode = "ros"
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.safety_log: list[tuple[float, str, str]] = []        # (t_sim, sub-mode "walk"/"grab", safety label) at every change
+        self.nav_replans = 0                                       # replans of the nav missions since the driver last reset it
 
     def api(self, path: str, body: dict | None = None, timeout: float = 5.0) -> tuple[int, dict]:
         req = urllib.request.Request(self.base + path, method="GET" if body is None else "POST",
@@ -92,10 +94,20 @@ class Session:
             code, st = self.api("/api/heartbeat", {"held": held, "mode": mode, "vx": 0.0, "vy": 0.0, "wz": 0.0}, timeout=1.5)
             if code == 200 and st:
                 self.state = st
+                sf = st.get("safety") or {}
+                key = (str(sf.get("mode")), str(sf.get("label")))
+                if not self.safety_log or self.safety_log[-1][1:] != key:
+                    self.safety_log.append((float(st.get("t", 0.0) or 0.0), *key))
             self._stop.wait(max(0.0, 0.1 - (time.monotonic() - t0)))
 
     def sim_t(self) -> float:
         return float(self.state.get("t", 0.0) or 0.0)
+
+    def safety_since(self, t_sim: float) -> str:
+        """The sub-mode / safety label changes since `t_sim`, e.g. "walk ARMED (lidar+camera) > grab OFF (grab) > walk ARMED (lidar+camera)"."""
+        i = next((n for n, e in enumerate(self.safety_log) if e[0] >= t_sim), len(self.safety_log))
+        run = ([self.safety_log[i - 1]] if i else []) + self.safety_log[i:]
+        return " > ".join(f"{m} {lab}" for _t, m, lab in run) or "?"
 
     def behaviour(self) -> dict:
         return self.api("/api/behaviour/status", timeout=2.0)[1]
@@ -200,10 +212,24 @@ def nav_mission(ses: Session, goals: list[tuple[float, float]], what: str, timeo
     finally:
         ses.hold = False
         ses.api("/nav/cancel", {}, timeout=4.0)
+    ses.nav_replans += seen["replans"]
     t = ses.state["truth"]
     if st.get("state") != "SUCCEEDED":
         raise StepFailed(f"{what}: {st.get('state')} {st.get('reason') or ''} after {seen['replans']} replans")
     return f"nav mission {length} m, {seen['replans']} replans, ended at ({t['x']:.2f}, {t['y']:.2f})"
+
+
+def nav_retry(ses: Session, goals: list[tuple[float, float]], what: str, tries: int = 3) -> str:
+    """`nav_mission` again from where the robot stands when the goal service gave up (no progress, a persistent stop, a refused start):
+    an operator would just send the goal again. The last failure is raised."""
+    for k in range(tries):
+        try:
+            return nav_mission(ses, goals, what) + (f" (attempt {k + 1})" if k else "")
+        except StepFailed as exc:
+            if k == tries - 1 or "fell" in str(exc) or "stop latched" in str(exc):
+                raise
+            print(f"SHOWCASE   {what}: {exc}; sending the goal again", flush=True)
+            time.sleep(1.0)
 
 
 def arm(ses: Session) -> str:
@@ -256,7 +282,7 @@ def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str,
         notes.append(nav_mission(ses, [(sx + lead_in_m * ux, sy + lead_in_m * uy)], what + " (lead-in)"))
     except StepFailed as exc:
         notes.append(f"no lead-in ({exc})")
-    notes.append(nav_mission(ses, [(sx, sy)], what))
+    notes.append(nav_retry(ses, [(sx, sy)], what))
     t = ses.state["truth"]
     err = abs(math.degrees((math.atan2(look_at[1] - t["y"], look_at[0] - t["x"]) - t["yaw"] + math.pi) % (2 * math.pi) - math.pi))
     if err > 25.0:
@@ -266,8 +292,9 @@ def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str,
 
 
 def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> list[Step]:
-    """One cycle: get up, walk (sentences), pick a mug from a desk, carry it through the rooms to the other desk, place it, large push, fall
-    guard, reflex. The mugs alternate between the two desks (pick at A, place at B; the next cycle picks at B and places at A)."""
+    """One cycle: get up, a NAV MISSION through the rooms to the standing point at a desk (the stack replans around what the safety layer flags),
+    "pick up the <object>" (grab sub-mode: the safety layer is off, the robot steps in, picks), "place it on the front", back off (safety on
+    again), LARGE push, fall guard, reflex. The objects alternate: cycle k picks `targets[k]`."""
     sfx = f"_c{k + 1}"
     cyc = info.setdefault("cycles", [])
     cyc.append({})
@@ -287,16 +314,13 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
         here = (ses.state["truth"]["x"], ses.state["truth"]["y"])
         ids = list(args.targets)
         src = pick_target(scene, here, ids[k % len(ids)])
-        dst = pick_target(scene, here, ids[(k + 1) % len(ids)])
-        if src is None or dst is None or src["id"] != ids[k % len(ids)]:
+        if src is None or src["id"] != ids[k % len(ids)]:
             raise StepFailed(f"targets {ids}: not movable clutter on a fixed support in this scene")
-        spot = place_spot(scene, dst["support"])
-        me.update(pick=src, from_desk=src["support"], to_desk=dst["support"], place_spot=spot)
+        me.update(pick=src, from_desk=src["support"])
         me["pick_stand"] = pick_stand(scene, src, standoff_m=args.standoff_m)
-        me["place_stand"] = pick_stand(scene, {**dst, "xy": spot}) if spot else None
-        if not me["pick_stand"] or not me["place_stand"]:
-            raise StepFailed(f"no clear standing point for the pick {src['id']} or the place at {dst['support']}")
-        return f"pick {src['id']} from {src['support']} (stand {tuple(round(v, 2) for v in me['pick_stand']['stand'])}), place at {dst['support']} spot {tuple(round(v, 2) for v in spot)}"
+        if not me["pick_stand"]:
+            raise StepFailed(f"no clear standing point for the pick {src['id']}")
+        return f"pick {src['id']} from {src['support']} (stand {tuple(round(v, 2) for v in me['pick_stand']['stand'])})"
 
     def getup(_c):
         return get_up(ses, args.getup_timeout_s)
@@ -304,43 +328,32 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
     def arm_step(_c):
         return arm(ses)
 
-    def walk1(_c):
-        """The first spoken walk: turn toward the desk's standing point first (the get-up leaves the robot looking at any wall: the camera-only stage
-        fails closed without floor in view, even for a turn), and walk the demonstration metre only with a free run of 2 m ahead."""
-        sx, sy = me["pick_stand"]["stand"]
-        t = ses.state["truth"]
-        turn, _mv, _d = leg_sentences(t["x"], t["y"], t["yaw"], sx, sy)
-        if turn:
-            say(ses, turn, 60.0, "turn toward the desk")
-        t = ses.state["truth"]
-        run = push_direction(scene["rooms"], t["x"], t["y"], t["yaw"])[1].get("forward", 0.0) if scene else 0.0
-        if run < 2.0:
-            return f"turned toward the desk; {run:.1f} m free ahead: no extra metre"
-        return say(ses, "go forward 1 meter", 90.0, "walk by sentence")
-
     def to_pick(_c):
-        return go_stand(ses, me["pick_stand"], me["pick"]["xy"], "walk to the desk")
+        t0, ses.nav_replans = ses.sim_t(), 0
+        r = go_stand(ses, me["pick_stand"], me["pick"]["xy"], "walk to the desk")
+        me["replans"] = ses.nav_replans
+        return f"{r}; {me['replans']} replans in total; safety {ses.safety_since(t0)}"
 
     def pick(_c):
+        t0 = ses.sim_t()
         r = say(ses, f"pick up the {args.label}", 300.0, "pick")
         ga = ses.state.get("grasp_assist") or {}
-        last = ga.get("last") or {}
         info["assist"] = ga
-        return f"{r}; {ASSIST_LABEL}: {last.get('event')} (hand to object {last.get('distance_m', last.get('nearest_m'))} m)"
-
-    def carry(_c):
-        return go_stand(ses, me["place_stand"], me["place_spot"], "walk with the object")
+        lift = ga.get("lift_m")
+        me["lift_m"] = lift
+        if lift is None or lift < args.min_lift_m:
+            raise StepFailed(f"{r}; the object was not lifted (truth rise {lift} m, want >= {args.min_lift_m} m); {ASSIST_LABEL}: {(ga.get('last') or {}).get('event')}")
+        return f"{r}; {ASSIST_LABEL}: object lifted {lift} m (truth); safety {ses.safety_since(t0)}"
 
     def place(_c):
-        t = ses.state["truth"]
-        dock = me["place_stand"]["dock"]
-        for _ in range(3):                                          # in to the stance by short spoken legs (the guard may stop the last)
-            t = ses.state["truth"]
-            d = math.hypot(dock[0] - t["x"], dock[1] - t["y"])
-            if d < 0.12:
-                break
-            say(ses, f"go forward {min(d, 1.0):.1f} meters", 60.0, "step up to the desk")
-        return say(ses, "place it on the front", 120.0, "place")
+        t0 = ses.sim_t()
+        r = say(ses, "place it on the front", 180.0, "place")
+        return f"{r}; safety {ses.safety_since(t0)}"
+
+    def back_off(_c):
+        t0, t = ses.sim_t(), ses.state["truth"]
+        r = nav_retry(ses, [tuple(me["pick_stand"]["stand"])], "back off from the desk")
+        return f"{r}; safety {ses.safety_since(t0)}; label now {(ses.state.get('safety') or {}).get('label')}"
 
     def push(_c):
         ladder = [float(v) for v in args.push_speeds]
@@ -385,14 +398,13 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
     first = k == 0
     return [
         *([Step("ready", "Robot lying on the floor", ready, on_fail="abort")] if first else []),
-        Step("targets" + sfx, "Choosing the mug and the desks from the scene", plan_targets, on_fail="abort"),
+        Step("targets" + sfx, f"Choosing the {args.label} and the desk from the scene", plan_targets, on_fail="abort"),
         Step("getup" + sfx, "Operator: get up", getup, on_fail="abort"),
         Step("arm" + sfx, "Operator: arm", arm_step, on_fail="abort"),
-        Step("walk_sentence" + sfx, 'Say: "go forward 1 meter"', walk1),
-        Step("to_pick" + sfx, "Walking to the desk with the mug (spoken legs along the planner's route)", to_pick),
-        Step("pick" + sfx, f"Say: \"pick up the {args.label}\" ({ASSIST_LABEL})", pick),
-        Step("carry" + sfx, "Walking with the mug through the rooms", carry),
+        Step("to_pick" + sfx, "Mission: walk through the rooms to the desk (safety layer ARMED; it replans around obstacles)", to_pick),
+        Step("pick" + sfx, f"Say: \"pick up the {args.label}\" (safety OFF in grab; {ASSIST_LABEL})", pick),
         Step("place" + sfx, 'Say: "place it on the front"', place),
+        Step("back_off" + sfx, "Backing off from the desk (safety layer ARMED again)", back_off),
         Step("push" + sfx, "SIM-ONLY: large push", push, on_fail="abort"),
         Step("reflex" + sfx, "Fall guard -> reflex -> settle", reflex, on_fail="abort"),
         Step("settle" + sfx, "Settled on the floor", settle),
@@ -417,6 +429,7 @@ def main() -> int:
     ap.add_argument("--standoff-m", type=float, default=0.9, help="how far from the object the pick starts: the head camera looks down 47 deg, a small object on a desk is seen from about 1 m (it must be in view for the detector)")
     ap.add_argument("--label", default="cup", help="the object word of the sentence (COCO class of the detector)")
     ap.add_argument("--cycles", type=int, default=2)
+    ap.add_argument("--min-lift-m", type=float, default=0.05, help="the picked object must rise this far (truth height of the glued object) or the pick step fails")
     ap.add_argument("--only", nargs="+", help="debug: run only these steps (names without the _cN suffix), e.g. ready targets getup arm to_pick pick")
     ap.add_argument("--take-dir", help="where the timeline and the status file go (default --out)")
     ap.add_argument("--push-dir", default="auto", choices=("auto",) + SP.DIRECTIONS,
