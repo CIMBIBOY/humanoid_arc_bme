@@ -4,7 +4,7 @@ ARC_REPO="${ARC_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)}
 # and the SONIC deploy environment (sonic_env/env.sh, built for this machine). Usage: py.sh script.py [args]
 set -euo pipefail
 TREE=$ARC_REPO
-ARC=${ARC_MAIN:?set ARC_MAIN to the main humanoid_arc checkout (assets, .deps)}
+ARC=${ARC_MAIN:?set ARC_MAIN to the checkout that holds assets/ and .deps}
 SONIC_ENV=${SONIC_ENV:-${ARC_DATA_DIR:?set ARC_DATA_DIR}/sonic_env}
 [[ -f $SONIC_ENV/env.sh ]] && source $SONIC_ENV/env.sh
 export HUMANOID_ARC_ASSETS=${HUMANOID_ARC_ASSETS:-$ARC/assets}
