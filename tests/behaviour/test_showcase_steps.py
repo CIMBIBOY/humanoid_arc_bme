@@ -170,3 +170,41 @@ def test_leg_sentences_parse_and_point_at_the_target():
     assert leg_sentences(0, 0, 0.0, 1.0, -1.0)[0] == "turn right 45 degrees"
     assert leg_sentences(0, 0, 3.0, 0.0, 0.0)[:2] == (None, None)                    # arrived
     assert isinstance(parse(leg_sentences(0, 0, 0.0, -3.0, 0.1)[0]), Turn)             # about 178 degrees: within the grammar's pi
+
+
+# ---------------------------------------------------------------------------------------------------- where to stand (pure geometry)
+def _desk_scene():
+    """A room 5 x 4 m; a desk (1.2 x 0.6 m, top 0.75 m) rotated -90 deg at (0.4, 1.9); a mug 0.14 m from its +x edge; a wall-side cabinet."""
+    q = [0.7071068, 0.0, 0.0, -0.7071068]
+    desk = {"id": "d", "class": "desk", "mobility": "fixed", "pose": [0.4, 1.9, 0.0, *q], "aabb": [[-0.6, -0.3, 0.0], [0.6, 0.3, 0.75]],
+            "room": "r", "support": None, "support_surfaces": [{"rect": [-0.6, -0.3, 0.6, 0.3], "z": 0.75, "cover": 1.0}]}
+    mug = {"id": "m", "class": "clutter", "mobility": "movable", "role": "mug", "pose": [0.55, 1.5, 0.75, 1, 0, 0, 0], "room": "r", "support": "d"}
+    return {"rooms": [{"id": "r", "rect": [0.0, 0.0, 5.0, 4.0]}], "objects": [desk, mug]}
+
+
+def test_pick_stand_faces_the_object_from_the_open_edge():
+    from humanoid_arc_bme.isaac.showcase_steps import pick_stand, pick_target
+    sc = _desk_scene()
+    t = pick_target(sc, (3.0, 1.0))
+    st = pick_stand(sc, t)
+    assert st is not None
+    # the desk's near edge is east of the mug: the stand is east, looking west, 1.3 m out; the dock point is the stance's reach from the object
+    assert st["stand"][0] == pytest.approx(0.55 + 1.3, abs=0.01) and st["stand"][1] == pytest.approx(1.5, abs=0.01)
+    assert abs(abs(st["yaw"]) - math.pi) < 0.01
+    assert math.hypot(st["dock"][0] - 0.55, st["dock"][1] - 1.5) == pytest.approx(math.hypot(0.42, 0.18), abs=0.01)
+
+
+def test_pick_stand_none_when_the_object_is_not_near_an_edge():
+    from humanoid_arc_bme.isaac.showcase_steps import pick_stand
+    sc = _desk_scene()
+    sc["objects"][0]["aabb"] = [[-0.6, -0.6, 0.0], [0.6, 0.6, 0.75]]          # a 1.2 m square desk
+    centre = {"id": "m", "xy": (0.4, 1.9), "support": "d", "room": "r"}      # in the middle: 0.6 m from every edge, the stance reaches 0.34 m in
+    assert pick_stand(sc, centre) is None
+
+
+def test_place_spot_is_free_and_reachable():
+    from humanoid_arc_bme.isaac.showcase_steps import pick_stand, place_spot
+    sc = _desk_scene()
+    p = place_spot(sc, "d")
+    assert p is not None and math.hypot(p[0] - 0.55, p[1] - 1.5) >= 0.15
+    assert pick_stand(sc, {"xy": p, "support": "d", "room": "r"}) is not None

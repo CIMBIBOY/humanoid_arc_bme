@@ -184,3 +184,83 @@ def leg_sentences(x: float, y: float, yaw: float, tx: float, ty: float, max_move
         turn = f"turn {'left' if err > 0 else 'right'} {abs(err):.0f} degrees"
     move = f"go forward {min(dist, max_move_m):.1f} meters" if dist >= 0.15 else None
     return turn, move, dist
+
+
+# ------------------------------------------------------------------------------------------------------------- where to stand to pick
+def _yaw_of(pose: list[float]) -> float:
+    """Yaw of a scene pose [x, y, z, qw, qx, qy, qz]."""
+    w, x, y, z = pose[3:7]
+    return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
+def in_box(x: float, y: float, o: dict, grow_m: float = 0.0) -> bool:
+    """Is the floor point inside the object's aabb (own frame), grown by grow_m?"""
+    (x0, y0, _), (x1, y1, _) = o["aabb"]
+    yaw = _yaw_of(o["pose"])
+    dx, dy = x - float(o["pose"][0]), y - float(o["pose"][1])
+    lx, ly = math.cos(yaw) * dx + math.sin(yaw) * dy, -math.sin(yaw) * dx + math.cos(yaw) * dy
+    return x0 - grow_m <= lx <= x1 + grow_m and y0 - grow_m <= ly <= y1 + grow_m
+
+
+def pick_stand(scene: dict, target: dict, stance_m: tuple[float, float] = (0.42, 0.18), standoff_m: float = 1.3, robot_r_m: float = 0.30,
+               n: int = 24) -> dict | None:
+    """Where to stop so that the executor's own docking solves the top grasp: on the open side of the object's support, looking at the object.
+
+    For each bearing from the object outward (n of them) the robot's final pelvis point P (stance reach |stance| from the object, the object
+    `stance_m` = (ahead, toward the arm side) of the pelvis, as pick_object.STANCE_M) and the standing point S (`standoff_m` out) must be clear
+    of every fixed object (grown by the robot's radius, the support included), inside the room, and the ray from the object must leave the
+    support's footprint before P. Of those the bearing with the shortest way out of the support wins (the object is near that edge), then the
+    one nearest the robot's side. Returns {"stand": (x, y), "yaw": facing the object, "dock": (x, y) of P, "bearing", "edge_m": object-to-edge}
+    or None."""
+    by_id = {o["id"]: o for o in scene["objects"]}
+    sup = by_id[target["support"]]
+    tx, ty = target["xy"]
+    fixed = [o for o in scene["objects"] if o.get("mobility") == "fixed" and o.get("aabb") and o.get("class") not in ("door", "window")]
+    rect = next((r["rect"] for r in scene["rooms"] if r["id"] == target.get("room")), None)
+    ahead, side = stance_m
+    rho = math.hypot(ahead, side)
+    best = None
+    for k in range(n):
+        b = 2 * math.pi * k / n
+        u = (math.cos(b), math.sin(b))
+        pts = {"P": (tx + rho * u[0], ty + rho * u[1]), "S": (tx + standoff_m * u[0], ty + standoff_m * u[1])}
+        edge = next((e / 100.0 for e in range(0, 200, 2) if not in_box(tx + e / 100.0 * u[0], ty + e / 100.0 * u[1], sup)), None)
+        if edge is None or edge + 0.12 > rho:
+            continue
+        ok = True
+        for name, (px, py) in pts.items():
+            if rect is not None and not (rect[0] + robot_r_m <= px <= rect[2] - robot_r_m and rect[1] + robot_r_m <= py <= rect[3] - robot_r_m):
+                ok = False
+            ok = ok and not any(in_box(px, py, o, robot_r_m if name == "S" or o["id"] != sup["id"] else 0.12) for o in fixed)
+        # the free run in between (walking in from S)
+        ok = ok and not any(in_box(tx + s * u[0], ty + s * u[1], o, 0.15) for o in fixed if o["id"] != sup["id"] for s in (0.7, 0.9, 1.1))
+        if ok and (best is None or edge < best["edge_m"] - 1e-9):
+            best = {"stand": pts["S"], "yaw": math.atan2(-u[1], -u[0]), "dock": pts["P"], "bearing": round(b, 3), "edge_m": round(edge, 3)}
+    return best
+
+
+def place_spot(scene: dict, support_id: str, clear_m: float = 0.15, inset_m: float = 0.10) -> tuple[float, float] | None:
+    """A free spot on the top of a support (a desk), at least `clear_m` from every object lying on it, `inset_m` inside its top's rim, which a
+    robot at the support's edge can reach (a standing point that `pick_stand` solves). Of those the one with the most room around it wins."""
+    by_id = {o["id"]: o for o in scene["objects"]}
+    sup = by_id[support_id]
+    top = max(sup.get("support_surfaces") or [], key=lambda s: s["z"], default=None)
+    if top is None:
+        return None
+    x0, y0, x1, y1 = top["rect"]
+    yaw, (cx, cy) = _yaw_of(sup["pose"]), (float(sup["pose"][0]), float(sup["pose"][1]))
+    others = [(float(o["pose"][0]), float(o["pose"][1])) for o in scene["objects"] if o.get("support") == support_id]
+    cands = []
+    nx, ny = int((x1 - x0 - 2 * inset_m) / 0.05) + 1, int((y1 - y0 - 2 * inset_m) / 0.05) + 1
+    for i in range(max(nx, 1)):
+        for j in range(max(ny, 1)):
+            lx, ly = x0 + inset_m + 0.05 * i, y0 + inset_m + 0.05 * j
+            p = (cx + math.cos(yaw) * lx - math.sin(yaw) * ly, cy + math.sin(yaw) * lx + math.cos(yaw) * ly)
+            room = min((math.hypot(p[0] - q[0], p[1] - q[1]) for q in others), default=1.0)
+            if room >= clear_m:
+                cands.append((min(room, 0.30), p))
+    cands.sort(key=lambda c: -c[0])
+    for _room, p in cands:
+        if pick_stand(scene, {"xy": p, "support": support_id, "room": sup.get("room")}):
+            return (round(p[0], 3), round(p[1], 3))
+    return None

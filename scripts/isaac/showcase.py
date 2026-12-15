@@ -36,7 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from humanoid_arc_bme.isaac import sim_push as SP  # noqa: E402
-from humanoid_arc_bme.isaac.showcase_steps import Step, StatusFile, StepFailed, pick_target, leg_sentences, ring_goals, push_direction, run_steps, wait_until  # noqa: E402
+from humanoid_arc_bme.isaac.showcase_steps import pick_stand, place_spot, Step, StatusFile, StepFailed, pick_target, leg_sentences, ring_goals, push_direction, run_steps, wait_until  # noqa: E402
 
 ASSIST_LABEL = "SIM: grasp assisted"
 DONE_TASK = ("succeeded", "failed", "idle")
@@ -202,7 +202,7 @@ args_stand_s = 8.0
 def get_up(ses: Session, timeout_s: float) -> str:
     wait_until(lambda: ses.behaviour().get("state") in ("LYING", "SETTLE"), 60.0, "supervisor idle", poll_s=0.5)
     plan = ses.behaviour().get("plan")
-    for _ in range(8):                                           # a refusal is the precheck of a robot still rocking: ask again a little later
+    for _ in range(36):                                          # a refusal is the precheck of a robot still rocking (or a loaded machine: lowstate rate): ask again a little later
         code, j = ses.api("/api/behaviour/getup", {"confirm_clear": True}, timeout=8.0)
         if code == 200 and j.get("ok") is not False:
             break
@@ -215,18 +215,57 @@ def get_up(ses: Session, timeout_s: float) -> str:
     return f"plan {plan}, SONIC up at t_sim {ses.sim_t():.1f}"
 
 
-def build_steps(ses: Session, args, scene: dict | None, info: dict) -> list[Step]:
-    tgt = info.get("target")
-    obj = tgt["role"] if tgt else "can"
+def face(ses: Session, tx: float, ty: float, tol_deg: float = 8.0) -> str:
+    """Turn in place (spoken, closed loop on the pose) until the robot looks at (tx, ty)."""
+    for _ in range(4):
+        t = ses.state["truth"]
+        turn, _move, _d = leg_sentences(t["x"], t["y"], t["yaw"], tx, ty, min_turn_deg=tol_deg)
+        if turn is None:
+            break
+        say(ses, turn, 60.0, "face the object")
+    return "facing"
+
+
+def go_stand(ses: Session, stand: dict, look_at: tuple[float, float], what: str) -> str:
+    """The route the planner finds to the standing point, walked by sentences, then turned to look at the object."""
+    r = walk_path(ses, plan_path(ses, [tuple(stand["stand"])], what), what)
+    face(ses, *look_at)
+    t = ses.state["truth"]
+    return f"{r}; facing {math.degrees(t['yaw']):.0f} deg (want {math.degrees(stand['yaw']):.0f})"
+
+
+def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> list[Step]:
+    """One cycle: get up, walk (sentences), pick a mug from a desk, carry it through the rooms to the other desk, place it, large push, fall
+    guard, reflex. The mugs alternate between the two desks (pick at A, place at B; the next cycle picks at B and places at A)."""
+    sfx = f"_c{k + 1}"
+    cyc = info.setdefault("cycles", [])
+    cyc.append({})
+    me = cyc[-1]
 
     def ready(_c):
         wait_until(lambda: ses.state.get("ready") and ses.behaviour().get("available"), args.boot_timeout_s, "session up", poll_s=1.0)
         wait_until(lambda: ses.behaviour().get("state") == "LYING", 120.0, "robot lying", poll_s=0.5)
         t = ses.state["truth"]
-        info["start"] = [t["x"], t["y"]]
-        if scene:
-            info["target"] = pick_target(scene, (t["x"], t["y"]), args.target)
-        return f"lying at ({t['x']:.2f}, {t['y']:.2f}), plan {ses.behaviour().get('plan')}, target {info['target']}"
+        me["start"] = [t["x"], t["y"]]
+        return f"lying at ({t['x']:.2f}, {t['y']:.2f}), plan {ses.behaviour().get('plan')}"
+
+    def plan_targets(_c):
+        if not scene:
+            raise StepFailed("no scene.json: no object to pick")
+        wait_until(lambda: ses.state.get("truth"), 30.0, "the first state", poll_s=0.2)
+        here = (ses.state["truth"]["x"], ses.state["truth"]["y"])
+        ids = list(args.targets)
+        src = pick_target(scene, here, ids[k % len(ids)])
+        dst = pick_target(scene, here, ids[(k + 1) % len(ids)])
+        if src is None or dst is None or src["id"] != ids[k % len(ids)]:
+            raise StepFailed(f"targets {ids}: not movable clutter on a fixed support in this scene")
+        spot = place_spot(scene, dst["support"])
+        me.update(pick=src, from_desk=src["support"], to_desk=dst["support"], place_spot=spot)
+        me["pick_stand"] = pick_stand(scene, src)
+        me["place_stand"] = pick_stand(scene, {**dst, "xy": spot}) if spot else None
+        if not me["pick_stand"] or not me["place_stand"]:
+            raise StepFailed(f"no clear standing point for the pick {src['id']} or the place at {dst['support']}")
+        return f"pick {src['id']} from {src['support']} (stand {tuple(round(v, 2) for v in me['pick_stand']['stand'])}), place at {dst['support']} spot {tuple(round(v, 2) for v in spot)}"
 
     def getup(_c):
         return get_up(ses, args.getup_timeout_s)
@@ -237,28 +276,28 @@ def build_steps(ses: Session, args, scene: dict | None, info: dict) -> list[Step
     def walk1(_c):
         return say(ses, "go forward 1 meter", 90.0, "walk by sentence")
 
-    def to_table(_c):
-        t = info.get("target")
-        if t is None:
-            raise StepFailed("the scene has no movable object on a fixed support")
-        here = (ses.state["truth"]["x"], ses.state["truth"]["y"])
-        return walk_path(ses, plan_path(ses, ring_goals(t["xy"], here), "walk to the table"), "walk to the table")
+    def to_pick(_c):
+        return go_stand(ses, me["pick_stand"], me["pick"]["xy"], "walk to the desk")
 
     def pick(_c):
-        r = say(ses, f"pick up the {info['target']['role'] if info.get('target') else obj}", 300.0, "pick")
+        r = say(ses, f"pick up the {args.label}", 300.0, "pick")
         ga = ses.state.get("grasp_assist") or {}
         last = ga.get("last") or {}
         info["assist"] = ga
         return f"{r}; {ASSIST_LABEL}: {last.get('event')} (hand to object {last.get('distance_m', last.get('nearest_m'))} m)"
 
     def carry(_c):
-        t = info.get("target")
-        here = (ses.state["truth"]["x"], ses.state["truth"]["y"])
-        goals = ring_goals(t["xy"], here, radii=(2.0, 2.4, 1.7)) if t else []
-        goals = [g for g in goals if math.hypot(g[0] - here[0], g[1] - here[1]) > 1.0]
-        return walk_path(ses, plan_path(ses, goals, "walk with the object"), "walk with the object")
+        return go_stand(ses, me["place_stand"], me["place_spot"], "walk with the object")
 
     def place(_c):
+        t = ses.state["truth"]
+        dock = me["place_stand"]["dock"]
+        for _ in range(3):                                          # in to the stance by short spoken legs (the guard may stop the last)
+            t = ses.state["truth"]
+            d = math.hypot(dock[0] - t["x"], dock[1] - t["y"])
+            if d < 0.12:
+                break
+            say(ses, f"go forward {min(d, 1.0):.1f} meters", 60.0, "step up to the desk")
         return say(ses, "place it on the front", 120.0, "place")
 
     def push(_c):
@@ -269,7 +308,6 @@ def build_steps(ses: Session, args, scene: dict | None, info: dict) -> list[Step
             t = ses.state["truth"]
             direction, runs = push_direction(scene["rooms"], t["x"], t["y"], t["yaw"]) if scene else ("backward", {})
             out.append(f"auto direction {direction} (free run {runs})")
-        info["push_dir"] = direction
         for sp in ladder:
             ses.mode, ses.hold = "ros", False
             SP.drop_push(args.push_file, direction, sp)
@@ -294,7 +332,7 @@ def build_steps(ses: Session, args, scene: dict | None, info: dict) -> list[Step
         b = wait_until(settled, 90.0, "reflex to SETTLE", poll_s=0.25)
         if b["state"] in ("FAULT", "STOPPED"):
             raise StepFailed(f"ended in {b['state']} ({b.get('faults')})")
-        info["landed_pose"], info["next_plan"] = b.get("pose"), b.get("plan")
+        me["landed_pose"], me["next_plan"] = b.get("pose"), b.get("plan")
         return f"{' -> '.join(seen)}; landed {b.get('pose')}, next plan {b.get('plan')}"
 
     def settle(_c):
@@ -302,28 +340,30 @@ def build_steps(ses: Session, args, scene: dict | None, info: dict) -> list[Step
         b = ses.behaviour()
         return f"{b.get('state')}, pose {b.get('pose')}, plan {b.get('plan')}"
 
-    def getup2(_c):
-        return get_up(ses, args.getup_timeout_s)
-
-    def walk_final(_c):
-        return say(ses, "go forward 1 meter", 90.0, "final walk")
-
+    first = k == 0
     return [
-        Step("ready", "Robot lying on the floor", ready, on_fail="abort"),
-        Step("getup", "Operator: get up", getup, on_fail="abort"),
-        Step("arm", "Operator: arm", arm_step, on_fail="abort"),
-        Step("walk_sentence", 'Say: "go forward 1 meter"', walk1),
-        Step("to_table", "Walking to the table (spoken legs)", to_table),
-        Step("pick", f"Say: \"pick up the {obj}\" ({ASSIST_LABEL})", pick),
-        Step("carry", "Walking with the object", carry),
-        Step("place", 'Say: "place it on the front"', place),
-        Step("push", "SIM-ONLY: large push", push, on_fail="abort"),
-        Step("reflex", "Fall guard -> reflex -> settle", reflex, on_fail="abort"),
-        Step("settle", "Settled on the floor", settle),
-        Step("getup2", "Operator: get up again", getup2, on_fail="abort"),
-        Step("arm2", "Operator: arm", arm_step),
-        Step("walk_final", 'Say: "go forward 1 meter"', walk_final),
+        *([Step("ready", "Robot lying on the floor", ready, on_fail="abort")] if first else []),
+        Step("targets" + sfx, "Choosing the mug and the desks from the scene", plan_targets, on_fail="abort"),
+        Step("getup" + sfx, "Operator: get up", getup, on_fail="abort"),
+        Step("arm" + sfx, "Operator: arm", arm_step, on_fail="abort"),
+        Step("walk_sentence" + sfx, 'Say: "go forward 1 meter"', walk1),
+        Step("to_pick" + sfx, "Walking to the desk with the mug (spoken legs along the planner's route)", to_pick),
+        Step("pick" + sfx, f"Say: \"pick up the {args.label}\" ({ASSIST_LABEL})", pick),
+        Step("carry" + sfx, "Walking with the mug through the rooms", carry),
+        Step("place" + sfx, 'Say: "place it on the front"', place),
+        Step("push" + sfx, "SIM-ONLY: large push", push, on_fail="abort"),
+        Step("reflex" + sfx, "Fall guard -> reflex -> settle", reflex, on_fail="abort"),
+        Step("settle" + sfx, "Settled on the floor", settle),
     ]
+
+
+def build_steps(ses: Session, args, scene: dict | None, info: dict) -> list[Step]:
+    steps = [st for k in range(args.cycles) for st in cycle_steps(ses, args, scene, info, k)]
+    steps.append(Step("getup_end", "Operator: get up", lambda _c: get_up(ses, args.getup_timeout_s), on_fail="abort"))
+    steps.append(Step("arm_end", "Operator: arm", lambda _c: arm(ses)))
+    if args.only:
+        steps = [st for st in steps if st.name.split("_c")[0] in args.only or st.name in args.only]
+    return steps
 
 
 def main() -> int:
@@ -331,7 +371,10 @@ def main() -> int:
     ap.add_argument("--out", help="the e2e.sh run folder ($ARC_DATA_DIR/pipe_runs/NAME): the page address is read from its log.txt, outputs go here")
     ap.add_argument("--url", help="http://host:port/#token=... of the page (default: SIM_UI_READY in --out/log.txt)")
     ap.add_argument("--scene", default=os.environ.get("SCENE"), help="scene folder (its scene.json names the table and the object); default env SCENE")
-    ap.add_argument("--target", help="id of the object to pick (default: one in another room than the start, else the nearest)")
+    ap.add_argument("--targets", nargs="+", default=["obj_019", "obj_020"], help="ids of the mugs, one per cycle (cycle k picks targets[k] and places at the desk of targets[k+1]); default: the scene's two mugs on the r0 and r1 desks")
+    ap.add_argument("--label", default="cup", help="the object word of the sentence (COCO class of the detector)")
+    ap.add_argument("--cycles", type=int, default=2)
+    ap.add_argument("--only", nargs="+", help="debug: run only these steps (names without the _cN suffix), e.g. ready targets getup arm to_pick pick")
     ap.add_argument("--take-dir", help="where the timeline and the status file go (default --out)")
     ap.add_argument("--push-dir", default="auto", choices=("auto",) + SP.DIRECTIONS,
                     help="backward: falls supine (get-up i2w); forward: prone (f3w); auto: the one with the longer free run in the room")
