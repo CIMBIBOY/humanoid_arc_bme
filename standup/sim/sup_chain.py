@@ -91,7 +91,7 @@ def main(out: dict) -> None:
         def rec_status():
             st = (rec_ref["link"].status if "link" in rec_ref else None) or {}
             return [f"{st.get('state', '-')}  {st.get('sub_mode') or ''}".rstrip(), f"guard: {st.get('fall_guard', '-')}   plan: {st.get('plan') or '-'}"]
-        rec = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), status_cb=rec_status, clearance=bench.obstacles)
+        rec = REC.attach(bench.sim, bench.robot, args.record, REC.config_from_args(args), status_cb=rec_status, clearance=bench.obstacles, blockers=SC.view_blockers(bench.man))
         rec.hold_cb = lambda: ((rec_ref["link"].status if "link" in rec_ref else None) or {}).get("state") == "HANDOVER"   # a render stalls rt/lowstate; the hand-over refuses a >20 ms gap
         PROCS["rec"] = rec
 

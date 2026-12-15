@@ -28,6 +28,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 REPO = Path(__file__).resolve().parents[2]
 LOWSTATE_DECIM = 1                                      # physics steps per rt/lowstate (200 Hz)
 FLOOR_FRICTION = 1.0                                    # static = dynamic, combine "min": what the get-up plans were fitted on
@@ -221,12 +223,13 @@ def spawn_lying(bench, xy, yaw: float, rng) -> None:
 def sim_config(ports: Ports, sup_dir: Path, domain: int, deploy_dir: str, deploy_ld: str, overrun_factor: float = 0.0) -> dict:
     """The supervisor's config for a simulated run (JSON is YAML). `domain`: the simulator's private DDS domain (`bench.link.domain`); it names the
     supervisor's host lock (one supervisor per domain, so parallel Isaac instances do not refuse each other) and reaches the child's environment.
+    The fall guard is the robot's own (`fall_guard` of config/behaviour.yaml: spec and detector settings), never a sim copy of it.
     `overrun_factor` > 0: the get-up runner's loop-overrun factor, SIM ONLY on a
     loaded shared PC (layout 2.0: one period > 3 dt or 3 > 2 dt = fault); 0 = the layout as pinned."""
     cfg = {"iface": "lo", "domain": int(domain), "run_dir": str(sup_dir), "control_endpoint": ports.control_endpoint, "sonic_input_endpoint": ports.input_endpoint,
            "sonic": {"deploy_dir": deploy_dir, "zmq_port": ports.sonic, "ld_library_path": deploy_ld, "exclusive_host": False,
                      "extra_args": ["--disable-crc-check", "--zmq-out-port", str(ports.deploy_out)]},
-           "supervisor": {"auto_getup": False}, "fall_guard": {"cfg": {"tilt_step": 15}}}
+           "supervisor": {"auto_getup": False}, "fall_guard": yaml.safe_load((REPO / "config" / "behaviour.yaml").read_text())["fall_guard"]}
     if overrun_factor:
         cfg["getup_layout_overrides"] = {"safety": {"overrun_factor": overrun_factor}}
     return cfg

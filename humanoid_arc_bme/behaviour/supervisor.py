@@ -94,10 +94,11 @@ class SupervisorConfig:
 
 class Supervisor:
     def __init__(self, cfg: SupervisorConfig, link, sonic, gateway, plans: dict, make_guard, make_runner, make_starter,
-                 chain_refusal: str | None = None, clock=time.monotonic, wall=time.time, log=print):
+                 chain_refusal: str | None = None, clock=time.monotonic, wall=time.time, log=print, recorder=None):
         self.cfg, self.link, self.sonic, self.gateway, self.plans = cfg, link, sonic, gateway, plans
         self.make_guard, self.make_runner, self.make_starter = make_guard, make_runner, make_starter
         self.chain_refusal = chain_refusal
+        self.recorder = recorder              # FireRecorder or None: the guard's inputs and features around a fire, written to the run dir
         self.clock, self.wall, self.log = clock, wall, log
         lay = next(iter(plans.values())).layout()           # every registered layout has the same rate and safety posture numbers
         self.dt, self.stale_s, self.lying_tilt_deg = lay.dt, lay.safety.stale_s, lay.safety.lying_tilt_deg
@@ -615,7 +616,17 @@ class Supervisor:
         if self.guard_down:
             self.event(f"fall guard back after {self.guard_streak} failing steps")
         self.guard_streak, self.guard_down = 0, False
+        if self.recorder is not None:
+            self._record_guard_step(t, a, out)
         return out
+
+    def _record_guard_step(self, t: float, args: tuple, out) -> None:
+        """Hand one guard step to the flight recorder; a failing recorder is reported once and never touches the control tick."""
+        q, _dq, quat, gyro, _tau, q_cmd = args
+        try:
+            self.recorder.push(t, q, quat, gyro, q_cmd, self.guard, out)
+        except Exception as e:  # noqa: BLE001
+            self.note_once("fire_record", f"fire recorder failed: {e!r}")
 
     def _tick_runner_watch(self, t: float) -> None:
         r = self.runner
@@ -639,6 +650,8 @@ class Supervisor:
         self.writer = "guard"
         self.t_fire, self.kill_at = t, t + self.cfg.sonic_kill_after_fire_s
         self.counters["fires"] += 1
+        if self.recorder is not None:
+            self.recorder.fired(t, self.guard.reason)
         self.exc_streak = 0                          # the reflex gets its own give-up window
         self._publish(self._cmd(out))
         if out.get("hand_q") is not None:

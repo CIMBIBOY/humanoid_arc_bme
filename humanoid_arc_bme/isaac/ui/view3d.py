@@ -39,13 +39,14 @@ class View3D:
             any(path.startswith(d["root"] + "/") and path.endswith("/panel") for d in self.doors.values())          # noqa: E731
         from pxr import UsdGeom
 
-        shell = stage.GetPrimAtPath(f"{robot_root}/torso_link/visuals/head_link")     # hidden from the sensors (sensors.py), not from the view
-        if shell:
+        shell = stage.GetPrimAtPath(f"{robot_root}/torso_link/visuals/head_link")     # hidden from the sensors with a lidar (sensors.py), not from the view
+        hidden = bool(shell) and UsdGeom.Imageable(shell).GetVisibilityAttr().Get() == UsdGeom.Tokens.invisible      # (no lidar: not hidden, and an instance proxy cannot be edited)
+        if hidden:
             UsdGeom.Imageable(shell).MakeVisible()
         try:
             parts = GEO.extract(stage, ["/World/Scene", robot_root], robot_root=robot_root, dynamic=dynamic)
         finally:
-            if shell:
+            if hidden:
                 UsdGeom.Imageable(shell).MakeInvisible()
         self.bodies = sorted({p["body"] for p in parts if p["body"] is not None})
         self.geometry = GEO.pack(parts, self.bodies)

@@ -33,6 +33,7 @@ ap.add_argument("--overrun-factor", type=float, default=0.0, help="--behaviour, 
 ap.add_argument("--floor-thick", type=float, default=1.0, help="--behaviour: floor slab thickness (m), so a fast fall does not tunnel")
 ap.add_argument("--seed", type=int, default=1, help="--behaviour: the lying start pose's joint jitter")
 ap.add_argument("--sim-push-file", default=None, help="SIM ONLY: a file the showcase driver drops {\"dir\", \"speed\"} into; the push (a root velocity step, isaac/sim_push.py) is applied once and the file deleted")
+ap.add_argument("--trace", action="store_true", help="write run_dir/truth_trace.npz at the end: 50 Hz ground truth of the pelvis and both feet (for a fall analysis next to the supervisor's fire_N.npz)")
 ap.add_argument("--add-obstacles", default="", help="test boxes 'x,y,w,d,h;...' (the same as the render process shows)")
 args, _ = ap.parse_known_args()
 if not args.deploy_dir:
@@ -45,6 +46,29 @@ for _p in filter(None, os.environ.get("HUMANOID_ARC_DDS_PATHS", "").split(os.pat
 from humanoid_arc_bme.isaac.app import make_app  # noqa: E402
 
 app = make_app("sim_physics", lidar=False)
+
+
+class TruthTrace:
+    """--trace: t, pelvis position / quaternion (w x y z) / linear velocity and the world position of both ankle-roll links, every call."""
+    LINKS = ("pelvis", "left_ankle_roll_link", "right_ankle_roll_link")
+
+    def __init__(self, robot):
+        import numpy as np
+        self.np, self.view = np, robot.art._physics_view
+        names = list(robot.art.body_names)
+        self.idx = [names.index(n) for n in self.LINKS]
+        self.rows: list = []
+
+    def sample(self, t: float) -> None:
+        tr = self.np.asarray(self.view.get_link_transforms())[0][self.idx]
+        ve = self.np.asarray(self.view.get_link_velocities())[0][self.idx[0]]
+        self.rows.append((t, *tr[0][:3], tr[0][6], *tr[0][3:6], *ve[:3], *tr[1][:3], *tr[2][:3]))
+
+    def save(self, path: Path) -> None:
+        a = self.np.array(self.rows, float)
+        names = ("t", "pelvis_x", "pelvis_y", "pelvis_z", "pelvis_qw", "pelvis_qx", "pelvis_qy", "pelvis_qz", "pelvis_vx", "pelvis_vy", "pelvis_vz",
+                 "lfoot_x", "lfoot_y", "lfoot_z", "rfoot_x", "rfoot_y", "rfoot_z")
+        self.np.savez_compressed(path, **{n: a[:, i] for i, n in enumerate(names)})
 
 
 def main() -> None:
@@ -74,6 +98,9 @@ def main() -> None:
     server = StatePublisher(bench.robot, args.link_file, supervisor=ports)
     sim, robot, deploy = bench.sim, bench.robot, bench.deploy
     sim.every(0.02, lambda s: server.publish(s.t, deploy))                 # 50 Hz, in the physics callback
+    trace = TruthTrace(robot) if args.trace else None
+    if trace:
+        sim.every(0.02, lambda s: trace.sample(s.t))
     print("SIM_PHYSICS_BOOTING", flush=True)
     sup_dir = Path(run_dir) / "sup"
     if ports:                                                               # the supervisor starts SONIC at the operator's get-up
@@ -137,6 +164,8 @@ def main() -> None:
                                                             if k in ("loop", "unsafe_writes", "counters", "state")}), flush=True)
     prof = sim.prof_snapshot()
     print(f"SIM_PHYSICS_PERF sim_s {sim.t:.0f} slipped_s {sim.slipped_s:.2f} lag_max_s {prof['lag_max']:.3f} lag_gt50ms {prof.get('lag_gt50ms', 0)}", flush=True)
+    if trace:
+        trace.save(Path(run_dir) / "truth_trace.npz")
     print("SIM_PHYSICS_DONE", flush=True)
     server.close()
 
