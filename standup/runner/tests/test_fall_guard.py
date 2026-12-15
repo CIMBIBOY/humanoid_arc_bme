@@ -309,3 +309,48 @@ def test_dex3_fist_is_within_the_joint_ranges():
     assert np.all(f[:7] >= lo_l) and np.all(f[:7] <= hi_l)
     lo_r = np.array([-1.0472, -1.0472, -2.0944, -0.191986, 0.0, -0.191986, 0.0]); hi_r = np.array([1.0472, 0.724312, 0.0, 1.8326, 2.0944, 1.8326, 2.0944])
     assert np.all(f[7:] >= lo_r) and np.all(f[7:] <= hi_r)
+
+
+def _weight_shift_rows(lean_deg, measured_lag_s, t_cal=1.0, t_step=1.2, lift=0.35):
+    """(t, q, dq, quat, gyro, q_cmd) at 50 Hz: quiet stand, then the standing controller COMMANDS the left leg up over 0.3 s while the body
+    shifts its weight over the right foot (lean ramp, rigid); the joints follow the command `measured_lag_s` later."""
+    q_lift = STAND_Q.copy()
+    q_lift[0], q_lift[3], q_lift[4] = -0.3 - lift, 0.62 + 2.0 * lift, -0.36 - lift
+    rows = []
+    for i in range(int((t_cal + t_step) / 0.02)):
+        t_s = max(0.0, i * 0.02 - t_cal)
+        a_cmd, a_meas = min(1.0, t_s / 0.3), min(1.0, max(0.0, t_s - measured_lag_s) / 0.3)
+        rows.append((i * 0.02, STAND_Q + a_meas * (q_lift - STAND_Q), np.zeros(29), quat_lean(lean_deg * a_cmd, 90.0), np.zeros(3),
+                     STAND_Q + a_cmd * (q_lift - STAND_Q)))
+    return rows
+
+
+def _run_cmd(guard, rows, with_cmd):
+    for t, q, dq, quat, gyro, q_cmd in rows:
+        if guard.step(t, q, dq, quat, gyro, None, q_cmd if with_cmd else None) is not None:
+            return t
+    return None
+
+
+def test_a_commanded_step_is_a_step_before_the_joints_have_moved():
+    """Walk start in the Isaac chain (r9): the weight shift moves the capture point over the sole hull 0.1-0.2 s before the swing foot has
+    lifted by the joints, and the guard fired at a tilt of 2 deg on a standing robot. The standing controller's own joint targets say 'step'."""
+    rows = _weight_shift_rows(8.0, 0.3)
+    g = fg.FallGuard()
+    assert _run_cmd(g, rows, with_cmd=False) is not None and g.reason == "capture-point"      # without q_cmd: the old false fire
+    g = fg.FallGuard()
+    assert _run_cmd(g, rows, with_cmd=True) is None and g.stepping and g.state == "armed"
+
+
+def test_a_level_offset_of_the_standing_targets_is_not_a_step():
+    """The targets of the quiet stand are not level to a few mm (measured: 12 mm in the sim): that offset is calibrated away, the capture
+    point test stays on (a rigid topple with the same constant targets still fires)."""
+    q_cmd = STAND_Q.copy()
+    q_cmd[3] += 0.5                                            # left knee target 0.5 rad off: 3.4 cm height difference of the soles
+    g = fg.FallGuard()
+    fired = None
+    for t, q, dq, quat, gyro in synthetic_fall(0.0):
+        if g.step(t, q, dq, quat, gyro, None, q_cmd) is not None:
+            fired = t
+            break
+    assert fired is not None and not g.stepping and g._lift_cmd0 > 0.02

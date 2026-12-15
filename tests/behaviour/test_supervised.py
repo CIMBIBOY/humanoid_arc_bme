@@ -13,6 +13,7 @@ import threading
 import time
 
 import pytest
+import yaml
 
 from fakes import make, to_lying
 from humanoid_arc_bme.behaviour.control import ControlServer
@@ -53,6 +54,8 @@ def test_sim_config_points_the_supervisor_at_the_ports():
     assert cfg["sonic"]["deploy_dir"] == "/d" and cfg["sonic"]["ld_library_path"] == "/ld" and cfg["supervisor"]["auto_getup"] is False
     assert cfg["domain"] == 82 and "getup_layout_overrides" not in cfg
     assert SV.sim_config(p, "/x/sup", 82, "/d", "/ld", 4.0)["getup_layout_overrides"] == {"safety": {"overrun_factor": 4.0}}
+    robot = yaml.safe_load((SV.REPO / "config" / "behaviour.yaml").read_text())
+    assert cfg["fall_guard"] == robot["fall_guard"] and cfg["fall_guard"]["cfg"]["tilt_step"] == 15      # the sim runs the robot's guard settings
     json.dumps(cfg)                                                   # written as JSON (= YAML)
 
 

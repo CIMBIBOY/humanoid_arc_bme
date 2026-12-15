@@ -28,6 +28,7 @@ from pathlib import Path
 
 import yaml
 
+from .fire_record import FireRecorder
 from .standup_core import REPO
 from .client import DEFAULT_ENDPOINT
 
@@ -364,7 +365,8 @@ def run(cfg: dict) -> int:
         logf.flush()
 
     sup = Supervisor(sup_cfg, link, sonic, gateway, plans, guard_factory(spec, plans[P.BACK_PLAN].traj),
-                     runner_factory(run_dir, layout_overrides=cfg.get("getup_layout_overrides")), starter_factory(), log=log)
+                     runner_factory(run_dir, layout_overrides=cfg.get("getup_layout_overrides")), starter_factory(), log=log,
+                     recorder=FireRecorder(run_dir))
     stop_req = {"n": 0}
     install_signals(stop_req)
     (run_dir / "pid").write_text(str(os.getpid()))
@@ -406,6 +408,7 @@ def run(cfg: dict) -> int:
         log(f"loop ended: state {sup.state}, writer {sup.writer}; last words: {last_words(sup, link, dt)}")
         if sup.runner is not None:
             sup.runner.save_log()
+        sup.recorder.flush()                                       # a fire in the last post_s seconds is written as far as it got
         if sonic.alive() and not sup.sonic_may_write():
             sonic.terminate()
             t_end = time.monotonic() + 4.0

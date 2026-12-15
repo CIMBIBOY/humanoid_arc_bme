@@ -21,7 +21,9 @@ Detector (all from base orientation + gyro + joint kinematics, no height / conta
   - capture point xi = com + com_vel / omega (omega = sqrt(g / h)); signed distance of xi to the convex hull of the soles
     (heading frame): fire when it exceeds `xi_margin` (negative = fire before the edge) for `confirm` consecutive ticks;
   - tilt backup: tilt > tilt_hard, or tilt > tilt_soft with a tilt rate along the lean above rate_soft.
-  - stance awareness: while a foot is lifted by the joints (sole height difference along the pelvis z > step_dz) or the feet move
+  - stance awareness: while a foot is lifted by the joints (sole height difference along the pelvis z > step_dz) or COMMANDED to lift (the
+    same difference of the standing controller's last joint targets, q_cmd, more than step_dz above its value at the quiet stand: it leads
+    the measured lift by ~0.1 s, and the weight shift before a swing already moves the capture point to the edge of the sole hull), or the feet move
     apart faster than step_v (a step / scripted step / trip recovery), the capture-point test is off (a one-leg stance is not
     an unavoidable fall); only a tilt above tilt_step can fire then. (Without this the first version induced 13 extra falls in
     the step/trip experiments.)
@@ -49,6 +51,11 @@ def _joint_range():
 
 
 # ----------------------------------------------------------------------------------------------------------- geometry
+def sole_lift(pts_b) -> float:
+    """Height difference of the two soles along the pelvis z axis (m); pts_b: the 8 sole points (left 4, right 4) in the pelvis frame."""
+    return abs(float(pts_b[:4, 2].min() - pts_b[4:, 2].min()))
+
+
 def hull(P):
     P = sorted(map(tuple, np.asarray(P, float)))
     def cross(o, a, b):
@@ -239,6 +246,9 @@ class FallGuard:
         self.next_getup = None
         self.e0 = None
         self._cal = []
+        self._cal_lift = []
+        self._lift_cmd = None                   # sole height difference of the standing controller's joint targets (None: no q_cmd)
+        self._lift_cmd0 = None                  # its value at the quiet stand (the target pose is not level to a few mm): set with e0
         self._ev = np.zeros(2)
         self._e_prev = None
         self._conf = 0
@@ -270,8 +280,9 @@ class FallGuard:
             self.reset()
 
     # ------------------------------------------------------------------------------------------------ estimation
-    def estimate(self, q, quat, gyro):
-        """features of this tick: e (COM - sole centre, heading frame), xi, signed distance, tilt, lean vector."""
+    def estimate(self, q, quat, gyro, q_cmd=None):
+        """features of this tick: e (COM - sole centre, heading frame), xi, signed distance, tilt, lean vector. `q_cmd`: the joint targets the
+        standing controller sent last (None = unknown): a step it COMMANDS counts as a step before the joints have moved."""
         c = self.cfg
         R = quat_to_rot(quat)
         Rh = heading_rot(R)
@@ -283,12 +294,14 @@ class FallGuard:
         # stance: a foot that the JOINTS lift (sole height difference along the pelvis z axis) or move relative to the other foot is a
         # step (a deliberate swing or a recovery step), not a tipping body: a tipping body has stiff legs, both soles keep the same
         # kinematic height and foot separation, whatever the pelvis tilt
-        dz = abs(float(pts_b[:4, 2].min() - pts_b[4:, 2].min()))   # in the PELVIS frame: joint-made lift only, not the roll of a tipping body
+        dz = sole_lift(pts_b)                                       # in the PELVIS frame: joint-made lift only, not the roll of a tipping body
         rel = pts[:4, :2].mean(axis=0) - pts[4:, :2].mean(axis=0)
         if self._rel_prev is not None:
             self._vrel = 0.7 * self._vrel + 0.3 * float(np.linalg.norm(rel - self._rel_prev)) / 0.02
         self._rel_prev = rel
-        moving = dz > c["step_dz"] or self._vrel > c["step_v"]
+        self._lift_cmd = None if q_cmd is None else sole_lift(np.vstack([sole_points(np.asarray(q_cmd, float), s) for s in ("left", "right")]))
+        cmd_step = self._lift_cmd0 is not None and self._lift_cmd is not None and self._lift_cmd - self._lift_cmd0 > c["step_dz"]
+        moving = dz > c["step_dz"] or cmd_step or self._vrel > c["step_v"]
         if moving:
             self._step_hold = int(c["step_hold"] / 0.02)
         elif self._step_hold > 0:
@@ -318,7 +331,7 @@ class FallGuard:
         q = np.asarray(q, float)
         if self.state in ("disarmed",):
             return None
-        R, Rh, pts, ctr, e, tilt, lean, lean_rate = self.estimate(q, quat, gyro)
+        R, Rh, pts, ctr, e, tilt, lean, lean_rate = self.estimate(q, quat, gyro, q_cmd)
         gyro = np.asarray(gyro, float)
         if self.state == "armed":
             return self._armed(t, q, quat, gyro, R, pts, ctr, e, tilt, lean, lean_rate, q_cmd)
@@ -332,10 +345,12 @@ class FallGuard:
             # auto-zero: mean of e over the first quiet ticks (the COM point model of the real robot is off by a few cm)
             if tilt < c["quiet_tilt"] and gn < c["quiet_gyro"] and not self.stepping:
                 self._cal.append(e.copy())
+                self._cal_lift.append(self._lift_cmd)
             else:
-                self._cal = []
+                self._cal, self._cal_lift = [], []
             if len(self._cal) >= c["calib_ticks"]:
                 self.e0 = np.mean(self._cal, axis=0)
+                self._lift_cmd0 = None if None in self._cal_lift else float(np.mean(self._cal_lift))
             else:
                 self.feat = dict(tilt=tilt, calib=len(self._cal))
                 # before the zero is known only the tilt backup is active
