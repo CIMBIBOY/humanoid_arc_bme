@@ -172,10 +172,16 @@ class RateLimiter:
 
 
 class Supervisor:
-    """Arming state machine + deadman + stale/link checks. `on_transition(record: dict)` is called for every change."""
+    """Arming state machine + deadman + stale/link checks. `on_transition(record: dict)` is called for every change.
 
-    def __init__(self, limits: OperatorLimits, on_transition=None, rng=secrets):
+    Time base of the deadman: `now` as the caller passes it, unless `hb_clock` is set. `hb_clock` (a function returning seconds, the WALL clock of
+    a human's hand) then stamps every heartbeat and measures every heartbeat age, rate, gap and inhibit time, whatever `now` the runtime ticks
+    on. A simulator that runs slower than real time sets it: a deadman on simulated seconds would give the operator timeout / real-time-factor
+    of real time. On the robot it stays None (`now` is the wall clock there already)."""
+
+    def __init__(self, limits: OperatorLimits, on_transition=None, rng=secrets, hb_clock=None):
         self.lim = limits
+        self.hb_clock = hb_clock
         self.state = DISARMED
         self.stop_latched = False
         self.reason = "startup"
@@ -220,6 +226,10 @@ class Supervisor:
         return self.state == ARMED
 
     # ---------------------------------------------------------------- heartbeat (the deadman)
+    def _hb_now(self, now: float) -> float:
+        """The heartbeat time base now: `hb_clock()` when set, else the caller's `now`."""
+        return now if self.hb_clock is None else self.hb_clock()
+
     def _inhibit(self, now: float) -> None:
         """Heartbeat lost with deadman_action inhibit: stay armed and standing. Command zero NOW, a released (held=false) heartbeat is needed
         before any motion. Used by check() (every tick) AND heartbeat() (a late heartbeat that arrives between two ticks must not resume motion)."""
@@ -240,6 +250,7 @@ class Supervisor:
         tgt = tuple(target) if validated else self.lim.validate(*target)
         if not isinstance(held, bool):
             raise ValueError("held must be true or false")
+        now = self._hb_now(now)
         if (self.armed and self.deadman_action == "inhibit" and self._hb_last is not None and not self.inhibited
                 and now - self._hb_last > self.lim.deadman_timeout_s):
             self._inhibit(now)                           # review HIGH-1: the gap ended between two ticks, check() never saw it
@@ -287,16 +298,18 @@ class Supervisor:
 
     def heartbeat_rate(self, now: float) -> float:
         """Heartbeats in the last second (0 when the last one is older than the deadman timeout)."""
+        now = self._hb_now(now)
         if self._hb_last is None or now - self._hb_last > self.lim.deadman_timeout_s:
             return 0.0
         return float(sum(1 for t in self._hb_times if now - t <= 1.0))
 
     def heartbeat_max_gap(self, now: float, window_s: float = 10.0) -> float:
         """Largest gap between consecutive heartbeat arrivals (server clock) in the last window_s; 0 without two heartbeats."""
+        now = self._hb_now(now)
         return max((g for t, g in getattr(self, "_hb_gaps", []) if now - t <= window_s), default=0.0)
 
     def heartbeat_age(self, now: float) -> float | None:
-        return None if self._hb_last is None else now - self._hb_last
+        return None if self._hb_last is None else self._hb_now(now) - self._hb_last
 
     # ---------------------------------------------------------------- arming
     def request_arm(self, now: float, controller: str) -> str:
@@ -369,8 +382,8 @@ class Supervisor:
         hb = self.heartbeat_age(now)
         lost = hb is None or not (0.0 <= hb <= self.lim.deadman_timeout_s)   # a heartbeat "from the future" is a clock fault
         if lost and self.deadman_action == "inhibit" and hb is not None and hb >= 0.0:
-            self._inhibit(now)                           # stay armed and standing: zero now, a released heartbeat before any motion
-            if self.inhibit_since is not None and now - self.inhibit_since <= self.inhibit_max_s:
+            self._inhibit(self._hb_now(now))             # stay armed and standing: zero now, a released heartbeat before any motion
+            if self.inhibit_since is not None and self._hb_now(now) - self.inhibit_since <= self.inhibit_max_s:
                 lost = False                             # not a disarm reason (yet); the checks below still run. Past inhibit_max_s: the old disarm
         if lost:
             why = "deadman_timeout"

@@ -217,6 +217,43 @@ def _kth(x: np.ndarray, k: int) -> float:
     return math.inf if x.size < k else float(np.partition(x, k - 1)[k - 1])
 
 
+SCATTER_WINDOW_M = 0.10   # floor scatter is measured on the points this close to the plane (an obstacle or a drop is farther away)
+SCATTER_BIN_M = 0.5       # range bin of the scatter estimate
+SCATTER_MIN_POINTS = 40   # fewer points in a bin: the frame-wide threshold stands
+
+
+def noise_floor(x: np.ndarray, h: np.ndarray, hmin: float, k_sigma: float) -> np.ndarray:
+    """Per-point obstacle height threshold: `hmin`, raised where this frame's own floor scatter at that range needs it.
+
+    A depth camera's height error on the floor grows with range (sim D435: 13 mm at 0.8 m, 26 mm at 2.8 m) while `hmin` is 3 sigma of the
+    plane fit's residual, which is dominated by the near points and cut off at the fit's inlier tolerance. Far floor noise then crosses
+    `hmin` by itself. The scatter is the median absolute deviation (robust: an obstacle in the bin does not widen it) of the points within
+    SCATTER_WINDOW_M of the plane, per SCATTER_BIN_M of range; the threshold there is k_sigma times it, never below `hmin`."""
+    thr = np.full(x.shape, hmin)
+    for lo in np.arange(0.0, float(x.max()) + SCATTER_BIN_M, SCATTER_BIN_M) if x.size else ():
+        m = (x >= lo) & (x < lo + SCATTER_BIN_M)
+        near = m & (np.abs(h) <= SCATTER_WINDOW_M)
+        if int(near.sum()) >= SCATTER_MIN_POINTS:
+            hh = h[near]
+            sigma = 1.4826 * float(np.median(np.abs(hh - np.median(hh))))
+            thr[m] = max(hmin, k_sigma * sigma)
+    return thr
+
+
+def clustered_distance(x: np.ndarray, y: np.ndarray, k: int, cell: float) -> float:
+    """Range of the nearest point that has at least `k` points (itself included) in one `cell` x `cell` square of the ground plane; inf if none.
+    Noise puts isolated points above the floor anywhere in a dense image; a real object puts several into the same square. Two grids, the
+    second shifted by half a cell, so a cluster cut by a cell edge is still counted."""
+    best = math.inf
+    for shift in (0.0, 0.5):
+        key = np.floor(x / cell + shift).astype(np.int64) * 100003 + np.floor(y / cell + shift).astype(np.int64)
+        _, inv, cnt = np.unique(key, return_inverse=True, return_counts=True)
+        ok = cnt[inv] >= k
+        if ok.any():
+            best = min(best, float(x[ok].min()))
+    return best
+
+
 def analyze_corridor(points_aligned: np.ndarray, plane: GroundPlane | None, corridor_half_width: float = 0.35,
                      max_range: float = 3.0, h_min: float | None = None, h_max: float = 1.5, drop_min: float = 0.08,
                      *, min_hits: int = 3, cell: float = 0.1, min_gap: float = 0.3, k_sigma: float = 3.0,
@@ -230,6 +267,8 @@ def analyze_corridor(points_aligned: np.ndarray, plane: GroundPlane | None, corr
     Missing ground: cells (size `cell`) from the first visible ground cell outward with no return of ANY height form
     runs; a run >= min_gap long is a potential drop unless a positive obstacle is nearer (it is occluded by that obstacle, which
     already stops the robot; ground beside it can stay visible, so 'directly behind' is not a usable test).
+    Positive obstacle (2026-12-15, noise): the height threshold per point is `noise_floor` (h_min, raised by the frame's own floor scatter at
+    that range) and a hit needs `min_hits` points inside one `cell` x `cell` square (`clustered_distance`), not three anywhere in the corridor.
     `valid_fraction` (REQUIRED, fraction of valid pixels in the frame, 0..1) must be >= `min_valid_fraction`; the
     caller states it explicitly so a coverage check can never be skipped by omission.
     `max_blind` (default 1.5 m): if the first visible ground in the corridor is farther than this (or no ground is
@@ -264,7 +303,8 @@ def analyze_corridor(points_aligned: np.ndarray, plane: GroundPlane | None, corr
     sel = (np.abs(p[:, 1]) <= corridor_half_width) & (p[:, 0] > 0.0) & (p[:, 0] <= max_range)
     q = p[sel]
     x, h = q[:, 0], plane.height(q)
-    dpos = _kth(x[(h >= hmin) & (h <= h_max)], min_hits)
+    hit = (h >= noise_floor(x, h, hmin, k_sigma)) & (h <= h_max)
+    dpos = clustered_distance(x[hit], q[hit, 1], min_hits, cell)
     dneg_a = _kth(x[h <= -drop], min_hits)
     gx = x[np.abs(h) < hmin]
     first_ground = _kth(gx, min_hits)
