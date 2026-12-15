@@ -1,11 +1,20 @@
 """Waypoint routing and hand ramp (skills/waypoint_follower.py). No Isaac Sim."""
 
+import ast
+from pathlib import Path
 
 import pytest
 
 from humanoid_arc_bme.onboard.skills.waypoint_follower import EDGES, HandRamp, WaypointFollower, route
 
 DT = 0.05
+
+
+def test_waypoint_names_match_the_timer_script():
+    src = (Path(__file__).resolve().parents[2] / "humanoid_arc_bme/skills/scripted_pick_place.py").read_text()
+    wps = next(ast.literal_eval(n.value) for n in ast.parse(src).body
+               if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "WAYPOINTS")
+    assert set(EDGES) == set(wps)
 
 
 @pytest.mark.parametrize("a,b,expect", [

@@ -1,5 +1,5 @@
 # Door skill parameters (onboard/skills/door.py, DoorSkillConfig). Unknown keys are an error.
-# Provenance: "SIM" = measured in Isaac under SONIC (the door script, since removed), "STAND-IN" = chosen in the kinematic stand-in (door_sim.py),
+# Provenance: "SIM" = measured in Isaac under SONIC (door_plan.py), "STAND-IN" = chosen in the kinematic stand-in (door_sim.py),
 # "GUESS" = not measured. Nothing here is validated on the real robot.
 door_skill:
   stage: full                 # full | touch | reach_free_air   (docs/door_robot_protocol.md)
@@ -21,7 +21,7 @@ door_skill:
   lead_rad: 0.15              # SIM
   stretch_rad_s: 0.5          # SIM
   max_lead_rad: 0.5           # SIM (cap: no windup)
-  base_gate: tangent          # STAND-IN (the Isaac door script used the door normal for pull)
+  base_gate: tangent          # STAND-IN (door_plan.py used the door normal for pull)
   arm_lead_rad_pull: 0.0      # SIM
   arm_lead_rad_push: 0.05     # STAND-IN
   stall_window_s: 5.0

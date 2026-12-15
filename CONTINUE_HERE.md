@@ -1,0 +1,6 @@
+
+## OPUS REVIEW 3 (planner) + results
+- pull4 (stretch law + cap 0.5): g1 door 84.5 deg (final 83.7), g0 71.7 deg (final 72.0), no falls, max tilt 14.2 / 17.0 (g2 pending). NOTE: the stretch law's reviewer critique stands (stretch target 0.62 m/s > 0.5 m/s walk cap, heading windup, fixed-normal gate turns back past ~60-69 deg); it worked here anyway.
+- FIXED: post-pull grasp metrics were against the bar's START position (chord 25-79 cm), now against hinge+Rz(theta_end)h0; per-tick pocket offset logged (pull log 'pocket_off_cm'); grasp_ok no longer uses closure (0.89-0.95 for real wraps of a 12 mm bar); grasp_search now includes the FK bias in the solve (fk_bias arg) and guards degenerate frames (approach along the bar, axis_sign 0); bias_check_cm + waist_rad logged to test whether the constant pelvis-frame bias holds at non-zero waist.
+- NEW --law rigid (th_ref = door + lead, gate on the hinge tangent, no integrator). Compare: pull5_r{1,0}_l{0.10,0.20} (plan_h.out) against pull4.
+- Open from the review: hinge pos hard-coded (--hinge-xy), rotation sense assumes Rz(+theta); push door / lever / other handle heights not handled; only right hand; thresholds tuned for 12 mm bar; 3 cm deadband + 0.3 m/s floor chatter.

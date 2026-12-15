@@ -40,7 +40,7 @@ WZ_TURN = 1.0                    # rad/s: smallest in-place yaw command AGILE fo
 K_YAW, WZ_MAX = 2.0, 1.0         # heading controller while walking, rad/s per rad and its cap
 LAG_ON_M = 0.04                  # a walking burst starts when the robot is this far behind the commanded travel
 YAW_ON, YAW_BRAKE_S = 0.06, 0.25  # a turning burst starts above this heading error (rad) and ends when error < yaw rate * YAW_BRAKE_S
-HIP_HEIGHT = 0.72                # AGILE's standing command (idle command: vx = vy = wz = 0, hip height 0.72 m)
+HIP_HEIGHT = 0.72                # AGILE's standing command (humanoid_arc_bme.robots.bases.AGILE_LEGS.idle_command)
 ACTION_SCALE = 0.25              # AgileBasedLowerBodyActionCfg.policy_output_scale in the Isaac Lab task
 
 # Joint order of the policy's observation: the body joints in the order Isaac's articulation lists them (breadth first), which is how

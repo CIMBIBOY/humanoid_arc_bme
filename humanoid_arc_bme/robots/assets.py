@@ -26,7 +26,7 @@ def asset_root() -> Path:
 
 # Unitree G1, 29 DoF with the three-finger hands (NVIDIA's Isaac Sim 5.1 asset).
 G1_29DOF_USD = asset_root() / "G1_29dof" / "g1.usd"
-# Kinematics-only URDF (from IsaacLab's locomanipulation assets; no meshes): onboard IK, limits and the safety layer.
+# Kinematics-only URDF for Pink IK (from IsaacLab's locomanipulation assets; no meshes).
 G1_IK_URDF = Path(__file__).resolve().parent / "g1" / "g1_29dof_with_hand_only_kinematics.urdf"
-# NVIDIA AGILE lower-body locomotion policy (TorchScript): the Isaac stand-in's legs (isaac/standin.py).
+# NVIDIA AGILE lower-body locomotion policy (TorchScript), used by the `agile_legs` base.
 AGILE_LOCOMOTION_POLICY = asset_root() / "policies" / "agile" / "agile_locomotion.pt"
