@@ -171,8 +171,8 @@ DEPTH_TITLE = "costmap (depth camera), robot-centred, heading up"
 
 class PanelSource:
     """Builds the column from a LiveSim. Two halves so that the drawing can run on another thread (the demo video's panel stream, isaac/replay.py):
-    `gather()` reads everything from the LiveSim (in the simulator's main thread: it takes the loop lock for the costmap cells) and returns plain data
-    with COPIES of the images; `render(data, width, height)` only draws (any thread, one at a time: the font is shared). `column()` is both, cached by the
+    `gather()` takes the LiveSim's newest snapshot (by reference, in the simulator's main thread, ~free); `render(data, width, height)` does all the work
+    (any thread, one at a time: the font is shared). `column()` is both, cached by the
     sensor frame number, for the live recorder."""
 
     def __init__(self, live, font_px: int = 17, costmap_cells=None):
@@ -187,9 +187,17 @@ class PanelSource:
         self._cells = costmap_cells
 
     def gather(self) -> dict:
+        """The LiveSim's newest snapshot by reference, nothing computed (the snapshot's dicts are replaced, not edited, at each sensor frame; the image
+        entries are arrays or closures over their own arrays). Cheap: the main thread only takes this."""
         snap = self.live.snap
-        state = snap.get("state") or {}
-        imgs = snap.get("images") or {}
+        return {"state": snap.get("state") or {}, "images": snap.get("images") or {}, "scan": (snap.get("cloud") or {}).get("scan"), "frame": snap.get("frame")}
+
+    _cost_px = 400
+
+    def render(self, data: dict, width: int, height: int) -> np.ndarray:
+        """Everything that costs: the colour-mapped / overlaid camera images, the costmap cells (under the loop lock, as the page's own threads do), the
+        lidar points, the drawing. Any thread, one at a time (the font is shared)."""
+        state, imgs = data["state"], data["images"]
         get = lambda k: (lambda v: v() if callable(v) else v)(imgs.get(k))            # noqa: E731
         nav = getattr(self.live, "nav", None)
         gs = nav.status() if nav is not None else None
@@ -199,19 +207,12 @@ class PanelSource:
             cells = self._cells_old
         self._cells_old = cells
         pose = state.get("pose")
-        scan = (snap.get("cloud") or {}).get("scan")                                   # the page's lidar cloud: world cm [x, y, band, ...]
+        scan = data["scan"]                                                            # the page's lidar cloud: world cm [x, y, band, ...]
         scan = None if not scan else np.asarray(scan, float).reshape(-1, 3) * np.array([0.01, 0.01, 1.0])
-        own = lambda a: None if a is None else np.array(a, copy=True)                  # noqa: E731  (the next sensor frame may reuse the buffer)
-        return {"cells": cells, "pose": pose, "scan": scan, "path": (gs or {}).get("path"), "goal": (gs or {}).get("goal"),
-                "depth": own(get("d435_depth")), "rgb": own(get("d435_sem") if "d435_sem" in imgs else get("d435_rgb")), "lines": state_lines(state, gs)}
-
-    _cost_px = 400
-
-    def render(self, data: dict, width: int, height: int) -> np.ndarray:
-        pose, scan = data["pose"], data["scan"]
-        cm = None if pose is None else costmap_image(self._cost_px, data["cells"], (pose["x"], pose["y"], pose["yaw"]), data["path"], data["goal"], scan=scan)
+        cm = None if pose is None else costmap_image(self._cost_px, cells, (pose["x"], pose["y"], pose["yaw"]), (gs or {}).get("path"), (gs or {}).get("goal"), scan=scan)
         title = LIDAR_TITLE if scan is not None else DEPTH_TITLE
-        return compose_column(width, height, data["lines"], cm, data["depth"], data["rgb"], self.font, costmap_title=title)
+        rgb = get("d435_sem") if "d435_sem" in imgs else get("d435_rgb")
+        return compose_column(width, height, state_lines(state, gs), cm, get("d435_depth"), rgb, self.font, costmap_title=title)
 
     def column(self, width: int, height: int) -> np.ndarray:
         snap = self.live.snap
