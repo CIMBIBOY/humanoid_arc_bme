@@ -274,6 +274,17 @@ def cycle_steps(ses: Session, args, scene: dict | None, info: dict, k: int) -> l
         return arm(ses)
 
     def walk1(_c):
+        """The first spoken walk: turn toward the desk's standing point first (the get-up leaves the robot looking at any wall: the camera-only stage
+        fails closed without floor in view, even for a turn), and walk the demonstration metre only with a free run of 2 m ahead."""
+        sx, sy = me["pick_stand"]["stand"]
+        t = ses.state["truth"]
+        turn, _mv, _d = leg_sentences(t["x"], t["y"], t["yaw"], sx, sy)
+        if turn:
+            say(ses, turn, 60.0, "turn toward the desk")
+        t = ses.state["truth"]
+        run = push_direction(scene["rooms"], t["x"], t["y"], t["yaw"])[1].get("forward", 0.0) if scene else 0.0
+        if run < 2.0:
+            return f"turned toward the desk; {run:.1f} m free ahead: no extra metre"
         return say(ses, "go forward 1 meter", 90.0, "walk by sentence")
 
     def to_pick(_c):
