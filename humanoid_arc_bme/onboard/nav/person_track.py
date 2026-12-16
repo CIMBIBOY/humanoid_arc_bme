@@ -64,14 +64,17 @@ class PersonTrack:
         """Seconds since the person was last really seen (inf = not picked up)."""
         return float("inf") if self.at is None else now - self._seen
 
-    def drive(self, now: float) -> tuple[float, float]:
-        """(vx, wz) towards the followed person; zero unless seen in the last 0.5 s."""
+    def drive(self, now: float, via=None) -> tuple[float, float]:
+        """(vx, wz) towards the followed person; zero unless seen in the last 0.5 s. via = the point to walk to on the way round
+        something (nav/local_route): while walking it is what the robot heads for; once close it faces the person again."""
         if self.age(now) > 0.5:
             self._walk = self._turning = False
             return (0.0, 0.0)
         x, y = self.at
         dist, bearing = float(np.hypot(x, y)), float(np.arctan2(y, x))
         self._walk = dist > (STOP_M if self._walk else START_M)
+        if self._walk and via is not None:
+            bearing = float(np.arctan2(via[1], via[0]))
         self._turning = abs(bearing) > (TURN_OFF if self._turning else TURN_ON)
         wz = float(np.sign(bearing)) * min(WZ_MAX, max(WZ_MIN, abs(bearing))) if self._turning else 0.0
         vx = min(VX_MAX, max(VX_MIN, 0.6 * (dist - STOP_M))) if self._walk and abs(bearing) <= PIVOT_RAD else 0.0

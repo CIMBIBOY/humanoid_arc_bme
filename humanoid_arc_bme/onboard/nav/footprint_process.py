@@ -276,6 +276,10 @@ class ProcessGuardWorker:
         """FootprintGuard.obstacle_points of the current result ([] without a fresh reading)."""
         return [] if self(1) is None else getattr(self, "_odom", [])
 
+    def near_cells(self) -> list:
+        """The obstacle cells [x, y] (body frame) of the current result; [] without a fresh reading."""
+        return [] if self(1) is None else getattr(self, "_body", [])
+
     def turn_sides(self) -> tuple | None:
         """FootprintGuard.turn_sides of the current result, or None without a fresh reading."""
         return None if self(1) is None else getattr(self, "_sides", None)

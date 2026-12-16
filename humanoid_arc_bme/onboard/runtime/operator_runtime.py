@@ -39,6 +39,7 @@ from humanoid_arc_bme.onboard.api.safety import SafetyLayer, clamp_base
 
 from ..g1_layout import WAIST_JOINTS
 from ..nav.hand_follow import ARMS, FIRMNESS, HANG, HandFollow
+from ..nav import local_route
 from ..nav.person_track import PersonTrack
 from ..pipeline.perception.ground import gravity_align
 from ..sensors.hub import roll_pitch
@@ -962,6 +963,7 @@ class OperatorRuntime:
             return False, "no lidar"
         self._follow_off("operator")
         self.person.reset()
+        self._via = None
         self.follow_why, self.follow_mode, self._person_since = "", "person", self.clock()
         self._start_watch()
         self._safe_log("follow", {"mode": "person"})
@@ -985,7 +987,8 @@ class OperatorRuntime:
         if seen == float("inf") and now - self._person_since > 8.0:
             return self._follow_off("nobody in front")
         hb = self.sup.heartbeat_age(now)
-        vx, wz = self.person.drive(now) if hb is not None and 0.0 <= hb <= self.lim.deadman_timeout_s else (0.0, 0.0)
+        via = getattr(self, "_via", None)
+        vx, wz = self.person.drive(now, via) if hb is not None and 0.0 <= hb <= self.lim.deadman_timeout_s else (0.0, 0.0)
         self._guard_person(self.person.at if seen <= 0.5 else None)
         moving = vx != 0.0 or wz != 0.0
         self.sup.set_target((vx, 0.0, wz), "follow")
@@ -996,7 +999,7 @@ class OperatorRuntime:
         self._follow_moving = moving
         if now - self._follow_log >= 0.2:
             self._follow_log = now
-            self._safe_log("follow_person", {"person": self._person, "age": round(min(seen, 99.0), 2), "vx": round(vx, 2), "wz": round(wz, 2)})
+            self._safe_log("follow_person", {"person": self._person, "via": via, "guard": (getattr(self, "obstacle_info", None) or {}).get("reason"), "age": round(min(seen, 99.0), 2), "vx": round(vx, 2), "wz": round(wz, 2)})
 
     def _follow_off(self, why: str) -> None:
         if self.follow_mode == "off":
@@ -1068,10 +1071,21 @@ class OperatorRuntime:
         except Exception:  # noqa: BLE001 - a measurement only
             return None
 
+    def _way_to_person(self):
+        """The point to walk to on the way round what the guard sees, or None (nothing to go round is found: straight). Never raises."""
+        try:
+            cells = self.obstacle.distance.near_cells()
+            if self.follow_mode != "person" or self._person is None or not cells:
+                return None
+            return local_route.steer(cells, self._person)
+        except Exception:  # noqa: BLE001 - without it the robot heads straight at the person, guarded as before
+            return None
+
     def _watch_person(self) -> None:
         """Its OWN thread: lidar work in the control loop made it miss its 0.15 s deadline and disarm the robot (2026-12-16)."""
         while self.follow_mode != "off":
             self._person = self._find_person(self.clock())
+            self._via = self._way_to_person()                       # also here, not in the control loop: it takes milliseconds
             time.sleep(0.15)
         self._person = None
 
