@@ -151,6 +151,7 @@ def check_walk_mode(walk_mode, limits=None, allow_walk_mode_2: bool = False) -> 
 # Steady upper body (operator, 2026-12-14: the planner's own waist and arm motion swayed the robot and the hands touched the body):
 # waist upright, arms in the measured standing pose with the shoulders 8 deg further out. Order: g1_layout.UPPER_BODY_JOINTS. The deploy
 # hands these to the policy as the pose to FOLLOW, not as motor commands: the policy still balances. Untried on the robot.
+SWING_KNEE_UP, SWING_KNEE_DOWN, SWING_MAX_S = 0.5, 0.45, 0.35     # rad, rad, s: a knee this bent and rising = that leg is in the air
 STEADY_BODY = (0.0, 0.0, 0.0,
                -0.037, 0.373, -0.642, 1.071, -0.114, 0.006, 0.063,
                0.023, -0.369, 0.671, 1.164, -0.231, 0.144, -0.126)
@@ -268,6 +269,11 @@ class GrootPlannerController(Controller):
         if not (0.0 <= self.wh_hold_s <= 5.0):
             raise ValueError("walk_hysteresis.hold_s: 0..5 s")
         self._walk_t0 = -math.inf
+        # Walking card switches (operator, 2026-12-16; on by default in the runtime): a stop sent mid-swing made the robot jump.
+        self.no_slow_stop = False    # a request that only slowed below continue_speed keeps walking (never a zero or a guard-limited one)
+        self.finish_swing = False    # a soft stop waits for the swinging leg to come down, at most SWING_MAX_S; never brake_now / disarm
+        self._knees: list = []       # recent (left, right) knee angles from step()
+        self._swing_since, self._urgent, self._last_rel = None, False, 0.0
         self.guard_limited = False                         # set by the runtime each tick: the obstacle stage limited this command
         if self.wh_enabled and not (0.1 <= self.wh_continue <= self.wh_start <= 0.8):
             raise ValueError("walk_hysteresis: 0.1 <= continue_speed <= start_speed <= 0.8 (SONIC SLOW_WALK range)")
@@ -353,12 +359,23 @@ class GrootPlannerController(Controller):
         if self.wh_enabled:                               # hysteresis replaces the dead band: start at start_speed, continue to continue_speed
             was = self._walking
             walking = v >= (self.wh_continue if was else self.wh_start)
+            if self.no_slow_stop and was and not walking and v > self.move_eps and not self.guard_limited and not self._urgent:
+                walking, v = True, self.wh_continue
             if (was and not walking and self.wh_hold_s > 0.0 and v > self.move_eps and not self.guard_limited
                     and self.clock() - self._walk_t0 < self.wh_hold_s):
                 # MINIMUM WALK HOLD (soft cause: the request sagged below continue_speed but is not zero and the obstacle stage did not
                 # limit it): keep walking at continue_speed for wh_hold_s after the start. Zero (STOP, release, brake, arrival, a hard
                 # stop) is never held; neither is anything the guard limited (the stage's own hold decides those).
                 walking, v = True, self.wh_continue
+            if walking:
+                self._last_rel = math.atan2(vy, vx)
+                if self._swing_since is not None and v >= self.wh_continue:
+                    self._swing_since = None
+            elif self.finish_swing and was and not self.guard_limited and not self._urgent and self._hold_for_swing():
+                walking, v = True, self.wh_continue
+                vx, vy = v * math.cos(self._last_rel), v * math.sin(self._last_rel)
+            else:
+                self._swing_since = None
             if walking and not was:
                 self._walk_t0 = self.clock()
             self._walking = walking
@@ -397,6 +414,19 @@ class GrootPlannerController(Controller):
             raise ValueError("walk_mode 2 (SONIC WALK) sends at least 0.8 m/s even for a smaller command: set allow_walk_mode_2 explicitly")
         self.walk_mode = self.default_mode = walk_mode   # the operator's base mode: arm / disarm return to it
         self._auto_mode, self._auto_since = MODE_SLOW_WALK, -math.inf
+
+    def _hold_for_swing(self) -> bool:
+        """Is a leg in the air, so the stop should wait? Starts when a knee is over SWING_KNEE_UP and rising; ends when both knees are back
+        under SWING_KNEE_DOWN, or after SWING_MAX_S. Lock held."""
+        if not self._knees:
+            return False
+        knee, before = max(self._knees[-1]), max(self._knees[0])
+        now = self.clock()
+        if self._swing_since is None:
+            if not (knee > SWING_KNEE_UP and knee > before + 0.01):
+                return False
+            self._swing_since = now
+        return now - self._swing_since < SWING_MAX_S and knee > SWING_KNEE_DOWN
 
     def _mode_for(self, v: float) -> int:
         """The planner mode for speed v: the configured one, or (walk_mode "auto") 1 below 0.8 / 2 from 0.8 m/s with hysteresis
@@ -482,7 +512,11 @@ class GrootPlannerController(Controller):
             if not (self.enabled and self._streaming):
                 return
             self._cmd = (0.0, 0.0, 0.0)
-            self.tx.send(self._planner_msg())
+            self._urgent = True                  # release, STOP, push, hard stop: nothing delays this message
+            try:
+                self.tx.send(self._planner_msg())
+            finally:
+                self._urgent = False
             self._last_send = now
             self.sent += 1
 
@@ -872,6 +906,9 @@ class GrootPlannerController(Controller):
             raise ValueError("groot step: non-finite command or dt")
         with self._lock:
             self._last_state = state
+            joints = {} if state is None else dict(zip(state.joint_names, state.joint_pos))
+            if "left_knee_joint" in joints and "right_knee_joint" in joints:
+                self._knees = (self._knees + [(joints["left_knee_joint"], joints["right_knee_joint"])])[-4:]
             if self.walk_wz_max is not None and (self._walking or math.hypot(cmd[0], cmd[1]) >= self.wh_start - 1e-6):
                 # turning hard while walking made the policy take huge steps and almost fall (operator, 2026-12-14)
                 cmd = (cmd[0], cmd[1], max(-self.walk_wz_max, min(self.walk_wz_max, cmd[2])))

@@ -12,11 +12,12 @@ CELL_M, MIN_POINTS, MAX_WIDTH_M = 0.1, 8, 0.8
 ACQUIRE_X, ACQUIRE_Y = (-0.3, 1.2), (0.15, 1.0)     # y: on the side of the offered hand
 FRONT_X, FRONT_Y = (0.4, 2.5), 0.6                  # "follow person" (side 0): picked up in front of the robot
 GATE_M, LOST_S = 0.5, 1.0
+# VX_MIN / BACK_V: below 0.3 m/s the controller sends IDLE; asked for 0.2 it froze mid-stride ("jumped", 2026-12-16)
 # following: start walking beyond START_M, stop inside STOP_M. Never backwards, never sideways.
-START_M, STOP_M, VX_MIN, VX_MAX = 0.7, 0.5, 0.2, 0.4   # 0.5 m: operator, 2026-12-16
+START_M, STOP_M, VX_MIN, VX_MAX = 0.7, 0.5, 0.31, 0.4   # 0.5 m: operator, 2026-12-16
 TURN_ON, TURN_OFF, WZ_MIN, WZ_MAX = 0.12, 0.06, 0.2, 0.5
 FACE_RAD, KEEP_RAD = 0.15, 0.35                      # turn to face first; step only once within FACE, keep stepping within KEEP (operator)
-BACK_ON_M, BACK_V = 0.4, 0.2                         # the person closer than this: step back (only with room behind), until STOP_M
+BACK_ON_M, BACK_V = 0.4, 0.31                        # the person closer than this: step back (only with room behind), until STOP_M
 RESTART_S = 0.8                                      # after stopping, stand at least this long: stop-go made it bounce on its legs
 FRONT_LOST_S = 8.0                                   # "follow person": how long it stands and looks where the person was last
 

@@ -661,6 +661,10 @@ function showWalk(w) {
   $("wpushrow").hidden = w.push_stop === null || w.push_stop === undefined;
   $("wpush").checked = !!w.push_stop;
   $("wsteady").checked = !!w.steady_arms;
+  $("wnoslow").checked = !!w.no_slow_stop;
+  $("wswing").checked = !!w.finish_swing;
+  $("wforgetrow").hidden = w.forget_people == null;
+  $("wforget").checked = !!w.forget_people;
   $("wdepthrow").hidden = !w.depth;
   $("wdepth").checked = !!(w.depth && w.depth.wanted);
   $("wdepthmsg").textContent = !w.depth || w.depth.state === "on" ? "" :
@@ -675,7 +679,7 @@ async function pollWalk() {
   const r = await api("/api/walk", undefined, 1500); if (r.ok && r.j && !walkEditing) showWalk(r.j);
 }
 async function setWalk(body) {
-  const nav = !("mode" in body || "height" in body || "push_stop" in body || "steady_arms" in body || "depth" in body || Object.keys(body).some((k) => k.startsWith("follow_"))), out = $(nav ? "navmsg" : "wmsg");
+  const nav = !("mode" in body || "height" in body || "push_stop" in body || "steady_arms" in body || "depth" in body || "forget_people" in body || "no_slow_stop" in body || "finish_swing" in body || Object.keys(body).some((k) => k.startsWith("follow_"))), out = $(nav ? "navmsg" : "wmsg");
   const r = await api("/api/walk", body, 3000);
   out.textContent = r.status === 0 ? "no answer" : r.ok ? (nav ? "saved for the next goal" : "mode set") : "refused: " + reason(r);
   if (r.ok && r.j) showWalk(r.j);
@@ -697,6 +701,9 @@ $("wheight").oninput = () => { walkEditing = true; $("wheightval").textContent =
 $("wheight").onchange = () => setWalk({ height: Number($("wheight").value) });
 $("wfloor").onchange = () => setWalk({ walk_floor: $("wfloor").checked });
 $("wpush").onchange = () => setWalk({ push_stop: $("wpush").checked });
+$("wnoslow").onchange = () => setWalk({ no_slow_stop: $("wnoslow").checked });
+$("wswing").onchange = () => setWalk({ finish_swing: $("wswing").checked });
+$("wforget").onchange = () => setWalk({ forget_people: $("wforget").checked });
 $("wdepth").onchange = () => setWalk({ depth: $("wdepth").checked });
 $("wsteady").onchange = () => setWalk({ steady_arms: $("wsteady").checked });
 $("wnormal").onchange = () => setWalk({ normal_walk: $("wnormal").checked });

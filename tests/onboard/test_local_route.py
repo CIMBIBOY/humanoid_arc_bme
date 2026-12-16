@@ -58,3 +58,19 @@ def test_the_run_log_keeps_every_leg_sample(tmp_path):
             pass
     log.close()
     assert len((tmp_path / "legs.jsonl").read_text().splitlines()) == 2
+
+
+def test_forget_people_drops_only_tall_things_no_longer_seen():
+    from humanoid_arc_bme.onboard.nav.footprint_guard import FootprintConfig, FootprintGuard
+
+    now = [0.0]
+    g = FootprintGuard.__new__(FootprintGuard)
+    g.cfg, g.clock, g._last_hit = FootprintConfig(), lambda: now[0], {}
+    mem = np.array([(-0.5, 0.0, 1.2, 0), (-0.5, 0.3, 0.3, 0), (-0.2, 0.0, 1.2, 0)])   # person, box, tall thing very close
+    none = np.zeros(0, dtype=np.int64)
+    g._unexpired(mem, none)
+    now[0] = 3.0
+    assert len(g._unexpired(mem, none)) == 3                                # switch off: remembered as before
+    g.forget_people = True
+    kept = g._unexpired(mem, none)
+    assert [round(float(x), 1) for x in kept[:, 0]] == [-0.5, -0.2] and kept[0, 2] < 0.9

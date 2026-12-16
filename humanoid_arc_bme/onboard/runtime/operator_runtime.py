@@ -144,6 +144,9 @@ class OperatorRuntime:
 
         self.follow, self.follow_mode = HandFollow(), "off"      # grab the forearm and walk (nav/hand_follow.py)
         self._follow_keys, self._follow_moving, self._follow_log, self._follow_steady = False, False, 0.0, None
+        for ctl in getattr(self, "controllers", {}).values():
+            if hasattr(ctl, "finish_swing"):
+                ctl.no_slow_stop = ctl.finish_swing = True          # operator 2026-12-16; page switches
         self.person, self._person = PersonTrack(), None
         self.follow_box, self.follow_why = False, ""             # guard ignores the guide's side (page switch); why follow went off
         self._external: tuple | None = None  # (stamp, (vx, vy, wz)) from ROS cmd_vel
@@ -456,6 +459,8 @@ class OperatorRuntime:
         out["push_stop"] = None if getattr(self, "push_guard", None) is None else bool(self.push_on)     # None = no odometry: no switch
         out["steady_arms"] = getattr(c, "steady_upper_body", None)
         guard = getattr(getattr(self, "obstacle", None), "distance", None)
+        out["no_slow_stop"], out["finish_swing"] = getattr(c, "no_slow_stop", None), getattr(c, "finish_swing", None)
+        out["forget_people"] = getattr(guard, "forget_people", None)                                # None = no such guard: no switch
         out["depth"] = None if getattr(guard, "depth_state", None) is None else {"wanted": guard.depth_wanted, "state": guard.depth_state}
         out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, "why_off": getattr(self, "follow_why", ""),
                          **({} if self.follow is None else {**self.follow.info, "arm": self.follow.arm, 
@@ -539,6 +544,11 @@ class OperatorRuntime:
                 if p.get("follow_rezero"):
                     self.follow.rezero()
                 self._guide_side()
+            for key in ("no_slow_stop", "finish_swing"):
+                if p.get(key) is not None and hasattr(self.controller, key):
+                    setattr(self.controller, key, p[key] is True)
+            if p.get("forget_people") is not None and hasattr(guard, "forget_people"):
+                guard.forget_people = p["forget_people"] is True
             if p.get("depth") is not None and getattr(guard, "depth_state", None) is not None:
                 guard.depth_wanted = p["depth"] is True
                 self._safe_log("depth_camera", {"wanted": guard.depth_wanted})
@@ -1013,8 +1023,8 @@ class OperatorRuntime:
         self.sup.set_target((vx, 0.0, wz), "follow")
         if self._follow_moving and not moving:
             self.sup.ramp.reset()
-            if hasattr(self.controller, "brake_now"):
-                self.controller.brake_now(now)
+            if hasattr(self.controller, "brake_now") and not getattr(self.controller, "finish_swing", False):
+                self.controller.brake_now(now)                      # with "finish the step" the controller ends the walk itself
         self._follow_moving = moving
         if now - self._follow_log >= 0.2:
             self._follow_log = now

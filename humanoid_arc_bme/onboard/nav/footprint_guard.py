@@ -94,6 +94,11 @@ def without_guide(cells: np.ndarray, side: int) -> np.ndarray:
 # (cells this close to them), and the way to them is planned without those cells.
 PERSON_R = 0.45
 
+# "Forget people who have left" (page switch, operator 2026-12-16): a person who had stood behind the robot stayed remembered for 60 s. The
+# head lidar sees anything this TALL from this far out, so one not hit for this long has gone. A tall thing hidden from the lidar (by the
+# robot's own head or arms) is then forgotten too; low things are remembered as before.
+PEOPLE_TOP_M, PEOPLE_MIN_D, PEOPLE_KEEP_S = 0.9, 0.35, 2.0
+
 
 def without_person(cells: np.ndarray, person) -> np.ndarray:
     if person is None or not len(cells):
@@ -219,6 +224,7 @@ class FootprintGuard:
     _solid: dict = {}                      # odom 0.1 m cell -> (first, last) time seen live (route planner)
     _solid_pose: tuple | None = None
     _turned_at: float = -math.inf
+    forget_people = False     # page switch: a tall remembered thing not hit for PEOPLE_KEEP_S has left (see _unexpired)
     person = None             # follow person: (x, y) body frame of the person followed (without_person)
     guide_side = 0            # follow hand: +1 / -1 = a person leads on the left / right (without_guide)
 
@@ -437,7 +443,7 @@ class FootprintGuard:
             mem = mem[~np.isin(_cell_keys(mem[:, :2], res), _cell_keys(add[:, :2], res))] if len(mem) else mem
             mem = np.vstack([mem, add])
         self._mem = mem
-        mem = self._mem = self._unexpired(mem, _cell_keys(odom_now, res))
+        mem = self._mem = self._unexpired(mem, _cell_keys(odom_now, res), (x, y))
         old = mem[~np.isin(_cell_keys(mem[:, :2], res), _cell_keys(odom_now, res))] if len(mem) else mem
         if not len(old):
             return now_cells
@@ -455,7 +461,7 @@ class FootprintGuard:
         self._candidate = {**{k: v for k, v in self._candidate.items() if t - v[1] <= 1.0}, **seen}
         return np.array(ok, bool)
 
-    def _unexpired(self, mem: np.ndarray, hit_now: np.ndarray) -> np.ndarray:
+    def _unexpired(self, mem: np.ndarray, hit_now: np.ndarray, at=(0.0, 0.0)) -> np.ndarray:
         """`mem` without the cells that no sensor has hit for too long. A cell hit in this update starts again from zero."""
         c, t = self.cfg, self.clock()
         keys = _cell_keys(mem[:, :2], c.cell_m).tolist()
@@ -463,6 +469,10 @@ class FootprintGuard:
         last = [t if k in now else self._last_hit.get(k, t) for k in keys]
         keep = np.array([t - s <= (c.memory_low_keep_s if top < c.memory_low_top_m else c.memory_keep_s)
                          for s, top in zip(last, mem[:, 2].tolist())], bool)
+        if self.forget_people and len(mem):
+            gone = ((mem[:, 2] >= PEOPLE_TOP_M) & (np.hypot(mem[:, 0] - at[0], mem[:, 1] - at[1]) >= PEOPLE_MIN_D)
+                    & (t - np.array(last) > PEOPLE_KEEP_S))
+            keep = keep & ~gone
         self._last_hit = {k: s for k, s, ok in zip(keys, last, keep) if ok}
         return mem[keep]
 
@@ -556,6 +566,14 @@ class GuardWorker:
     @guide_side.setter
     def guide_side(self, v):
         self.guard.guide_side = v
+
+    @property
+    def forget_people(self):
+        return self.guard.forget_people
+
+    @forget_people.setter
+    def forget_people(self, v):
+        self.guard.forget_people = v
 
     @property
     def person(self):

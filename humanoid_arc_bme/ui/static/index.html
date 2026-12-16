@@ -182,6 +182,9 @@
       <p id="wmsg" class="msg"></p>
       <label class="check" id="wpushrow" title="Stop and stand when the robot's motion does not match the command: shoved, turned or held. In simulation it also stopped some walks nobody touched."><input type="checkbox" id="wpush"> Stop if pushed or held</label>
       <label class="check" title="Waist upright and arms held out a little, instead of SONIC's own arm and waist motion."><input type="checkbox" id="wsteady"> Hold the arms steady</label>
+      <label class="check" title="Slowing down never becomes a stop: below 0.3 m/s it keeps walking at 0.3 until a real zero is asked or the guard limits it."><input type="checkbox" id="wnoslow"> No stop for slow-downs</label>
+      <label class="check" title="A soft stop (arrival, follow, a slow-down) waits until the swinging leg is down, at most 0.35 s (about 0.1 m further). STOP, key release, disarm, a lost page and the obstacle guard are never delayed."><input type="checkbox" id="wswing"> Finish the step before stopping</label>
+      <label class="check" id="wforgetrow" title="The guard forgets a person-height thing 2 s after it was last seen (else up to 60 s). A tall thing the lidar cannot see for 2 s is forgotten too. Low things are remembered as before."><input type="checkbox" id="wforget"> Forget people who have left</label>
       <label class="check" id="wdepthrow" title="Untick to give the depth camera to other programs while everything else keeps running. The obstacle guard then has the lidar only: low objects closer than about 1 m are NOT seen."><input type="checkbox" id="wdepth"> Depth camera</label>
       <p id="wdepthmsg" class="msg cw"></p>
       <div class="row"><button id="fperson" type="button">Follow person</button><button id="fstop" type="button">Stop following</button></div>

@@ -73,6 +73,6 @@ def test_faces_first_steps_back_only_with_room_and_waits_for_a_lost_person():
     t.reset()
     t.update(0.0, blob(0.42, 0.0, w=0.02), 0)
     t.at = (0.37, 0.0)
-    assert t.drive(0.0)[0] == 0.0 and t.drive(0.0, room_behind=True)[0] == -0.2
+    assert t.drive(0.0)[0] == 0.0 and t.drive(0.0, room_behind=True)[0] == -0.31
     assert t.update(5.0, np.zeros((0, 3)), 0) is not None and t.drive(5.0) == (0.0, 0.0) and not t.lost
     assert t.update(9.0, blob(0.6, 0.0), 0) is None and t.lost

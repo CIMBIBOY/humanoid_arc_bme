@@ -140,6 +140,7 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
                     print(f"depth camera: {depth_state}")
                 guard.guide_side = msg.get("guide", 0)
                 guard.person = msg.get("person")
+                guard.forget_people = msg.get("forget_people", False)
                 if msg["gen"] != seen_gen:
                     seen_gen = msg["gen"]
                     guard.clear_memory()
@@ -182,6 +183,7 @@ class ProcessGuardWorker:
         self.cfg, self.period, self.clock = fcfg, 1.0 / rate_hz, clock
         self.max_input_age_s, self.max_result_age_s = max_input_age_s, max_result_age_s
         self.generation = 0
+        self.forget_people = False                         # page switch (FootprintGuard)
         self.person = None                                 # follow person: who is not an obstacle (FootprintGuard)
         self.guide_side = 0                                # follow hand: which side the leading person is on (FootprintGuard)
         self.depth_wanted, self.depth_state = True, "on" if fcfg.require_depth else None     # page switch (None = lidar-only guard)
@@ -230,7 +232,7 @@ class ProcessGuardWorker:
         view = self._view_args if self.clock() < self._view_until else None
         return {"gen": self.generation, "lidar": lidar, "joints": self.joints_fn(), "attitude": self.attitude_fn(),
                 "pose": self.pose_fn() if self.cfg.memory else None, "frame": self._frame_due(), "view": view,
-                "depth": self.depth_wanted, "guide": self.guide_side, "person": self.person}
+                "depth": self.depth_wanted, "guide": self.guide_side, "person": self.person, "forget_people": self.forget_people}
 
     def _pump(self) -> None:
         """One request, one reply: nothing queues up when the child is slow, the result just ages out."""

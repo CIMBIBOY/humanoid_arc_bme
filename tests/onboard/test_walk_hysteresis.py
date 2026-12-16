@@ -45,3 +45,31 @@ def test_status_reports_the_walk_and_deadman_settings(tmp_path):
     assert cs["walk_mode"] == 1 and cs["min_walk_speed"] == 0.3 and cs["stand_on_disarm"] == "stream" and "lateral" in cs
     assert cs["walk_hysteresis"] == {"enabled": True, "start_speed": 0.3, "continue_speed": 0.1}
     assert sup["deadman_action"] == "disarm" and sup["deadman_timeout_s"] == pytest.approx(0.3)
+
+
+def test_no_slow_stop_and_finish_the_step():
+    from types import SimpleNamespace
+
+    t = [0.0]
+    wh = {"enabled": True, "start_speed": 0.3, "continue_speed": 0.3, "hold_s": 0.0}
+    c = G.GrootPlannerController(G.FakeTransport(), enabled=True, threaded=False, walk_mode=1, clock=lambda: t[0], walk_hysteresis=wh)
+
+    def mode(v, knees=(0.2, 0.2), before=None):
+        c._cmd, c._knees = (v, 0.0, 0.0), [before or knees, knees]
+        return G.decode_message(c._planner_msg())[1]["mode"]
+
+    assert mode(0.35) == 1 and mode(0.2) == 0                                    # off: as before
+    c.no_slow_stop = c.finish_swing = True
+    assert mode(0.35) == 1 and mode(0.2) == 1                                    # a slow-down keeps walking
+    c.guard_limited = True
+    assert mode(0.2, (1.0, 0.2), (0.4, 0.2)) == 0                                # the guard's limit is never raised or delayed
+    c.guard_limited = False
+    assert mode(0.35) == 1 and mode(0.0, (0.8, 0.2), (0.4, 0.2)) == 1            # zero mid-swing: finish the step
+    t[0] = 0.1
+    assert mode(0.0, (0.3, 0.2)) == 0                                            # the leg is down: stop
+    assert mode(0.35) == 1 and mode(0.0, (0.8, 0.2), (0.4, 0.2)) == 1
+    t[0] = 0.6
+    assert mode(0.0, (0.9, 0.2), (0.8, 0.2)) == 0                                # never longer than SWING_MAX_S
+    assert mode(0.35) == 1
+    c._urgent = True                                                             # STOP / release (brake_now): at once
+    assert mode(0.0, (0.8, 0.2), (0.4, 0.2)) == 0
