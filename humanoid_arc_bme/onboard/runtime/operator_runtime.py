@@ -37,7 +37,12 @@ from pathlib import Path
 from humanoid_arc_bme.onboard.api.contract import BaseVelocity
 from humanoid_arc_bme.onboard.api.safety import SafetyLayer, clamp_base
 
+from ..g1_layout import WAIST_JOINTS
 from ..nav.hand_follow import ARMS, FIRMNESS, HandFollow
+from ..nav.person_track import PersonTrack
+from ..pipeline.perception.ground import gravity_align
+from ..sensors.hub import roll_pitch
+from ..sensors.self_model import waist_correct
 from .controllers import Controller
 from .operator import ARMED, ZERO, OperatorLimits, Supervisor, finite_number, tilt_deg_from_quat
 
@@ -131,6 +136,7 @@ class OperatorRuntime:
 
         self.follow, self.follow_mode = HandFollow(), "off"      # grab the forearm and walk (nav/hand_follow.py)
         self._follow_keys, self._follow_moving, self._follow_log, self._follow_steady = False, False, 0.0, None
+        self.person, self._person = PersonTrack(), None
         self.follow_box, self.follow_why = False, ""             # guard ignores the guide's side (page switch); why follow went off
         self._external: tuple | None = None  # (stamp, (vx, vy, wz)) from ROS cmd_vel
         self.state = None
@@ -446,7 +452,7 @@ class OperatorRuntime:
         out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, "why_off": getattr(self, "follow_why", ""),
                          **({} if self.follow is None else {**self.follow.info, "arm": self.follow.arm, 
                                                              "firm": next((k for k, v in FIRMNESS.items() if v == self.follow.hold_rad), "")}),
-                         "box": getattr(self, "follow_box", False)}
+                         "box": getattr(self, "follow_box", False), "person": getattr(self, "_person", None)}
         out["height"] = getattr(c, "mode_height", None)
         out["armed"] = bool(getattr(self.sup, "armed", False))
         out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
@@ -924,6 +930,7 @@ class OperatorRuntime:
             self.follow_why = ""
             if self.follow_mode == "off":
                 self.follow.reset()
+                self.person.reset()
                 self._follow_steady = self.controller.steady_upper_body
                 self.controller.steady_upper_body = self.controller.follow_arms = True
             self.follow_mode = mode
@@ -939,7 +946,7 @@ class OperatorRuntime:
             self.controller.follow_arms = False
             self.controller.follow_ref = None
             self.controller.steady_upper_body = bool(self._follow_steady)
-        self.follow_why = why
+        self.follow_why, self._person = why, None
         self._guide_side()
         self._safe_log("follow", {"mode": "off", "why": why})
 
@@ -950,6 +957,22 @@ class OperatorRuntime:
             return
         on = getattr(self, "follow_mode", "off") != "off" and getattr(self, "follow_box", False)
         guard.guide_side = (1 if self.follow.arm == "left" else -1) if on else 0
+
+    def _find_person(self, now: float):
+        """[x ahead, y left] of the person at the offered hand, from the newest lidar scan; None = not seen. Never raises."""
+        try:
+            guard = getattr(getattr(self, "obstacle", None), "distance", None)
+            frame = guard.lidar.latest()
+            if frame is None or now - frame.stamp > 0.5:
+                return None
+            joints = dict(zip(self.state.joint_names, self.state.joint_pos))
+            height = guard.cfg.pelvis_height_m
+            p = waist_correct(frame.points, [joints[n] for n in WAIST_JOINTS], height)
+            p = gravity_align(p, *roll_pitch(self.state.imu.quat))
+            at = self.person.update(now, p, 1 if self.follow.arm == "left" else -1)
+            return None if at is None else [round(at[0], 2), round(at[1], 2)]
+        except Exception:  # noqa: BLE001 - a measurement only
+            return None
 
     def _follow_tick(self, now: float) -> None:
         """Lock held. The hand's wish becomes the target only while that mode allows motion; the obstacle stage still runs after."""
@@ -982,10 +1005,12 @@ class OperatorRuntime:
                 if hasattr(self.controller, "brake_now"):
                     self.controller.brake_now(now)
             self._follow_moving = moving
+        if now - getattr(self, "_seen_at", 0.0) >= 0.1 and getattr(self, "person", None) is not None:
+            self._seen_at, self._person = now, self._find_person(now)      # also while the hand is still being raised
         if self.follow_mode == "measure" and getattr(self.follow, "prompt", ""):
             if now - getattr(self, "_rec_log", 0.0) >= 0.1:
                 self._rec_log = now
-                self._safe_log("follow_rec", self.follow.sample(q, tau))
+                self._safe_log("follow_rec", {**self.follow.sample(q, tau), "person": self._person})
         if now - self._follow_log >= 0.5:
             self._follow_log = now
             self._safe_log("follow", {"mode": self.follow_mode, "allowed": allowed, **self.follow.info})

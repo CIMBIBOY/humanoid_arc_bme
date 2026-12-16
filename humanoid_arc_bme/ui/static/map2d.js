@@ -69,6 +69,19 @@ export function start(G) {
     }
     drawScan(zf, pose);
     if (mapData && mapData.trail && mapData.trail.length > 1) line3(mapData.trail.map(([x, y]) => [x, y, zf + 0.03]), "#ffffff", 2);
+    if (mapData && mapData.person && pose) {                              // follow hand: where the lidar sees the person
+      const [a, l] = mapData.person, c = Math.cos(pose.yaw), sn = Math.sin(pose.yaw);
+      const x = pose.x + a * c - l * sn, y = pose.y + a * sn + l * c, at = proj(x, y, zf + 1.2), top = proj(x, y, zf + 1.42);
+      line3([[pose.x, pose.y, zf + 0.04], [x, y, zf + 0.04], [x, y, zf + 1.2]], "#35d0ff", 2);
+      if (at && top) {
+        const r = Math.max(9, Math.hypot(top[0] - at[0], top[1] - at[1]));
+        const g = mctx.createRadialGradient(at[0] - r / 3, at[1] - r / 3, r / 8, at[0], at[1], r);
+        g.addColorStop(0, "#d8f6ff"); g.addColorStop(1, "#0a84b8");
+        mctx.fillStyle = g; mctx.beginPath(); mctx.arc(at[0], at[1], r, 0, 2 * Math.PI); mctx.fill();
+        mctx.fillStyle = "#ffffff"; mctx.font = "bold 18px sans-serif"; mctx.textAlign = "center";
+        mctx.fillText(`YOU ${Math.hypot(a, l).toFixed(1)} m`, at[0], at[1] - r - 8); mctx.textAlign = "start";
+      }
+    }
     if (mapData && mapData.goal && mapData.goal.length > 1) line3(mapData.goal.map(([x, y]) => [x, y, zf + 0.05]), "#2fa86b", 3, [8, 6]);
     if (mapGoal && mapHeading !== null) {                                 // which way to face there: an arrow from the goal
       const tip = (r, a) => [mapGoal[0] + r * Math.cos(mapHeading + a), mapGoal[1] + r * Math.sin(mapHeading + a), zf + 0.05];

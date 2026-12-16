@@ -46,3 +46,17 @@ def test_the_side_box_follows_the_switch_and_goes_off_with_follow():
     rt.follow_mode = "off"
     OperatorRuntime._guide_side(rt)
     assert guard.guide_side == 0
+
+
+def test_the_person_is_read_from_the_guards_lidar():
+    import numpy as np
+
+    from humanoid_arc_bme.onboard.g1_layout import WAIST_JOINTS
+    from humanoid_arc_bme.onboard.nav.person_track import PersonTrack
+
+    pts = np.tile([0.5, 0.6, 1.2], (20, 1))
+    guard = SimpleNamespace(lidar=SimpleNamespace(latest=lambda: SimpleNamespace(stamp=1.0, points=pts)), cfg=SimpleNamespace(pelvis_height_m=0.78))
+    rt = SimpleNamespace(obstacle=SimpleNamespace(distance=guard), person=PersonTrack(), follow=SimpleNamespace(arm="left"),
+                         state=SimpleNamespace(joint_names=WAIST_JOINTS, joint_pos=(0.0, 0.0, 0.0), imu=SimpleNamespace(quat=(1.0, 0.0, 0.0, 0.0))))
+    assert OperatorRuntime._find_person(rt, 1.1) == [0.5, 0.6]
+    assert OperatorRuntime._find_person(rt, 9.0) is None          # an old scan

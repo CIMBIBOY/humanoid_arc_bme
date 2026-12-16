@@ -249,7 +249,8 @@ function showFollow(f) {
   if (f.arm) { $("farm").value = f.arm; if (f.firm) $("ffirm").value = f.firm; }
   const what = { ready: "take the hand", tare: "hold it still", lead: "pull to lead" }[f.state] || f.why || "waiting";
   $("fmsg").textContent = f.mode === "off" ? (f.why_off && f.why_off !== "operator" ? "off: " + f.why_off : "") :
-    !f.ready ? (f.why || "waiting") : f.prompt || what;
+    !f.ready ? (f.why || "waiting") : (f.prompt || what) +
+    (f.person ? ` | lidar sees you ${f.person[0]} m ahead, ${f.person[1]} m left` : " | lidar does not see you");
 }
 const holdNow = () => holdBtn || keys.has("g");   // path (curvature): the G key is a second HOLD input, release = stop
 function curvatureCmd() {

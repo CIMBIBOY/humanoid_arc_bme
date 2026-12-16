@@ -96,6 +96,6 @@ def test_a_zero_does_not_survive_an_arm_that_rests_a_little_off():
 def test_the_recording_walks_through_its_steps():
     a = offered()
     a.run(1.0)
-    assert a.f.prompt.startswith("1/10")
+    assert a.f.prompt.startswith("1/8")
     a.run(60.0)
     assert a.f.prompt == "recording done"

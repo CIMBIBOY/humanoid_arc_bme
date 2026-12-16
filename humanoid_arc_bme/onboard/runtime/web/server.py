@@ -220,6 +220,7 @@ class WebApp:
                                    **({"max_points": 0} if (query.get("pts") or ["1"])[0] == "0" else {}))
                 snap["goal"] = getattr(rt.nav, "path_pts", None) if rt.nav is not None else None
                 snap["pose_fixes"] = getattr(getattr(rt, "mapsvc", None), "pose_fixes", 0)
+                snap["person"] = getattr(rt, "_person", None)                       # follow hand: [ahead, left] m, robot frame
                 return self._json(snap)
             if path == "/api/resources":
                 mon = getattr(rt, "resources", None)

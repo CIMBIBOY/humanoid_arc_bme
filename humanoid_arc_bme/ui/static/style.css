@@ -201,3 +201,4 @@ canvas#plotv,canvas#plots{width:100%;height:auto;display:block;margin-bottom:6px
   aside{border-left:0;border-top:1px solid var(--line)}
   #pip{width:180px}#legend,#layers{display:none}
 }
+#fmsg{font-size:19px;font-weight:700;color:inherit}

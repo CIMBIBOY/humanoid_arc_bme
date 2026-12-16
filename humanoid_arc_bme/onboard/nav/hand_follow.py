@@ -19,11 +19,12 @@ _PARTS = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_rol
 JOINTS = tuple(f"{a}_{p}_joint" for a in ARMS for p in _PARTS)          # the order of the arms in UPPER_BODY_JOINTS
 OFFERED = {"left": (-0.45, 0.30, 0.0, 0.7, 0.0, 0.0, 0.0), "right": (-0.45, -0.30, 0.0, 0.7, 0.0, 0.0, 0.0)}
 HANG = {"left": (-0.037, 0.373, -0.642, 1.071, -0.114, 0.006, 0.063), "right": (0.023, -0.369, 0.671, 1.164, -0.231, 0.144, -0.126)}
-# The guided recording of measure mode: (what the person is told to do, seconds). "left" / "right" are the ROBOT's.
-RECORDING = (("do not touch the arm", 6.0), ("take the hand and hold it still", 6.0), ("pull FORWARD and hold", 5.0),
-             ("bring it back, keep holding", 4.0), ("pull to the robot's LEFT and hold", 5.0), ("bring it back, keep holding", 4.0),
-             ("pull to the robot's RIGHT and hold", 5.0), ("bring it back, keep holding", 4.0), ("push BACK toward the robot and hold", 5.0),
-             ("let go and do not touch", 8.0))
+# The guided recording of measure mode: (what the person is told to do, seconds). "left" / "right" are the ROBOT's. The arm pulls were
+# recorded on 2026-12-16; this one is for the lidar finding the person (events follow_rec, "person").
+RECORDING = (("stand beside the offered hand, do not touch", 6.0), ("take the hand and stand still", 6.0),
+             ("step FORWARD as far as your arm lets you", 6.0), ("step back beside the robot", 5.0),
+             ("let go and walk 1.5 m AHEAD of the robot", 8.0), ("walk back and take the hand", 8.0),
+             ("step AWAY to the side as far as your arm lets you", 6.0), ("step back and let go", 6.0))
 MODES = ("off", "measure", "hold", "free")   # measure: never moves; hold: moves only while HOLD is pressed; free: the pull alone
 FIRMNESS = {"soft": 0.10, "normal": 0.15, "firm": 0.25}                 # hold_rad
 
