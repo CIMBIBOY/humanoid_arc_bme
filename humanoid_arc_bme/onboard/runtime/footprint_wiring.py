@@ -89,9 +89,11 @@ def build_footprint_worker(rt, src, cfg: dict, camera=None, clock=time.monotonic
                                "stop other programs. Free it, or set obstacle.footprint.require_depth: false (lidar only: low objects closer "
                                "than about 1 m are then NOT seen).") from exc
         closers.append(worker.close)
+        worker.forget_people = True          # page switch, on by default (operator, 2026-12-16)
         return worker, closers
     guard = FootprintGuard(lidar, depth=depth, joints_fn=joints_fn, attitude_fn=attitude_fn, pose_fn=pose_fn if fcfg.memory else None,
                            cfg=fcfg, clock=clock)
     worker = GuardWorker(guard).start()
     closers.append(worker.close)
+    worker.forget_people = True              # page switch, on by default (operator, 2026-12-16)
     return worker, closers
