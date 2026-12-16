@@ -62,7 +62,7 @@ def test_never_backwards_and_a_high_torque_trips():
     a.run(2.0)
     a.hand = {P: 0.0, R: 0.3, E: 0.7}
     assert a.run(1.5) == (0.0, 0.0)
-    a.tau[P] = 9.0
+    a.tau[P] = 13.0
     a.run(2.0)
     assert a.f.trip and "left_shoulder_pitch" in a.f.trip
 
@@ -72,13 +72,11 @@ def test_a_missing_joint_stands():
     assert a.f.update(a.t, {}, True) == (0.0, 0.0) and not a.f.info["ready"]
 
 
-def test_a_hand_carrying_the_arms_weight_does_not_trip_the_torque_limit():
+def test_ordinary_torque_swings_do_not_trip():
     a = offered()
-    a.tau[P] = -6.1
-    a.f.reset()
-    a.run(12.0)
-    a.tau[P] = 1.0                                    # the person holds the arm up: the motor does less, not more
-    a.run(3.0)
+    for tau in (-7.3, 0.0, -10.6, 4.4):
+        a.tau[P] = tau
+        a.run(3.0)
     assert a.f.trip is None
     a.tau[P] = -13.0
     a.run(2.0)

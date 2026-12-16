@@ -214,7 +214,9 @@ class MapView:
         return out
 
 
-TURNING_RAD_S, TURN_SETTLE_S = 0.2, 0.4
+# Walking sways the heading past 0.2 rad/s all the time: the map (and costmap) updated only 43 % of the walking time. At 0.45 rad/s with
+# 0.2 s settle it is 83 % (run of 2026-12-16); real turns (0.5 rad/s) are still left out. Slight smear is possible; see_through erases it.
+TURNING_RAD_S, TURN_SETTLE_S = 0.45, 0.2
 
 
 POSE_JUMP_M = 0.2            # a larger step between two estimates less than 0.5 s apart: the localiser jumped

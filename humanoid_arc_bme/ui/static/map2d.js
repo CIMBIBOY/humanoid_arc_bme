@@ -228,9 +228,10 @@ export function start(G) {
         pickHeading = false;
         mapHeading = Math.atan2(g[1] - mapGoal[1], g[0] - mapGoal[0]);
         $("goaltxt").textContent = `${mapGoal[0].toFixed(2)}, ${mapGoal[1].toFixed(2)} m, facing ${(mapHeading * 180 / Math.PI).toFixed(0)}° (odom)`;
-        $("goalmsg").textContent = ""; drawMap();
+        $("goalmsg").textContent = "direction set: Send goal (another click places a new goal)"; $("goalmsg").className = "msg"; drawMap();
       } else if (g && Math.hypot(g[0] - cam.C[0], g[1] - cam.C[1]) < 40) {
-        mapHeading = null; $("goalhead").disabled = false;
+        mapHeading = null; pickHeading = true;              // the next click is the direction to face
+        $("goalmsg").textContent = "click again for the direction to face, or just Send goal"; $("goalmsg").className = "msg";
         mapGoal = g; $("goaltxt").textContent = `${g[0].toFixed(2)}, ${g[1].toFixed(2)} m (odom)`; $("goalsend").disabled = false; drawMap();
       }
     }
@@ -244,9 +245,9 @@ export function start(G) {
   $("mapviewtop").onclick = () => { camPitch = 1.55; camYaw = Math.PI; drawMap(); };
   $("ptson").onchange = () => { mapVersion = -1; drawMap(); };
   $("mapclear").onclick = async () => { const r = await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; $("mapmsg").textContent = r.j && r.j.ok ? "map cleared" : "no map to clear"; };
-  $("goalhead").onclick = () => { pickHeading = !!mapGoal; $("goalmsg").className = "msg"; $("goalmsg").textContent = pickHeading ? "click the floor in the direction the robot should face" : ""; };
   $("goalsend").onclick = async () => {
     if (!mapGoal) return;
+    pickHeading = false;
     const r = await api("/api/goto", { goals: [mapGoal], heading: mapHeading }, 15000);    // planning a long route can take a while
     if (r.status === 0) {                                               // no answer: the server may still load it, so cancel
       const dropped = !!((await api("/api/goal/cancel", {})).j || {}).ok;   // STOP and disarm still drop the route
@@ -262,7 +263,7 @@ export function start(G) {
   $("goalcancel").onclick = async () => {
     const r = await api("/api/goal/cancel", {});
     $("goalmsg").textContent = r.j && r.j.ok ? "goal cancelled" : "cancel failed"; $("goalcancel").disabled = true;
-    mapGoal = null; mapHeading = null; pickHeading = false; $("goalhead").disabled = true;
+    mapGoal = null; mapHeading = null; pickHeading = false;
     $("goaltxt").textContent = "none"; $("goalsend").disabled = true; drawMap();
   };
 

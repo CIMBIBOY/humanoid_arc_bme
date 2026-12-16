@@ -46,9 +46,8 @@ class FollowConfig:
     tau_s: float = 0.3            # low-pass
     return_rate: float = 0.15     # rad/s back to the offered pose when free
     held_rate: float = 0.05       # ...while held
-    tau_shoulder: float = 6.0     # Nm above the untouched torque (shoulder, elbow) for trip_s: switch off
-    tau_wrist: float = 2.0
-    tau_abs: float = 18.0         # while raising, before the untouched torque is known
+    tau_shoulder: float = 12.0    # Nm (shoulder, elbow; the motors are rated 25) for trip_s: switch off (operator, 2026-12-16)
+    tau_wrist: float = 3.5        # wrist pitch / yaw are rated 5
     trip_s: float = 1.5
     vx: float = 0.3               # the robot does not step below 0.3 m/s
     wz: float = 0.3
@@ -66,7 +65,7 @@ class HandFollow:
 
     def reset(self) -> None:
         self.ref, self.trip, self.info = None, None, {"ready": False, "state": "settling"}
-        self._arm_ref, self._free, self._rest, self._tau_free = None, None, None, None
+        self._arm_ref, self._free, self._rest = None, None, None
         self.state = "settling"
         self.zero = None
         self._t, self._e, self._d = None, None, None
@@ -173,7 +172,7 @@ class HandFollow:
                 or max(abs(a - b) for a, b in zip(ref, self._quiet[2])) > 0.02):
             self._quiet = (now, list(v), ref)
         elif now - self._quiet[0] >= c.settle_s:
-            self._free, self._rest, self._tau_free = [a - b for a, b in zip(v, ref)], list(v), None if t is None else list(t)
+            self._free, self._rest = [a - b for a, b in zip(v, ref)], list(v)
             self.state = "ready"
         self.info = {"ready": False, "state": "settling", "why": "raising the hand: stand still, do not touch the arms"}
         return (0.0, 0.0)
@@ -184,13 +183,9 @@ class HandFollow:
             return
         over = None
         for i in range(base, base + 7):
-            wrist = i % 7 >= 4
-            x = abs(t[i] - self._tau_free[i]) if self._tau_free is not None else abs(t[i])
-            lim = (c.tau_wrist if wrist else c.tau_shoulder) if self._tau_free is not None else (c.tau_abs / 4 if wrist else c.tau_abs)
-            # only MORE effort than holding itself takes: a hand carrying the arm's weight drops the torque from -6 Nm to 0, which is
-            # help, not force (robot, 2026-12-16: a measure run switched off like that)
-            harder = self._tau_free is None or abs(t[i]) > abs(self._tau_free[i])
-            if x > lim and (harder or x > 2 * lim + abs(self._tau_free[i])):
+            # the torque itself, not a change against an earlier reading: the estimate swings 0..7 Nm untouched (robot, 2026-12-16)
+            x, lim = abs(t[i]), c.tau_wrist if i % 7 >= 4 else c.tau_shoulder
+            if x > lim:
                 over = f"{JOINTS[i]}: {x:.1f} Nm"
         self._over_since = None if over is None else (now if self._over_since is None else self._over_since)
         if self._over_since is not None and now - self._over_since >= c.trip_s:
