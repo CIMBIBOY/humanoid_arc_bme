@@ -18,9 +18,16 @@ def clusters(points: np.ndarray) -> list:
     p = np.asarray(points, float).reshape(-1, 3)
     r = np.hypot(p[:, 0], p[:, 1])
     p = p[(p[:, 2] >= Z[0]) & (p[:, 2] <= Z[1]) & (r >= OWN_M) & (r <= 3.0)]
-    cells: dict = {}
-    for i, key in enumerate(map(tuple, np.floor(p[:, :2] / CELL_M).astype(int).tolist())):
-        cells.setdefault(key, []).append(i)
+    if not len(p):
+        return []
+    # work on the occupied cells, not on the points: a scan has thousands of returns (a Python loop over them held the interpreter)
+    keys, inv, count = np.unique(np.floor(p[:, :2] / CELL_M).astype(np.int64), axis=0, return_inverse=True, return_counts=True)
+    inv = inv.reshape(-1)
+    total, lo, hi = np.zeros((len(keys), 2)), np.full((len(keys), 2), np.inf), np.full((len(keys), 2), -np.inf)
+    np.add.at(total, inv, p[:, :2])
+    np.minimum.at(lo, inv, p[:, :2])
+    np.maximum.at(hi, inv, p[:, :2])
+    cells = {key: i for i, key in enumerate(map(tuple, keys.tolist()))}
     out, seen = [], set()
     for start in cells:
         if start in seen:
@@ -29,14 +36,15 @@ def clusters(points: np.ndarray) -> list:
         seen.add(start)
         while stack:
             cx, cy = stack.pop()
-            group += cells[(cx, cy)]
+            group.append(cells[(cx, cy)])
             for n in ((cx + i, cy + j) for i in (-1, 0, 1) for j in (-1, 0, 1)):
                 if n in cells and n not in seen:
                     seen.add(n)
                     stack.append(n)
-        q = p[group, :2]
-        if len(group) >= MIN_POINTS and float(np.ptp(q, axis=0).max()) <= MAX_WIDTH_M:
-            out.append((float(q[:, 0].mean()), float(q[:, 1].mean()), len(group)))
+        n = int(count[group].sum())
+        if n >= MIN_POINTS and float((hi[group].max(axis=0) - lo[group].min(axis=0)).max()) <= MAX_WIDTH_M:
+            x, y = total[group].sum(axis=0) / n
+            out.append((float(x), float(y), n))
     return out
 
 

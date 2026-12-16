@@ -934,6 +934,10 @@ class OperatorRuntime:
                 self._follow_steady = self.controller.steady_upper_body
                 self.controller.steady_upper_body = self.controller.follow_arms = True
             self.follow_mode = mode
+            t = getattr(self, "_person_thread", None)
+            if t is None or not t.is_alive():
+                self._person_thread = threading.Thread(target=self._watch_person, daemon=True, name="follow-person")
+                self._person_thread.start()
             self._safe_log("follow", {"mode": mode})
             return True, ""
 
@@ -974,6 +978,13 @@ class OperatorRuntime:
         except Exception:  # noqa: BLE001 - a measurement only
             return None
 
+    def _watch_person(self) -> None:
+        """Its OWN thread: lidar work in the control loop made it miss its 0.15 s deadline and disarm the robot (2026-12-16)."""
+        while self.follow_mode != "off":
+            self._person = self._find_person(self.clock())
+            time.sleep(0.15)
+        self._person = None
+
     def _follow_tick(self, now: float) -> None:
         """Lock held. The hand's wish becomes the target only while that mode allows motion; the obstacle stage still runs after."""
         if self.follow_mode == "off":
@@ -1005,8 +1016,6 @@ class OperatorRuntime:
                 if hasattr(self.controller, "brake_now"):
                     self.controller.brake_now(now)
             self._follow_moving = moving
-        if now - getattr(self, "_seen_at", 0.0) >= 0.1 and getattr(self, "person", None) is not None:
-            self._seen_at, self._person = now, self._find_person(now)      # also while the hand is still being raised
         if self.follow_mode == "measure" and getattr(self.follow, "prompt", ""):
             if now - getattr(self, "_rec_log", 0.0) >= 0.1:
                 self._rec_log = now
