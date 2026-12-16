@@ -25,6 +25,7 @@ echo
 echo "lidar OK."
 else echo "SLAM OFF (sonic.yaml ui.slam: false): no lidar, no DLIO, no obstacle guard."; fi
 SERVE=(--limits "${SONIC_LIMITS:-g1_limits_today.yaml}" --bind "${SONIC_BIND:-tailscale}")
+[ "${SONIC_BIND:-}" = local ] && SERVE+=(--lan-plain-http-ack)     # sonic --uilocal (it asked for the robot's password)
 if [ "${G1_FETCH:-0}" = 1 ]; then   # tasks ("bring me the cup"): the task system with the detector, instead of map-and-drive
     [ "${SONIC_GUARD_KIND:-lidar}" = footprint ] || { echo "G1_FETCH needs the depth guard (the camera): not starting."; exit 1; }
     SERVE+=(--autonomy config/autonomy_fetch.yaml)

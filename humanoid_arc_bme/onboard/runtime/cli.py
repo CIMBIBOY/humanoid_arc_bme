@@ -99,6 +99,13 @@ def resolve_bind(args) -> str:
     import ipaddress
 
     want = getattr(args, "bind", None)
+    if want == "local" and not args.lan:                  # the robot's own LAN (Wi-Fi) address only; plain HTTP, see check_lan
+        robot_net = ipaddress.ip_network("192.168.123.0/24")       # the G1's internal wired network: never the UI
+        home = ipaddress.ip_network("192.168.0.0/16")
+        found = [a for a in lan_addresses() if ipaddress.ip_address(a) in home and ipaddress.ip_address(a) not in robot_net]
+        if not found:
+            raise LanRefused("--bind local: no 192.168.x.x address on this host (is the Wi-Fi connected?)")
+        return found[0]
     if args.lan or not want:
         return "0.0.0.0" if args.lan else "127.0.0.1"
     cgnat = ipaddress.ip_network("100.64.0.0/10")
@@ -158,6 +165,8 @@ def check_lan(args) -> None:
         raise LanRefused("--lan serves plain HTTP on 0.0.0.0: anyone on the network path can read the token and drive the "
                          "robot. Use the default 127.0.0.1 with `ssh -L 8080:127.0.0.1:8080 <user>@<jetson>`. If you must, "
                          "add --lan-plain-http-ack (wired robot network only, never Wi-Fi).")
+    if getattr(args, "bind", None) == "local" and not getattr(args, "lan_plain_http_ack", False):
+        raise LanRefused("--bind local serves plain HTTP on the local network (token readable on the path): add --lan-plain-http-ack")
 
 
 def build_operator(args, clock=time.monotonic):
@@ -446,12 +455,12 @@ def serve(args) -> int:
     app.make_server()
     hosts = lan_addresses() if args.lan else [app.host]
     print("humanoid_arc_bme.onboard.runtime operator UI (DISARMED; nothing moves until you arm in the UI)", flush=True)
-    for h in hosts:
-        print(f"  open: http://{h}:{app.port}/#token={token}", flush=True)
     if args.lan:
         print("  WARNING: --lan, plain HTTP on 0.0.0.0: the token can be sniffed; wired robot network only", flush=True)
     elif app.host == "127.0.0.1":
         print(f"  bound to 127.0.0.1 only: from the laptop use  ssh -L {app.port}:127.0.0.1:{app.port} <user>@<robot-ip>", flush=True)
+    elif getattr(args, "bind", None) == "local":
+        print(f"  bound to {app.host} only (local network, PLAIN HTTP: the token can be read on this network)", flush=True)
     else:
         print(f"  bound to {app.host} only (Tailscale, WireGuard-encrypted); the token is still required", flush=True)
     print(f"  limits: {rt.limits_path} (validated_on_robot={rt.safety.limits.validated_on_robot})", flush=True)
@@ -473,6 +482,10 @@ def serve(args) -> int:
         rt.sensors.spinner.start()
     if getattr(rt, "mapsvc", None) is not None:
         rt.mapsvc.start()
+    for h in hosts:                             # last startup lines, so they are what is left on screen (deploy/sonic greps them)
+        print(f"  open: http://{h}:{app.port}/#token={token}", flush=True)
+    print(f"  port: {app.port}", flush=True)
+    print(f"  token: {token}", flush=True)
     from .stall_trace import StallTracer
 
     tracer = StallTracer(lambda: rt.ticks, rt._safe_log).start()      # names what ran when the loop stalls (run log: loop_stall)

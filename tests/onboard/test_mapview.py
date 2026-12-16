@@ -8,6 +8,7 @@ import pytest
 
 from humanoid_arc_bme.onboard.pipeline.interfaces import LocalizerEstimate, Pose, yaw_pose
 from humanoid_arc_bme.onboard.pipeline.perception.lidar import LidarFrame
+from humanoid_arc_bme.onboard.runtime import cli
 from humanoid_arc_bme.onboard.runtime.cli import LanRefused, build_operator, resolve_bind
 from humanoid_arc_bme.onboard.runtime.mapview import MapService, MapView
 from humanoid_arc_bme.onboard.runtime.resources import ResourceMonitor
@@ -132,6 +133,16 @@ def test_bind_defaults_to_loopback_and_accepts_only_tailscale_addresses():
     for bad in ("192.168.1.5", "0.0.0.0", "10.0.0.1", "not-an-ip"):
         with pytest.raises(LanRefused):
             resolve_bind(A(bind=bad))
+
+
+def test_bind_local_is_the_wifi_address_never_the_robot_network(monkeypatch):
+    monkeypatch.setattr(cli, "lan_addresses", lambda: ["192.168.123.164", "100.73.1.2", "192.168.100.182", "172.17.0.1"])
+    assert resolve_bind(A(bind="local")) == "192.168.100.182"
+    monkeypatch.setattr(cli, "lan_addresses", lambda: ["192.168.123.164"])
+    with pytest.raises(LanRefused):
+        resolve_bind(A(bind="local"))
+    with pytest.raises(LanRefused):
+        cli.check_lan(A(bind="local"))          # needs the plain-HTTP acknowledgement
 
 
 # ---------------------------------------------------------------- resources
