@@ -120,11 +120,7 @@ export function start(G) {
   const fmtD = (g) => (g && g.distance !== null && g.distance !== undefined ? g.distance.toFixed(2) + " m" : (scan && scan.stale ? "NO READING" : "clear"));
   function showScanInfo() {
     if (!scan || !scan.scan) { $("scaninfo").textContent = "no lidar scan yet"; return; }
-    const z = scan.zone, ob = G.status && G.status.obstacle;
-    $("scaninfo").textContent = `GUARD  forward ${fmtD(scan.fwd)}  rear ${fmtD(scan.rear)}${ob ? "  stage: " + ob.reason + (ob.cap !== null && ob.cap !== undefined ? " cap " + Number(ob.cap).toFixed(2) + " m/s" : "") : ""}` +
-      `   | scan ${scan.stale ? "STALE " : ""}${Number(scan.age_s).toFixed(2)} s old, ${scan.n_points} pts` +
-      `   | ignored (closer than ${z.min_range} m: own body?) ${scan.ignored_near_count || 0}` +
-      `   | zone x ${z.min_range}-${z.max_range} m, half width ${z.half_width} m, height ${z.z_min}-${z.z_max} m, needs ${z.min_hits} returns`;
+    $("scaninfo").textContent = scan.stale ? "LIDAR GUARD: NO READING" : "";           // the 3D view shows the rest (operator)
   }
   function drawScan(zf, pose) {
     if (!scan || !scan.scan || !$("scanon").checked) return;
@@ -209,12 +205,8 @@ export function start(G) {
         mapData = r.j; mapVoxel = r.j.voxel;
         if (r.j.pts) { mapPts = r.j.pts; mapVersion = r.j.version; }
         const p = r.j.pose;
-        $("mapinfo").textContent = p ? `pose ${p.x.toFixed(2)}, ${p.y.toFixed(2)} m  yaw ${(p.yaw * 180 / Math.PI).toFixed(0)} deg` +
-          `  sigma ${p.sigma_m === null || p.sigma_m === undefined ? "?" : p.sigma_m.toFixed(2)} m  ${p.healthy ? "" : "UNHEALTHY  "}` +
-          `fixes ${r.j.pose_fixes}  voxels ${r.j.voxels}` : "(waiting for the DLIO pose)";
-        const ob = G.status && G.status.obstacle;                                // the stage that slows / stops EVERY drive mode
-        if (ob) $("mapinfo").textContent += `  | obstacle: ${ob.reason}${ob.distance === null || ob.distance === undefined ? "" : " d=" + Number(ob.distance).toFixed(2) + " m"}` +
-          `${ob.scale < 1 ? " SLOWED x" + Number(ob.scale).toFixed(2) : ""}${ob.warning ? "  [" + ob.warning + "]" : ""}`;
+        const ob = G.status && G.status.obstacle;                 // only what is wrong (operator: the 3D view shows the rest)
+        $("mapinfo").textContent = !p ? "(waiting for the DLIO pose)" : [p.healthy ? "" : "POSE UNHEALTHY", ob && ob.warning ? ob.warning : ""].filter(Boolean).join("  |  ");
       }
     }
     mapBusy = false;
