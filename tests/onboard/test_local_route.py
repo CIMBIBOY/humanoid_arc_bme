@@ -74,3 +74,21 @@ def test_forget_people_drops_only_tall_things_no_longer_seen():
     g.forget_people = True
     kept = g._unexpired(mem, none)
     assert [round(float(x), 1) for x in kept[:, 0]] == [-0.5, -0.2] and kept[0, 2] < 0.9
+
+
+def test_stale_marks_leave_the_planner_map_but_the_floor_and_far_things_stay():
+    from humanoid_arc_bme.onboard.runtime.mapview import MapView
+
+    view = MapView(voxel=0.1)
+    cells = {(x, 0, 0): 100.0 for x in range(-10, 60)}          # floor
+    for z in range(1, 10):
+        cells[(10, 0, z)] = 90.0                                # 1 m ahead, unseen for 10 s: gone
+        cells[(10, 5, z)] = 99.5                                # seen just now: stays
+        cells[(50, 0, z)] = 90.0                                # 5 m away: stays
+    cells[(12, -5, 2)] = 90.0                                   # low: stays
+    view._vox = cells
+    view._pose = {"x": 0.0, "y": 0.0, "z": 0.8, "yaw": 0.0, "stamp": 100.0, "healthy": True, "sigma_m": None}
+    cols = lambda: {(int(i), int(j)) for i, j, k in view.arrays()[0] if k >= 2}
+    assert (10, 0) in cols()                                    # off: unchanged
+    view.set_forget_stale(True)
+    assert cols() == {(10, 5), (50, 0), (12, -5)} and (10, 0, 0) in {tuple(int(v) for v in c) for c in view.arrays()[0]}

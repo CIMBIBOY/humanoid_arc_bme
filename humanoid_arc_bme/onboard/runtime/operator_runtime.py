@@ -144,9 +144,6 @@ class OperatorRuntime:
 
         self.follow, self.follow_mode = HandFollow(), "off"      # grab the forearm and walk (nav/hand_follow.py)
         self._follow_keys, self._follow_moving, self._follow_log, self._follow_steady = False, False, 0.0, None
-        for ctl in getattr(self, "controllers", {}).values():
-            if hasattr(ctl, "finish_swing"):
-                ctl.no_slow_stop = ctl.finish_swing = True          # operator 2026-12-16; page switches
         self.person, self._person = PersonTrack(), None
         self.follow_box, self.follow_why = False, ""             # guard ignores the guide's side (page switch); why follow went off
         self._external: tuple | None = None  # (stamp, (vx, vy, wz)) from ROS cmd_vel
@@ -270,6 +267,8 @@ class OperatorRuntime:
                 try:
                     self._built[name] = f() if not isinstance(f, Controller) else f
                     built_from[name] = f
+                    if hasattr(self._built[name], "finish_swing"):    # operator 2026-12-16: on by default; page switches
+                        self._built[name].no_slow_stop = self._built[name].finish_swing = True
                 except Exception as e:  # noqa: BLE001 - e.g. onnxruntime missing: report, keep the old one
                     self._select_error = f"{name}: {type(e).__name__}: {e}"
                     self._log_event("controller_select_failed", {"name": name, "error": self._select_error})
@@ -461,6 +460,8 @@ class OperatorRuntime:
         guard = getattr(getattr(self, "obstacle", None), "distance", None)
         out["no_slow_stop"], out["finish_swing"] = getattr(c, "no_slow_stop", None), getattr(c, "finish_swing", None)
         out["forget_people"] = getattr(guard, "forget_people", None)                                # None = no such guard: no switch
+        out["message_hold"] = getattr(getattr(c, "hold", None), "enabled", None)
+        out["forget_stale"] = getattr(getattr(self, "mapview", None), "forget_stale", None)       # None = no map: no switch
         out["depth"] = None if getattr(guard, "depth_state", None) is None else {"wanted": guard.depth_wanted, "state": guard.depth_state}
         out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, "why_off": getattr(self, "follow_why", ""),
                          **({} if self.follow is None else {**self.follow.info, "arm": self.follow.arm, 
@@ -549,6 +550,13 @@ class OperatorRuntime:
                     setattr(self.controller, key, p[key] is True)
             if p.get("forget_people") is not None and hasattr(guard, "forget_people"):
                 guard.forget_people = p["forget_people"] is True
+            hold = getattr(self.controller, "hold", None)
+            if p.get("message_hold") is not None and hasattr(hold, "enabled"):
+                hold.enabled = p["message_hold"] is True             # planner_hold.py: fewer new walking messages = fewer replans
+                hold.reset()
+            view = getattr(self, "mapview", None)
+            if p.get("forget_stale") is not None and hasattr(view, "set_forget_stale"):
+                view.set_forget_stale(p["forget_stale"] is True)
             if p.get("depth") is not None and getattr(guard, "depth_state", None) is not None:
                 guard.depth_wanted = p["depth"] is True
                 self._safe_log("depth_camera", {"wanted": guard.depth_wanted})
@@ -558,7 +566,7 @@ class OperatorRuntime:
                     Path(self.walk_file).write_text(json.dumps({"speed": out["speed"], "turn": out["turn"]}))
                 except OSError:
                     pass
-            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor", "normal_walk", "push_stop", "steady_arms")},
+            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor", "normal_walk", "push_stop", "steady_arms", "no_slow_stop", "finish_swing", "forget_people", "forget_stale", "message_hold")},
                                             "follow": {k: out["follow"].get(k) for k in ("arm", "firm", "box")}})
             return out
 

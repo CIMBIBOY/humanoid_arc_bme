@@ -387,6 +387,7 @@ def build_operator(args, clock=time.monotonic):
             rt.mapview = RemoteMapView(**kw)
         else:
             rt.mapview = MapView(**kw)
+        rt.mapview.set_forget_stale(True)       # page switch, on by default (operator, 2026-12-16)
         if rt.nav is not None and hasattr(rt.nav, "plan_goal"):
             from .planner2d import connect
             connect(rt.nav, rt.mapview, rt.obstacle, float((rcfg.get("groot") or {}).get("min_walk_speed", 0.3)), clock)

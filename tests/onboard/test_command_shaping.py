@@ -602,3 +602,16 @@ def test_small_cross_track_steers_while_walking_and_never_turns_in_place_sim_p1(
         out = _walk_then_offset({}, y)
         assert out.base[0] > 0.0, y                              # keeps walking (cap line_ct_max_rad 0.25 < turn_first 0.35)
         assert out.base[2] < 0.0, y                              # and steers back toward the line (robot is left of it)
+
+
+def test_the_runtime_turns_both_stop_switches_on_for_the_controller_it_builds(tmp_path):
+    rt = _rt(tmp_path, {"d": None})[0]
+    w = rt.walk_settings()
+    assert w["no_slow_stop"] is True and w["finish_swing"] is True
+
+
+def test_the_calmer_commands_switch_turns_the_message_hold_on_and_off(tmp_path):
+    rt = _rt(tmp_path, {"d": None})[0]
+    assert rt.walk_settings()["message_hold"] is False
+    rt.set_walk_settings({"message_hold": True})
+    assert rt.walk_settings()["message_hold"] is True and rt.controller.hold.enabled is True

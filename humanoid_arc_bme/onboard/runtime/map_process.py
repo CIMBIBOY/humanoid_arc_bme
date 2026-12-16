@@ -109,6 +109,12 @@ class RemoteMapView:
     def clear(self) -> None:
         self._ask("clear")
 
+    forget_stale = False
+
+    def set_forget_stale(self, on: bool) -> None:
+        self.forget_stale = bool(on)
+        self._send("set_forget_stale", None, (self.forget_stale,), {})
+
     # readers
     def arrays(self) -> tuple:
         return self._ask("arrays")

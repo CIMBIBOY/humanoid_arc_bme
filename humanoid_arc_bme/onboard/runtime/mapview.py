@@ -24,6 +24,7 @@ CONFIRM_WITHIN_S = 1.0       # confirm_scans: the second hit must come within th
 LIDAR_HEIGHT_M = 1.24        # where the rays start, above the floor (config/sensor_mounts.yaml)
 ERASE_BIN_DEG, ERASE_MARGIN_M, ERASE_RANGE_M = 1.5, 0.2, 8.0   # a cell is erased when all returns in its direction pass this far beyond it
 ERASE_QUIET_S = 0.6          # ... and it was not hit for this long
+STALE_S, STALE_RADIUS_M, STALE_TOP_M = 2.0, 3.0, 0.4   # forget_stale: unseen this long, this near the robot, at least this tall
 ERASE_FLOOR_S = 3.0          # the floor under a cell is seen and the cell was not hit for this long: nothing stands there any more
 MAX_SCAN_AGE_POSE_S = 0.3   # a scan is only merged when the pose is this close in time (both stamped on arrival)
 
@@ -78,6 +79,7 @@ class MapView:
         self.erase_scans = int(erase_scans)                 # this many scans in a row must see through a cell to erase it
         self._pending: dict[tuple[int, int, int], float] = {}
         self.erased = 0
+        self.forget_stale = False      # page switch (operator, 2026-12-16): see drop_stale
         self._doubt: dict[tuple[int, int, int], int] = {}   # scans in a row that passed through the cell (sparse lidar)
         self._lock = threading.Lock()
         self._vox: dict[tuple[int, int, int], float] = {}   # voxel index -> stamp last seen
@@ -181,7 +183,34 @@ class MapView:
         with self._lock:
             keys, stamps = list(self._vox.keys()), list(self._vox.values())
             pose = dict(self._pose) if self._pose else None
-        return np.array(keys, dtype=np.int32).reshape(-1, 3), np.array(stamps, dtype=np.float64), pose
+        idx, stamps = np.array(keys, dtype=np.int32).reshape(-1, 3), np.array(stamps, dtype=np.float64)
+        if self.forget_stale and pose is not None and len(idx):
+            keep = self.drop_stale(idx, stamps, (pose["x"], pose["y"]))
+            idx, stamps = idx[keep], stamps[keep]
+        return idx, stamps, pose
+
+    def set_forget_stale(self, on: bool) -> None:
+        self.forget_stale = bool(on)
+
+    def drop_stale(self, idx: np.ndarray, stamps: np.ndarray, xy) -> np.ndarray:
+        """Which cells stay for the route planner and the costmap. A floor column near the robot that reaches STALE_TOP_M and had no
+        hit for STALE_S is gone (someone who walked off, a stray return). "Now" is the newest hit, so a silent lidar forgets nothing.
+        The floor itself stays. The obstacle guard has its own memory and is not touched."""
+        from .planner2d import floor_height
+
+        z = (idx[:, 2] + 0.5) * self.voxel
+        near = np.hypot((idx[:, 0] + 0.5) * self.voxel - xy[0], (idx[:, 1] + 0.5) * self.voxel - xy[1]) <= STALE_RADIUS_M
+        if not near.any():
+            return np.ones(len(idx), dtype=bool)
+        above = z - floor_height(z, near, self.voxel) >= 0.15
+        _, col = np.unique(idx[:, :2], axis=0, return_inverse=True)
+        col = col.ravel()
+        newest, top = np.full(col.max() + 1, -np.inf), np.full(col.max() + 1, -np.inf)
+        np.maximum.at(newest, col[above], stamps[above])
+        np.maximum.at(top, col[above], z[above])
+        floor = floor_height(z, near, self.voxel)
+        gone = (top - floor >= STALE_TOP_M) & (stamps.max() - newest > STALE_S)
+        return ~(above & near & gone[col])
 
     def clear(self) -> None:
         with self._lock:
