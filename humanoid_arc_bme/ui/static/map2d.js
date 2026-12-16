@@ -241,10 +241,10 @@ export function start(G) {
         pickHeading = false;
         mapHeading = Math.atan2(g[1] - mapGoal[1], g[0] - mapGoal[0]);
         $("goaltxt").textContent = `${mapGoal[0].toFixed(2)}, ${mapGoal[1].toFixed(2)} m, facing ${(mapHeading * 180 / Math.PI).toFixed(0)}° (odom)`;
-        $("goalmsg").textContent = "direction set: Send goal (another click places a new goal)"; $("goalmsg").className = "msg"; drawMap();
+        $("goalmsg").textContent = "direction set"; $("goalmsg").className = "msg"; drawMap();
       } else if (g && Math.hypot(g[0] - cam.C[0], g[1] - cam.C[1]) < 40) {
         mapHeading = null; pickHeading = true;              // the next click is the direction to face
-        $("goalmsg").textContent = "click again for the direction to face, or just Send goal"; $("goalmsg").className = "msg";
+        $("goalmsg").textContent = ""; $("goalmsg").className = "msg";
         mapGoal = g; $("goaltxt").textContent = `${g[0].toFixed(2)}, ${g[1].toFixed(2)} m (odom)`; $("goalsend").disabled = false; drawMap();
       }
     }
@@ -269,7 +269,7 @@ export function start(G) {
       return;
     }
     const ok = r.j && r.j.ok;
-    $("goalmsg").textContent = ok ? "goal loaded: ARM; in Waypoints mode it then runs on its own (STOP, Space or Esc stop it)" : "refused: " + ((r.j && (r.j.reason || r.j.error)) || "no answer");
+    $("goalmsg").textContent = ok ? "goal loaded" : "refused: " + ((r.j && (r.j.reason || r.j.error)) || "no answer");
     $("goalmsg").className = "msg " + (ok ? "stopok" : "stopfail");
     if (ok) { $("goalcancel").disabled = false; G.setDriveMode("waypoints"); }
   };

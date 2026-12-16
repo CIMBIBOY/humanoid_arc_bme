@@ -158,17 +158,13 @@
       <div id="pane-curvature" class="dpane" hidden>
         <label>speed v (m/s) <input id="cv" type="range" min="-100" max="100" value="0"> <span id="cvval">0</span></label>
         <label>curvature kappa (1/m, left +) <input id="ck" type="range" min="-200" max="200" value="0"> <span id="ckval">0</span></label>
-        <p class="hint">vx = v, wz = v * kappa. If the yaw rate would exceed the envelope, the speed drops and the curvature is kept.
-          The sliders only shape the path: the robot moves only while HOLD TO RUN (or the G key) is pressed.</p>
       </div>
       <div id="pane-waypoints" class="dpane" hidden>
         <p id="navinfo" class="hint"></p>
         <textarea id="wps" rows="5" placeholder="x y per line, metres, relative to the robot when the path starts (x forward, y left)"></textarea>
         <button class="btn small gap-top" id="wpsend">Send waypoints</button>
-        <p class="hint">No hold-to-run in this mode: the robot follows the path or the goal until it ends. STOP, Space or Esc stop it.</p>
       </div>
       <div id="pane-ros" class="dpane" hidden>
-        <p class="hint">Uses the latest /cmd_vel from the ROS 2 wrapper (zero if older than 0.5 s) and runs the tasks of the Tell tab. The heartbeat from this page is still the deadman.</p>
       </div>
     </div>
 
@@ -177,7 +173,6 @@
       <div class="row"><span class="hint">SONIC mode</span><select id="wmode" class="grow"></select></div>
       <p id="wwarn" class="msg cw"></p>
       <label id="wheightrow" hidden>posture height <input id="wheight" type="range" min="0.2" max="0.8" step="0.05"> <span id="wheightval">-</span></label>
-      <p class="hint">Joystick driving only. Choose it after ARM: arm, disarm, STOP or leaving this tab go back to slow walk. Anything else needs a typed confirmation; only slow walk has been run on this robot.</p>
       <p id="wnow" class="hint"></p>
       <p id="wmsg" class="msg"></p>
       <label class="check" id="wpushrow" title="Stop and stand when the robot's motion does not match the command: shoved, turned or held. In simulation it also stopped some walks nobody touched."><input type="checkbox" id="wpush"> Stop if pushed or held</label>
@@ -194,11 +189,6 @@
       <div class="row"><span class="hint">Offered hand</span><select id="farm" class="grow"><option value="left">left</option><option value="right">right</option></select>
         <span class="hint">holds</span><select id="ffirm" class="grow"><option value="soft">softly</option><option value="normal">normally</option><option value="firm">firmly</option></select></div>
       <p id="fmsg" class="msg"></p>
-      <p class="hint"><b>Follow person:</b> arm, stand 1-2 m in front of the robot, press it. It turns and walks after you (never backwards) until Stop following, STOP or a drive key; if it loses you it stands. The obstacle guard stays on. <b>Measure</b> only records the arm: it does not walk; stand on the robot's side of the offered hand and do what the line above says.</p>
-      <p class="hint"><b>Hold to run.</b> The robot moves only while you press the pad or hold a drive key
-        (W/S forward-back, Q/E turn, A/D sideways). <b>R</b>, Space or Esc = STOP. Releasing commands zero (the robot stands, still armed). After ARM,
-        release every input once before the first move (a key held across arming is ignored).
-        Leaving this tab or losing the link stops the heartbeat: the robot disarms after the deadman timeout.</p>
     </div>
 
     <div class="card" data-cap="safety_gate">
@@ -282,8 +272,6 @@
   <div class="pane" id="p-map">
     <div class="card">
       <h3>Click to go</h3>
-      <p class="hint">Click the map to place a goal, then <b>Send goal</b> (bar above the map). The robot needs ARM; then it follows the route on its own
-        (the drive mode switches to Waypoints). STOP, Space or Esc stop it. Orbit with the mouse; colour = height above the floor's base.</p>
       <div id="navspeedrow">
         <div class="row"><span class="slabel">Speed</span><input id="wspeed" type="range" step="0.01" class="grow"><span id="wspeedval" class="num sval">-</span></div>
         <div class="row"><span class="slabel">Turn rate</span><input id="wturn" type="range" step="0.05" class="grow"><span id="wturnval" class="num sval">-</span></div>
