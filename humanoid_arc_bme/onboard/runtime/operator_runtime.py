@@ -427,6 +427,7 @@ class OperatorRuntime:
         out["turn_max"] = max(out["turn_min"], min(out["turn_max"], self.lim.wz_max))
         c = self.controller
         out["mode"] = getattr(c, "walk_mode", None)
+        out["normal_walk"] = bool(getattr(c, "nav_normal_walk", False))
         out["height"] = getattr(c, "mode_height", None)
         out["armed"] = bool(getattr(self.sup, "armed", False))
         out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
@@ -479,8 +480,10 @@ class OperatorRuntime:
             path_follow.set_goal_turn(keep_turn if turn is None else turn, self.lim.wz_max)
             if p.get("walk_floor") is not None:
                 path_follow.set_walk_floor(p["walk_floor"] is True)
+            if p.get("normal_walk") is not None and hasattr(self.controller, "nav_normal_walk"):
+                self.controller.nav_normal_walk = p["normal_walk"] is True
             out = self.walk_settings()
-            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor")}})
+            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor", "normal_walk")}})
             return out
 
     def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
@@ -819,6 +822,8 @@ class OperatorRuntime:
                 cmd = self._obstacle_stage(now, cmd, permit)  # tightening only; a stop is an explicit zero step (streaming continues)
             cmd = self._push_stop(now, cmd, permit)
             self.last_cmd = cmd
+            if hasattr(self.controller, "nav_normal_walk"):
+                self.controller.driving_nav = self.mode == "waypoints"
             info = self.controller.step(now, self.dt, self.state, cmd)
             navlog = getattr(self, "navlog", None)
             if navlog is not None:

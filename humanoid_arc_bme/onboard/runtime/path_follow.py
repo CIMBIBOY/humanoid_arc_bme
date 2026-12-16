@@ -92,6 +92,7 @@ REPLAN_PERIOD_S = 0.25
 PARTIAL_GAIN_M = 0.3        # a new goal's part route must end at least this much nearer to the goal than the robot is
 MAP_BLOCKED_BEFORE_REPLAN_S = 1.0
 PIVOT_OVER = 3.0                  # walk_wz_max: a wanted turn rate this many times the walking limit is turned in place
+PIVOT_AFTER_S = 0.5               # ...only when wanted that long without a break: a single tick stopped the walk every 1.5 s (2026-12-16)
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
 AWAY_REPLANS = 3          # this many part routes in a row that lead away from the goal: stand and say so, do not turn round after each one (2026-12-15)
 TRAVEL_FACTOR, TRAVEL_EXTRA_M = 3.0, 10.0   # a goal is dropped after walking this much more than its straight distance (exploring in circles)
@@ -472,17 +473,29 @@ class NavSessionAdapter:
             if limit:
                 # A bend too tight to walk at this turn rate is turned IN PLACE (then walked), instead of walking a wide arc off the
                 # route; back to walking once the wanted rate is within the limit again.
-                if abs(wz) > PIVOT_OVER * limit and vx > 0.05:
-                    self._pivot = True
-                elif abs(wz) <= limit:
-                    self._pivot = False
+                pivot = self._pivot_wanted(now, vx, wz, limit)
                 if vx > 0.05:
-                    if getattr(self, "_pivot", False):
+                    if pivot:
                         vx = 0.0
                     else:                                         # the controller limits it too; steer-ahead must use what is sent
                         wz = max(-limit, min(limit, wz))
             self._sent.append((now, vx, wz))
         return (vx, vy, wz)
+
+    def _pivot_wanted(self, now: float, vx: float, wz: float, limit: float) -> bool:
+        """Stop and turn in place? Yes once the wanted turn rate stayed above PIVOT_OVER * limit for PIVOT_AFTER_S; no again when
+        it is within the limit."""
+        if abs(wz) > PIVOT_OVER * limit and vx > 0.05:
+            since = getattr(self, "_pivot_since", None)
+            since = self._pivot_since = now if since is None or now - getattr(self, "_pivot_seen", now) > 0.2 else since
+            self._pivot_seen = now
+            if now - since >= PIVOT_AFTER_S:
+                self._pivot = True
+        else:
+            self._pivot_since = None
+            if abs(wz) <= limit:
+                self._pivot = False
+        return getattr(self, "_pivot", False)
 
     @property
     def require_external_pose(self) -> bool:

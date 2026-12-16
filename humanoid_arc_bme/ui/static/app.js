@@ -634,6 +634,7 @@ function showWalk(w) {
     $(id).min = lo; $(id).max = hi; $(id).value = v; $(id + "val").textContent = `${Number(v).toFixed(2)} ${unit} (max ${Number(hi).toFixed(2)})`;
   }
   $("wfloor").checked = w.walk_floor;
+  $("wnormal").checked = !!w.normal_walk;
   sel.disabled = !w.armed;
   sel.title = w.armed ? "" : "arm first: arming goes back to slow walk";
   const s = w.sending;
@@ -665,6 +666,7 @@ $("wmode").onchange = async () => {
 $("wheight").oninput = () => { walkEditing = true; $("wheightval").textContent = Number($("wheight").value).toFixed(2) + " m"; };
 $("wheight").onchange = () => setWalk({ height: Number($("wheight").value) });
 $("wfloor").onchange = () => setWalk({ walk_floor: $("wfloor").checked });
+$("wnormal").onchange = () => setWalk({ normal_walk: $("wnormal").checked });
 
 // =================================================================== cameras: See tab and the picture-in-picture
 const SIM_PIP = [["d435_rgb", "D435 colour · looks 48° down"], ["head_rgb", "Head camera colour"], ["d435_depth", "D435 depth"], ["d435_sem", "D435 detections"]];

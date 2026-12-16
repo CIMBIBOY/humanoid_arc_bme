@@ -42,7 +42,7 @@ groot:                        # serve --groot: the GR00T / SONIC planner control
                               # and was not limited by the obstacle guard) keeps walking at continue_speed. Zero is never held. 0 = off.
   walk_wz_max: 0.15           # rad/s: turn rate while WALKING (turning in place keeps the page / limits value). 2026-12-14 operator:
                               # walking and turning together made huge steps and a near fall (0.25 still swayed)
-  steady_upper_body: true     # waist upright + arms held 8 deg out, as the pose SONIC follows (walk modes only). G1_STEADY=0 = off.
+  steady_upper_body: false    # off since 2026-12-16 (operator): SONIC's own arm and waist motion. true = waist upright + arms held 8 deg out (walk modes only).
                               # Operator 2026-12-14; not yet proven on the robot.
   walk_start_floor: true      # the supervisor's acceleration ramp starts a walk AT start_speed (0.3) instead of at 0.03 m/s (the ramp shapes only the
                               # speed above it). Request below 0.3: starts at 0.3, then slows to the request. false = the old ramp from zero.

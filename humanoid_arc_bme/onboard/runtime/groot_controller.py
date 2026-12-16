@@ -252,6 +252,8 @@ class GrootPlannerController(Controller):
         # G1_WALK2_SLOW=1: send normal walk (mode 2) below its 0.8 m/s range AS ASKED. Operator 2026-12-14, for the arm position. An
         # earlier run on the robot did not move there; whether the policy steps, or how fast, is untested.
         self.slow_mode_2 = os.environ.get("G1_WALK2_SLOW") == "1"
+        # Walking card switch: click-to-go sends normal walk (mode 2) at the asked speed. driving_nav is set by the runtime every tick.
+        self.nav_normal_walk, self.driving_nav = False, False
         self.steady_upper_body = bool(steady_upper_body) and os.environ.get("G1_STEADY") != "0"
         self._steady: list[float] | None = None       # last applied steady pose (None = the planner's own upper body)
         self._blocked_s, self._yield = 0.0, None      # an arm held off the steady pose: stop pushing (_arms_blocked)
@@ -373,6 +375,8 @@ class GrootPlannerController(Controller):
         mode = self._mode_for(v)
         lo, hi = MODE_SPEED_RANGE[mode]
         speed = min(v, hi) if mode == MODE_SLOW_WALK or self.slow_mode_2 else max(min(v, hi), lo)      # (slow_mode_2: never raised)   # dead band below min_walk_speed (never raised), mode range
+        if mode == MODE_SLOW_WALK and self.nav_normal_walk and self.driving_nav:
+            mode = MODE_WALK          # the speed stays the slow walk one (<= 0.8 m/s): limits and guard distances are unchanged
         speed, yaw, rel = self.hold(mode, speed, self.yaw, math.atan2(vy, vx), self._cmd[2] if abs(self._cmd[2]) > self.turn_eps else 0.0)
         self.walk_correction = 0.0
         if self.heading_follow and self._body_yaw is not None:

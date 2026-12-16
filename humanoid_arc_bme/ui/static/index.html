@@ -273,7 +273,8 @@
         <div class="row"><span class="slabel">Speed</span><input id="wspeed" type="range" step="0.01" class="grow"><span id="wspeedval" class="num sval">-</span></div>
         <div class="row"><span class="slabel">Turn rate</span><input id="wturn" type="range" step="0.05" class="grow"><span id="wturnval" class="num sval">-</span></div>
         <label class="check" title="Never ask for less than 0.3 m/s in a turn: the robot does not step below that and would stand. Tested in simulation only."><input type="checkbox" id="wfloor"> Keep walking through turns</label>
-        <div class="hint">Click-to-go only (always slow walk); applies to the next goal.</div>
+        <label class="check" title="Click-to-go sends SONIC normal walk at the speed above, instead of slow walk (arms sit differently). That is below its 0.8 m/s range: little tried on this robot."><input type="checkbox" id="wnormal"> Normal walk gait</label>
+        <div class="hint">Click-to-go only; applies to the next goal.</div>
         <div id="navmsg" class="msg"></div>
       </div>
     </div>
