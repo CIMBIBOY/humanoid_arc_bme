@@ -236,6 +236,7 @@ function teleopCmd() {
   return { mode: "teleop", held, vx, vy: held ? clampv(d.fy * e.vy_max * s, -e.vy_max, e.vy_max) : 0,
            wz: held ? clampv(d.fw * e.wz_max * tscale(), -e.wz_max, e.wz_max) : 0, src: d.src };
 }
+$("fback").onchange = () => setWalk({ follow_back: $("fback").checked });
 $("farm").onchange = () => setWalk({ follow_arm: $("farm").value });
 $("ffirm").onchange = () => setWalk({ follow_firm: $("ffirm").value });
 const setFollow = async (mode) => {
@@ -249,6 +250,7 @@ $("fstop").onclick = () => { $("fstop").blur(); setFollow("off"); };
 function showFollow(f) {
   if (!f) return;
   if (document.activeElement !== $("fmode") && !askOpen) $("fmode").value = f.mode;
+  if (f.back !== undefined && document.activeElement !== $("fback")) $("fback").checked = f.back;
   if (f.arm) { $("farm").value = f.arm; if (f.firm) $("ffirm").value = f.firm; }
   const what = { ready: "take the hand", tare: "hold it still", lead: "pull to lead" }[f.state] || f.why || "waiting";
   $("fmsg").textContent = f.mode === "off" ? (f.why_off && f.why_off !== "operator" ? "off: " + f.why_off : "") :

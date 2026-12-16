@@ -90,8 +90,8 @@ def without_guide(cells: np.ndarray, side: int) -> np.ndarray:
     return cells[~box]
 
 
-# "Follow person" (operator, 2026-12-16): the person being followed is not an obstacle: cells this close to where the lidar sees them are
-# dropped, at every height, and never remembered. BLIND there, also to a low thing between the robot and the person.
+# "Follow person" (operator, 2026-12-16): the person followed stops the robot like anything else while seen, but is not REMEMBERED
+# (cells this close to them), and the way to them is planned without those cells.
 PERSON_R = 0.45
 
 
@@ -339,12 +339,12 @@ class FootprintGuard:
         p = np.vstack(clouds)
         cells = obstacle_cells(p, 0.0, c)
         cells = cells[np.hypot(cells[:, 0], cells[:, 1]) >= c.body_inside_m]      # the robot itself (own-body mask leaks, its rope)
-        cells = without_person(without_guide(self._steady(cells), self.guide_side), self.person)
+        cells = without_guide(self._steady(cells), self.guide_side)
         self._track_solid(cells, pose)
         if c.memory:
             cells = self._remember(cells, np.vstack(seen_floor), pose, views)
             self._pose = pose
-            cells = without_person(without_guide(cells, self.guide_side), self.person)
+            cells = without_guide(cells, self.guide_side)
         self._points, self._own, self._cells = p, np.vstack(owns), cells
         self._stamp, self._key = min(key), key
         if self.debug_path:
@@ -428,6 +428,8 @@ class FootprintGuard:
         keep = np.hypot(now_cells[:, 0], now_cells[:, 1]) > c.memory_keepout_m
         if self.guide_side:                 # led by the hand: a walking person must not leave a remembered trail (low things still do)
             keep = keep & (now_cells[:, 2] < GUIDE_Z)
+        if self.person is not None:         # followed: seen live like anyone, but never remembered (no trail to stop at)
+            keep = keep & (np.hypot(now_cells[:, 0] - self.person[0], now_cells[:, 1] - self.person[1]) > PERSON_R)
         add = np.c_[odom_now[keep], now_cells[keep, 2], np.zeros(int(keep.sum()))]
         if c.memory_confirm > 1 and len(add):
             add = add[self._confirmed(_cell_keys(add[:, :2], res).tolist(), _cell_keys(mem[:, :2], res).tolist() if len(mem) else [])]

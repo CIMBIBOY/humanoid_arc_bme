@@ -23,6 +23,8 @@ SELF_RADIUS_M = 0.35        # body-frame returns closer than this (xy) are the r
 CONFIRM_WITHIN_S = 1.0       # confirm_scans: the second hit must come within this (minutes-apart strays used to count)
 LIDAR_HEIGHT_M = 1.24        # where the rays start, above the floor (config/sensor_mounts.yaml)
 ERASE_BIN_DEG, ERASE_MARGIN_M, ERASE_RANGE_M = 1.5, 0.2, 8.0   # a cell is erased when all returns in its direction pass this far beyond it
+ERASE_QUIET_S = 0.6          # ... and it was not hit for this long
+ERASE_FLOOR_S = 3.0          # the floor under a cell is seen and the cell was not hit for this long: nothing stands there any more
 MAX_SCAN_AGE_POSE_S = 0.3   # a scan is only merged when the pose is this close in time (both stamped on arrival)
 
 
@@ -120,14 +122,25 @@ class MapView:
             world, origin = p @ turn + move, origin @ turn + move
         idx = unique_voxels(np.floor(world / self.voxel).astype(np.int64))
         gone = self._passed_through(origin, world) if self.see_through else []
+        floor = {(ix, iy) for ix, iy, iz in idx.tolist() if iz < 1} if self.see_through else set()
         with self._lock:
-            doubted, self._doubt = self._doubt, {}
-            for key in gone:
-                n = doubted.get(key, 0) + 1
-                if n >= self.erase_scans and self._vox.pop(key, None) is not None:
+            if floor:
+                gone += [k for k, t in self._vox.items() if k[2] >= 1 and (k[0], k[1]) in floor and stamp - t >= ERASE_FLOOR_S]
+            # counted since the last HIT, not in a row: the lidar's sparse scan often has no ray that way, which restarted the count and left
+            # a person who had gone standing in the costmap (robot, 2026-12-16)
+            for key in set(gone):
+                seen = self._vox.get(key)
+                if seen is None or stamp - seen < ERASE_QUIET_S:
+                    continue
+                n = self._doubt.get(key, 0) + 1
+                if n >= self.erase_scans:
+                    del self._vox[key]
+                    self._doubt.pop(key, None)
                     self.erased += 1
                 else:
                     self._doubt[key] = n
+            if len(self._doubt) > 20000:
+                self._doubt = {k: n for k, n in self._doubt.items() if k in self._vox}
             for ix, iy, iz in idx.tolist():
                 key = (ix, iy, iz)
                 self._doubt.pop(key, None)                  # hit: it is there

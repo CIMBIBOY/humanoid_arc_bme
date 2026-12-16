@@ -185,6 +185,7 @@
       <label class="check" id="wdepthrow" title="Untick to give the depth camera to other programs while everything else keeps running. The obstacle guard then has the lidar only: low objects closer than about 1 m are NOT seen."><input type="checkbox" id="wdepth"> Depth camera</label>
       <p id="wdepthmsg" class="msg cw"></p>
       <div class="row"><button id="fperson" type="button">Follow person</button><button id="fstop" type="button">Stop following</button></div>
+      <label class="check" title="Follow person: step back (slowly) when you come closer than 0.4 m, only with nothing seen within 0.8 m behind. The sensors see little low behind."><input type="checkbox" id="fback" checked> Step back when I come close</label>
       <div class="row"><span class="hint">Follow</span><select id="fmode" class="grow">
         <option value="off">off</option><option value="person">person in front</option><option value="measure">measure and record (never walks)</option></select></div>
       <div class="row"><span class="hint">Offered hand</span><select id="farm" class="grow"><option value="left">left</option><option value="right">right</option></select>

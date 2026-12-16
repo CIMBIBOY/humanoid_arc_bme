@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 RES = 0.1
-X, Y = (-1.0, 3.2), (-2.0, 2.0)
+X, Y = (-1.05, 3.25), (-2.05, 2.05)     # cell centres on multiples of RES: the robot is in the middle of its cell
 RADII = (0.35, 0.3, 0.26)        # keep this far from obstacles; narrower only where no way is found (a door). Guard corridor: 0.25
 NEAR_M, NEAR_COST = 0.2, 3.0     # prefer the middle: a cell this close to the kept distance costs more
 ARRIVE_M = 0.55                  # this close to the person is there
@@ -37,7 +37,7 @@ def route(cells, goal) -> list:
     ij = ij[np.all((ij >= 0) & (ij < shape), axis=1)]
     occ[ij[:, 0], ij[:, 1]] = True
     centre = lambda i, j: (X[0] + (i + 0.5) * RES, Y[0] + (j + 0.5) * RES)
-    start = (int(-X[0] / RES), int(-Y[0] / RES))
+    start = (int(round(-X[0] / RES - 0.5)), int(round(-Y[0] / RES - 0.5)))
     xs, ys = np.meshgrid(X[0] + (np.arange(shape[0]) + 0.5) * RES, Y[0] + (np.arange(shape[1]) + 0.5) * RES, indexing="ij")
     near_start = np.hypot(xs, ys) <= 0.3
     for radius in RADII:
@@ -67,8 +67,17 @@ def route(cells, goal) -> list:
 
 
 def steer(cells, goal):
-    """The point (x, y) to walk towards now: AHEAD_M along the way; None when there is no way (then: straight at the person)."""
-    path = route(cells, goal)
+    """The point (x, y) to walk towards now: AHEAD_M along the way. None = nothing in the straight line (or no way): straight at the person."""
+    c = np.asarray(cells, float).reshape(-1, 2)
+    length = math.hypot(*goal)
+    if length <= ARRIVE_M or not len(c):
+        return None
+    u = np.asarray(goal, float) / length
+    along = c @ u
+    across = np.abs(c @ (-u[1], u[0]))
+    if not np.any((along > 0.0) & (along < length - 0.35) & (across <= RADII[1])):
+        return None
+    path = route(c, goal)
     if not path:
         return None
     walked = 0.0

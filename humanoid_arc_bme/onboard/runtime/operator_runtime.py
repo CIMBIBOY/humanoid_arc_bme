@@ -31,6 +31,8 @@ import os
 import shutil
 import threading
 import time
+
+import numpy as np
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -39,7 +41,9 @@ from humanoid_arc_bme.onboard.api.safety import SafetyLayer, clamp_base
 
 from ..g1_layout import WAIST_JOINTS
 from ..nav.hand_follow import ARMS, FIRMNESS, HANG, HandFollow
+from ..geometry import yaw_from_quat
 from ..nav import local_route
+from ..nav.footprint_guard import without_person
 from ..nav.person_track import PersonTrack
 from ..pipeline.perception.ground import gravity_align
 from ..sensors.hub import roll_pitch
@@ -104,6 +108,7 @@ class Check:
 
 class OperatorRuntime:
     follow_mode, _follow_moving, _follow_keys, follow = "off", False, False, None     # follow hand (set up in __init__)
+    follow_back = True     # follow person: step back when the person comes close (page switch)
     push_on = True                                        # the push guard's page switch (only matters once push_guard is wired)
 
     def __init__(self, io, controllers: dict, op_limits: OperatorLimits, safety: SafetyLayer, runlog, sink=None, cameras=None,
@@ -455,7 +460,7 @@ class OperatorRuntime:
         out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, "why_off": getattr(self, "follow_why", ""),
                          **({} if self.follow is None else {**self.follow.info, "arm": self.follow.arm, 
                                                              "firm": next((k for k, v in FIRMNESS.items() if v == self.follow.hold_rad), "")}),
-                         "box": getattr(self, "follow_box", False), "person": getattr(self, "_person", None)}
+                         "box": getattr(self, "follow_box", False), "back": getattr(self, "follow_back", True), "person": getattr(self, "_person", None)}
         out["height"] = getattr(c, "mode_height", None)
         out["armed"] = bool(getattr(self.sup, "armed", False))
         out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
@@ -527,6 +532,8 @@ class OperatorRuntime:
                     self.follow.reset()                       # raise the other hand from scratch
                 if p.get("follow_firm") in FIRMNESS:
                     self.follow.hold_rad = FIRMNESS[p["follow_firm"]]
+                if p.get("follow_back") is not None:
+                    self.follow_back = p["follow_back"] is True
                 if p.get("follow_box") is not None:
                     self.follow_box = p["follow_box"] is True
                 if p.get("follow_rezero"):
@@ -963,7 +970,7 @@ class OperatorRuntime:
             return False, "no lidar"
         self._follow_off("operator")
         self.person.reset()
-        self._via = None
+        self._via, self._stopped_at = None, None
         self.follow_why, self.follow_mode, self._person_since = "", "person", self.clock()
         self._start_watch()
         self._safe_log("follow", {"mode": "person"})
@@ -980,15 +987,27 @@ class OperatorRuntime:
         seen = self.person.age(now)
         if self._follow_keys:
             return self._follow_off("a drive key was pressed")
-        if self.sup.inhibited or self.sup._need_neutral:
-            return self._follow_off("stopped (page connection lost or pushed)")
+        if self.sup.inhibited or self.sup._need_neutral:             # a short gap of the page: stand, go on when it is back
+            self._stopped_at = getattr(self, "_stopped_at", None) or now
+            if now - self._stopped_at > 3.0:
+                return self._follow_off("stopped (page connection lost or pushed)")
+            self.sup.set_target((0.0, 0.0, 0.0), "follow")
+            self._follow_moving = False
+            return
+        self._stopped_at = None
         if self.person.lost:
             return self._follow_off("lost you")
         if seen == float("inf") and now - self._person_since > 8.0:
             return self._follow_off("nobody in front")
         hb = self.sup.heartbeat_age(now)
         via = getattr(self, "_via", None)
-        vx, wz = self.person.drive(now, via) if hb is not None and 0.0 <= hb <= self.lim.deadman_timeout_s else (0.0, 0.0)
+        rear = None
+        try:
+            rear = self.obstacle.distance(-1) if getattr(self, "follow_back", True) else None
+        except Exception:  # noqa: BLE001 - no reading: no step back
+            pass
+        # the sensors see little low behind: step back only with 0.8 m of nothing they know of
+        vx, wz = self.person.drive(now, via, rear is not None and rear > 0.8) if hb is not None and 0.0 <= hb <= self.lim.deadman_timeout_s else (0.0, 0.0)
         self._guard_person(self.person.at if seen <= 0.5 else None)
         moving = vx != 0.0 or wz != 0.0
         self.sup.set_target((vx, 0.0, wz), "follow")
@@ -1066,7 +1085,7 @@ class OperatorRuntime:
             p = waist_correct(frame.points, [joints[n] for n in WAIST_JOINTS], height)
             p = gravity_align(p, *roll_pitch(self.state.imu.quat))
             side = 0 if getattr(self, "follow_mode", "") == "person" else 1 if self.follow.arm == "left" else -1
-            at = self.person.update(now, p, side)
+            at = self.person.update(now, p, side, yaw_from_quat(self.state.imu.quat))
             return None if at is None else [round(at[0], 2), round(at[1], 2)]
         except Exception:  # noqa: BLE001 - a measurement only
             return None
@@ -1077,7 +1096,7 @@ class OperatorRuntime:
             cells = self.obstacle.distance.near_cells()
             if self.follow_mode != "person" or self._person is None or not cells:
                 return None
-            return local_route.steer(cells, self._person)
+            return local_route.steer(without_person(np.asarray(cells, float), self._person), self._person)
         except Exception:  # noqa: BLE001 - without it the robot heads straight at the person, guarded as before
             return None
 

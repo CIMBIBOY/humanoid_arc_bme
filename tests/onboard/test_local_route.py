@@ -14,8 +14,9 @@ def clearance(path, cells):
 
 
 def test_straight_when_nothing_is_there():
-    at = steer([(0.0, 1.5)], (2.0, 0.0))
-    assert at[0] > 0.4 and abs(at[1]) < 0.11
+    assert steer([(0.0, 1.5)], (2.0, 0.0)) is None                       # nothing in the straight line: head for the person
+    at = steer([(1.0, 0.0)], (2.2, 0.0))
+    assert at is not None and abs(at[1]) > 0.05                          # something in it: a point beside it
 
 
 def test_goes_round_a_box():
@@ -34,3 +35,9 @@ def test_finds_the_middle_of_a_door_from_off_centre():
 
 def test_no_way_is_said():
     assert route(wall(0.6, np.arange(-2.0, 2.0, 0.05)), (2.0, 0.0)) == []
+
+
+def test_nothing_in_the_straight_line_means_straight_and_no_pull_to_one_side():
+    assert steer([(0.6, 0.8)], (0.7, 0.0)) is None and steer([], (2.0, 0.0)) is None
+    path = route([(1.0, 1.5)], (2.0, 0.0))
+    assert all(abs(y) < 1e-9 for _x, y in path)                          # the grid is not offset sideways

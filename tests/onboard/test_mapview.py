@@ -2,6 +2,7 @@
 
 import json
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -214,3 +215,17 @@ def test_resources_route_and_ui_has_the_new_controls(server):
         assert needle in html
     js = req(base + "/app.js")[1].decode()
     assert 'e.key === "r"' in js and 'keys.has("g")' in js
+
+
+def test_something_gone_is_erased_even_when_some_scans_have_no_ray_there():
+    from humanoid_arc_bme.onboard.runtime.mapview import MapView
+
+    v = MapView(see_through=True, erase_scans=4)
+    v._vox[(20, 0, 5)] = 0.0
+    far, aside = [(20, 0, 5)], []
+    seq = iter([far, aside, far, aside, far, aside, far])
+    v._passed_through = lambda origin, world: list(next(seq))
+    pose = SimpleNamespace(position=(0.0, 0.0, 0.0), rotation_matrix=lambda: np.eye(3), yaw=lambda: 0.0)
+    for i in range(7):
+        v.add_scan(pose, np.array([[0.0, 3.0, 0.5]]), 1.0 + i)
+    assert (20, 0, 5) not in v._vox

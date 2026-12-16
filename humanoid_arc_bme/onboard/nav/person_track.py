@@ -14,7 +14,11 @@ FRONT_X, FRONT_Y = (0.4, 2.5), 0.6                  # "follow person" (side 0): 
 GATE_M, LOST_S = 0.5, 1.0
 # following: start walking beyond START_M, stop inside STOP_M. Never backwards, never sideways.
 START_M, STOP_M, VX_MIN, VX_MAX = 0.7, 0.5, 0.2, 0.4   # 0.5 m: operator, 2026-12-16
-TURN_ON, TURN_OFF, WZ_MIN, WZ_MAX, PIVOT_RAD = 0.2, 0.1, 0.2, 0.5, 0.5
+TURN_ON, TURN_OFF, WZ_MIN, WZ_MAX = 0.12, 0.06, 0.2, 0.5
+FACE_RAD, KEEP_RAD = 0.15, 0.35                      # turn to face first; step only once within FACE, keep stepping within KEEP (operator)
+BACK_ON_M, BACK_V = 0.4, 0.2                         # the person closer than this: step back (only with room behind), until STOP_M
+RESTART_S = 0.8                                      # after stopping, stand at least this long: stop-go made it bounce on its legs
+FRONT_LOST_S = 8.0                                   # "follow person": how long it stands and looks where the person was last
 
 
 def clusters(points: np.ndarray) -> list:
@@ -57,33 +61,46 @@ class PersonTrack:
         self.reset()
 
     def reset(self) -> None:
-        self.at, self._seen, self.lost = None, 0.0, False
-        self._walk = self._turning = False
+        self.at, self._seen, self._near, self.lost = None, 0.0, -1e9, False
+        self._walk = self._turning = self._aligned = self._back = False
+        self._yaw, self._walked, self._rest_until = None, False, -1e9
 
     def age(self, now: float) -> float:
         """Seconds since the person was last really seen (inf = not picked up)."""
-        return float("inf") if self.at is None else now - self._seen
+        return float("inf") if self.at is None else now - max(self._seen, self._near)
 
-    def drive(self, now: float, via=None) -> tuple[float, float]:
+    def drive(self, now: float, via=None, room_behind: bool = False) -> tuple[float, float]:
         """(vx, wz) towards the followed person; zero unless seen in the last 0.5 s. via = the point to walk to on the way round
         something (nav/local_route): while walking it is what the robot heads for; once close it faces the person again."""
         if self.age(now) > 0.5:
-            self._walk = self._turning = False
+            self._walk = self._turning = self._aligned = self._back = False
             return (0.0, 0.0)
         x, y = self.at
         dist, bearing = float(np.hypot(x, y)), float(np.arctan2(y, x))
         self._walk = dist > (STOP_M if self._walk else START_M)
+        self._back = room_behind and dist < (STOP_M if self._back else BACK_ON_M) and abs(bearing) < 1.0
         if self._walk and via is not None:
             bearing = float(np.arctan2(via[1], via[0]))
         self._turning = abs(bearing) > (TURN_OFF if self._turning else TURN_ON)
         wz = float(np.sign(bearing)) * min(WZ_MAX, max(WZ_MIN, abs(bearing))) if self._turning else 0.0
-        vx = min(VX_MAX, max(VX_MIN, 0.6 * (dist - STOP_M))) if self._walk and abs(bearing) <= PIVOT_RAD else 0.0
-        return (vx, wz)
+        self._aligned = abs(bearing) <= (KEEP_RAD if self._aligned else FACE_RAD)
+        vx = min(VX_MAX, max(VX_MIN, 0.6 * (dist - STOP_M))) if self._walk and self._aligned else 0.0
+        if self._walked and vx == 0.0:
+            self._rest_until = now + RESTART_S
+        self._walked = vx > 0.0
+        if now < self._rest_until:                  # only ever delays a start, never a stop
+            vx, self._walked = 0.0, False
+        return (-BACK_V if self._back else vx, wz)
 
-    def update(self, now: float, points, side: int):
+    def update(self, now: float, points, side: int, yaw: float | None = None):
         """side = +1 / -1: beside the left / right hand; 0: in front of the robot. Returns (x, y) or None.
         In front (0) a lost person is NOT picked up again: it would follow whoever came next."""
-        if self.at is not None and now - self._seen > LOST_S:
+        if yaw is not None and self.at is not None and self._yaw is not None:      # the robot turned: the last spot turns with it
+            d = self._yaw - yaw
+            c, s_ = np.cos(d), np.sin(d)
+            self.at = (float(c * self.at[0] - s_ * self.at[1]), float(s_ * self.at[0] + c * self.at[1]))
+        self._yaw = yaw
+        if self.at is not None and now - self._seen > (FRONT_LOST_S if side == 0 else LOST_S):
             self.at, self.lost = None, side == 0
         if self.lost:
             return None
@@ -95,6 +112,14 @@ class PersonTrack:
         else:
             d = lambda c: (c[0] - self.at[0]) ** 2 + (c[1] - self.at[1]) ** 2
             pick = min((c for c in found if d(c) <= GATE_M ** 2), key=d, default=None)
+        if pick is None and self.at is not None and now - self._seen <= 1.0:
+            # no person-sized group there (merged with a wall, or few returns close by): the returns at the last spot itself
+            p = np.asarray(points, float).reshape(-1, 3)
+            p = p[(p[:, 2] >= Z[0]) & (p[:, 2] <= Z[1]) & (np.hypot(p[:, 0], p[:, 1]) >= OWN_M)]
+            p = p[np.hypot(p[:, 0] - self.at[0], p[:, 1] - self.at[1]) <= 0.3]
+            if len(p) >= 4:
+                self.at, self._near = (float(p[:, 0].mean()), float(p[:, 1].mean())), now
+                return self.at
         if pick is not None:
             self.at, self._seen = (pick[0], pick[1]), now
         return self.at
