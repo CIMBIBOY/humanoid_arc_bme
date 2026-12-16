@@ -180,6 +180,8 @@
       <p class="hint">Joystick driving only. Choose it after ARM: arm, disarm, STOP or leaving this tab go back to slow walk. Anything else needs a typed confirmation; only slow walk has been run on this robot.</p>
       <p id="wnow" class="hint"></p>
       <p id="wmsg" class="msg"></p>
+      <label class="check" id="wpushrow" title="Stop and stand when the robot's motion does not match the command: shoved, turned or held. In simulation it also stopped some walks nobody touched."><input type="checkbox" id="wpush"> Stop if pushed or held</label>
+      <label class="check" title="Waist upright and arms held out a little, instead of SONIC's own arm and waist motion."><input type="checkbox" id="wsteady"> Hold the arms steady</label>
       <div class="row"><span class="hint">Follow hand</span><select id="fmode" class="grow">
         <option value="off">off</option><option value="measure">measure only (never moves)</option>
         <option value="hold">follow while HOLD is pressed</option><option value="free">follow the pull alone</option></select></div>

@@ -28,3 +28,10 @@ def test_disarm_or_another_tab_switches_it_off():
     for kw in ({"armed": False}, {"tab": "waypoints"}):
         rt, sent = fake("free", **kw)
         assert rt.follow_mode == "off" and sent == [] and not rt.controller.follow_arms
+
+
+def test_the_push_guard_switch_off_passes_the_command_through():
+    calls = []
+    g = SimpleNamespace(reset=lambda: calls.append("reset"), update=lambda *a: calls.append("update") or "held", cfg=None)
+    rt = SimpleNamespace(push_guard=g, push_on=False)
+    assert OperatorRuntime._push_stop(rt, 1.0, (0.3, 0.0, 0.0)) == (0.3, 0.0, 0.0) and calls == ["reset"]

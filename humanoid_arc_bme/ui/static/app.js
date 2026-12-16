@@ -656,6 +656,9 @@ function showWalk(w) {
   $("wfloor").checked = w.walk_floor;
   $("wnormal").checked = !!w.normal_walk;
   showFollow(w.follow);
+  $("wpushrow").hidden = w.push_stop === null || w.push_stop === undefined;
+  $("wpush").checked = !!w.push_stop;
+  $("wsteady").checked = !!w.steady_arms;
   sel.disabled = !w.armed;
   sel.title = w.armed ? "" : "arm first: arming goes back to slow walk";
   const s = w.sending;
@@ -666,7 +669,7 @@ async function pollWalk() {
   const r = await api("/api/walk", undefined, 1500); if (r.ok && r.j && !walkEditing) showWalk(r.j);
 }
 async function setWalk(body) {
-  const nav = !("mode" in body || "height" in body), out = $(nav ? "navmsg" : "wmsg");
+  const nav = !("mode" in body || "height" in body || "push_stop" in body || "steady_arms" in body), out = $(nav ? "navmsg" : "wmsg");
   const r = await api("/api/walk", body, 3000);
   out.textContent = r.status === 0 ? "no answer" : r.ok ? (nav ? "saved for the next goal" : "mode set") : "refused: " + reason(r);
   if (r.ok && r.j) showWalk(r.j);
@@ -687,6 +690,8 @@ $("wmode").onchange = async () => {
 $("wheight").oninput = () => { walkEditing = true; $("wheightval").textContent = Number($("wheight").value).toFixed(2) + " m"; };
 $("wheight").onchange = () => setWalk({ height: Number($("wheight").value) });
 $("wfloor").onchange = () => setWalk({ walk_floor: $("wfloor").checked });
+$("wpush").onchange = () => setWalk({ push_stop: $("wpush").checked });
+$("wsteady").onchange = () => setWalk({ steady_arms: $("wsteady").checked });
 $("wnormal").onchange = () => setWalk({ normal_walk: $("wnormal").checked });
 
 // =================================================================== cameras: See tab and the picture-in-picture

@@ -93,6 +93,7 @@ class Check:
 
 class OperatorRuntime:
     follow_mode, _follow_moving, _follow_keys, follow = "off", False, False, None     # follow hand (set up in __init__)
+    push_on = True                                        # the push guard's page switch (only matters once push_guard is wired)
 
     def __init__(self, io, controllers: dict, op_limits: OperatorLimits, safety: SafetyLayer, runlog, sink=None, cameras=None,
                  cfg: RuntimeConfig | None = None, shadow=None, nav=None, default_controller: str | None = None,
@@ -435,6 +436,8 @@ class OperatorRuntime:
         c = self.controller
         out["mode"] = getattr(c, "walk_mode", None)
         out["normal_walk"] = bool(getattr(c, "nav_normal_walk", False))
+        out["push_stop"] = None if getattr(self, "push_guard", None) is None else bool(self.push_on)     # None = no odometry: no switch
+        out["steady_arms"] = getattr(c, "steady_upper_body", None)
         out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, **({} if self.follow is None else self.follow.info)}
         out["height"] = getattr(c, "mode_height", None)
         out["armed"] = bool(getattr(self.sup, "armed", False))
@@ -490,8 +493,15 @@ class OperatorRuntime:
                 path_follow.set_walk_floor(p["walk_floor"] is True)
             if p.get("normal_walk") is not None and hasattr(self.controller, "nav_normal_walk"):
                 self.controller.nav_normal_walk = p["normal_walk"] is True
+            if p.get("push_stop") is not None and self.push_guard is not None:
+                self.push_on = p["push_stop"] is True
+                self.push_guard.reset()
+            if p.get("steady_arms") is not None and hasattr(self.controller, "steady_upper_body"):
+                if self.follow_mode != "off":
+                    raise PermissionError("follow hand holds the arms: switch it off first")
+                self.controller.steady_upper_body = p["steady_arms"] is True
             out = self.walk_settings()
-            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor", "normal_walk")}})
+            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor", "normal_walk", "push_stop", "steady_arms")}})
             return out
 
     def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
@@ -928,6 +938,9 @@ class OperatorRuntime:
         Not judged while a non-navigation skill permit drives (a door task pushes and pulls on purpose; the skill has its own checks)."""
         g = self.push_guard
         if g is None:
+            return cmd
+        if not getattr(self, "push_on", True):
+            g.reset()
             return cmd
         if getattr(self, "follow_mode", "off") != "off":       # being pulled is the point here
             g.reset()
