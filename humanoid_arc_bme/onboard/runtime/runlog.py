@@ -41,6 +41,7 @@ class RunLog(TelemetrySink):
         self._ev = open(self.dir / "events.jsonl", "a")
         self._st = open(self.dir / "state.jsonl", "a")
         self._cmd = open(self.dir / "cmd.jsonl", "a")
+        self._legs = open(self.dir / "legs.jsonl", "a")          # every state sample, 12 leg joints only: for one-leg bounces
         self.mcap = McapJsonWriter(self.dir / "telemetry.mcap", profile="g1_runtime")
         self.mcap.channel("/g1/transitions", TRANSITION_SCHEMA)
         self._min_dt = 1.0 / state_log_hz if state_log_hz > 0 else float("inf")
@@ -67,6 +68,11 @@ class RunLog(TelemetrySink):
         self.mcap.write("/g1/events", obj, self._ns())
 
     def state(self, st, meta):
+        if st.stamp > getattr(self, "_last_legs", -1e18):
+            self._last_legs = st.stamp
+            with self._lock:
+                if not self.closed:                              # no flush here: 50 a second
+                    self._legs.write('{"wall": %.3f, "q": %s}\n' % (self.wall(), [round(float(v), 4) for v in st.joint_pos[:12]]))
         if st.stamp - self._last_state < self._min_dt - 1e-6:
             return
         self._last_state = st.stamp
@@ -91,6 +97,6 @@ class RunLog(TelemetrySink):
             if self.closed:
                 return
             self.closed = True
-            for f in (self._ev, self._st, self._cmd):
+            for f in (self._ev, self._st, self._cmd, self._legs):
                 f.close()
         self.mcap.close()

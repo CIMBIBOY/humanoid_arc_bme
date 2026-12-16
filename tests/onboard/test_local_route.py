@@ -41,3 +41,20 @@ def test_nothing_in_the_straight_line_means_straight_and_no_pull_to_one_side():
     assert steer([(0.6, 0.8)], (0.7, 0.0)) is None and steer([], (2.0, 0.0)) is None
     path = route([(1.0, 1.5)], (2.0, 0.0))
     assert all(abs(y) < 1e-9 for _x, y in path)                          # the grid is not offset sideways
+
+
+def test_the_run_log_keeps_every_leg_sample(tmp_path):
+    from types import SimpleNamespace
+
+    from humanoid_arc_bme.onboard.runtime.runlog import RunLog
+
+    log = RunLog(tmp_path, state_log_hz=0)
+    meta_free = SimpleNamespace
+    for stamp in (1.0, 1.0, 1.02):
+        st = SimpleNamespace(stamp=stamp, joint_pos=[0.1] * 29)
+        try:
+            log.state(st, meta_free())
+        except Exception:  # noqa: BLE001 - the thinned full row is not under test
+            pass
+    log.close()
+    assert len((tmp_path / "legs.jsonl").read_text().splitlines()) == 2

@@ -55,4 +55,4 @@ def test_runlog_writes_transitions_events_state(tmp_path):
     assert len((d / "state.jsonl").read_text().splitlines()) == 10
     topics = [m[0] for m in read_json_messages(d / "telemetry.mcap")]
     assert topics.count("/g1/transitions") == 1 and topics.count("/g1/state") == 10 and "/g1/cmd" in topics
-    assert {f["name"] for f in log.files()} == {"events.jsonl", "state.jsonl", "cmd.jsonl", "telemetry.mcap"}
+    assert {f["name"] for f in log.files()} == {"events.jsonl", "state.jsonl", "cmd.jsonl", "legs.jsonl", "telemetry.mcap"}
