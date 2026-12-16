@@ -13,6 +13,9 @@ def fake(mode, held=False, armed=True, keys=False, tab="teleop"):
                          lim=SimpleNamespace(deadman_timeout_s=0.3), _follow_keys=keys, _follow_moving=False, _follow_log=0.0,
                          _follow_steady=False, _safe_log=lambda *a: None)
     rt._follow_off = lambda why: OperatorRuntime._follow_off(rt, why)
+    rt.clock = lambda: 1.0
+    rt._release_arms = lambda: OperatorRuntime._release_arms(rt)
+    rt._lower_arm = lambda now: OperatorRuntime._lower_arm(rt, now)
     rt._guide_side = lambda: OperatorRuntime._guide_side(rt)
     OperatorRuntime._follow_tick(rt, 1.0)
     return rt, sent
@@ -28,7 +31,9 @@ def test_only_the_allowed_modes_move():
 def test_disarm_or_another_tab_switches_it_off():
     for kw in ({"armed": False}, {"tab": "waypoints"}):
         rt, sent = fake("free", **kw)
-        assert rt.follow_mode == "off" and sent == [] and not rt.controller.follow_arms
+        assert rt.follow_mode == "off" and sent == []
+        # disarmed: released at once; still armed: the arms are held while they go down slowly
+        assert rt.controller.follow_arms == (kw.get("armed", True))
 
 
 def test_the_push_guard_switch_off_passes_the_command_through():
@@ -60,3 +65,19 @@ def test_the_person_is_read_from_the_guards_lidar():
                          state=SimpleNamespace(joint_names=WAIST_JOINTS, joint_pos=(0.0, 0.0, 0.0), imu=SimpleNamespace(quat=(1.0, 0.0, 0.0, 0.0))))
     assert OperatorRuntime._find_person(rt, 1.1) == [0.5, 0.6]
     assert OperatorRuntime._find_person(rt, 9.0) is None          # an old scan
+
+
+def test_switching_off_lets_the_arm_down_slowly_then_releases():
+    from humanoid_arc_bme.onboard.nav.hand_follow import HANG
+
+    goal = [0.0, 0.0, 0.0, *HANG["left"], *HANG["right"]]
+    up = list(goal)
+    up[3] -= 0.4
+    ctl = SimpleNamespace(follow_arms=True, follow_ref=up, steady_upper_body=True)
+    rt = SimpleNamespace(controller=ctl, sup=SimpleNamespace(armed=True), _follow_lower=(up, 0.0), _follow_steady=False)
+    rt._release_arms = lambda: OperatorRuntime._release_arms(rt)
+    OperatorRuntime._lower_arm(rt, 0.1)
+    assert ctl.follow_arms and abs(ctl.follow_ref[3] - (up[3] + 0.02)) < 1e-9          # 0.2 rad/s
+    for i in range(2, 40):
+        OperatorRuntime._lower_arm(rt, 0.1 * i)
+    assert not ctl.follow_arms and ctl.follow_ref is None and ctl.steady_upper_body is False

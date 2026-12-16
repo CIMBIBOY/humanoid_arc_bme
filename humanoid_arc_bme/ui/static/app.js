@@ -238,17 +238,21 @@ function teleopCmd() {
 }
 $("farm").onchange = () => setWalk({ follow_arm: $("farm").value });
 $("ffirm").onchange = () => setWalk({ follow_firm: $("ffirm").value });
-$("fmode").onchange = async () => {
-  const r = await api("/api/follow", { mode: $("fmode").value }, 2000);
+const setFollow = async (mode) => {
+  const r = await api("/api/follow", { mode }, 2000);
   if (!r.ok) { $("fmsg").textContent = "refused: " + reason(r); $("fmode").value = "off"; }
   $("fmode").blur();
 };
+$("fmode").onchange = () => setFollow($("fmode").value);
+$("fperson").onclick = () => { $("fperson").blur(); setFollow("person"); };
+$("fstop").onclick = () => { $("fstop").blur(); setFollow("off"); };
 function showFollow(f) {
   if (!f) return;
   if (document.activeElement !== $("fmode") && !askOpen) $("fmode").value = f.mode;
   if (f.arm) { $("farm").value = f.arm; if (f.firm) $("ffirm").value = f.firm; }
   const what = { ready: "take the hand", tare: "hold it still", lead: "pull to lead" }[f.state] || f.why || "waiting";
   $("fmsg").textContent = f.mode === "off" ? (f.why_off && f.why_off !== "operator" ? "off: " + f.why_off : "") :
+    f.mode === "person" ? (f.person ? `following: you are ${f.person[0]} m ahead, ${f.person[1]} m left` : "stand in front of the robot") :
     !f.ready ? (f.why || "waiting") : (f.prompt || what) +
     (f.person ? ` | lidar sees you ${f.person[0]} m ahead, ${f.person[1]} m left` : " | lidar does not see you");
 }

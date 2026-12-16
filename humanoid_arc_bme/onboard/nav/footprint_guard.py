@@ -90,6 +90,17 @@ def without_guide(cells: np.ndarray, side: int) -> np.ndarray:
     return cells[~box]
 
 
+# "Follow person" (operator, 2026-12-16): the person being followed is not an obstacle: cells this close to where the lidar sees them are
+# dropped, at every height, and never remembered. BLIND there, also to a low thing between the robot and the person.
+PERSON_R = 0.45
+
+
+def without_person(cells: np.ndarray, person) -> np.ndarray:
+    if person is None or not len(cells):
+        return cells
+    return cells[np.hypot(cells[:, 0] - person[0], cells[:, 1] - person[1]) > PERSON_R]
+
+
 # ------------------------------------------------------------------ obstacle cells and distance
 def floor_height(levelled: np.ndarray, cfg: FootprintConfig) -> float:
     """Small floor-height correction: a LOW percentile of the returns near z = 0, clamped to +-floor_clamp_m (0.0 with too few)."""
@@ -208,6 +219,7 @@ class FootprintGuard:
     _solid: dict = {}                      # odom 0.1 m cell -> (first, last) time seen live (route planner)
     _solid_pose: tuple | None = None
     _turned_at: float = -math.inf
+    person = None             # follow person: (x, y) body frame of the person followed (without_person)
     guide_side = 0            # follow hand: +1 / -1 = a person leads on the left / right (without_guide)
 
     def __init__(self, lidar, depth=None, joints_fn=None, attitude_fn=None, pose_fn=None, cfg: FootprintConfig = FootprintConfig(),
@@ -327,12 +339,12 @@ class FootprintGuard:
         p = np.vstack(clouds)
         cells = obstacle_cells(p, 0.0, c)
         cells = cells[np.hypot(cells[:, 0], cells[:, 1]) >= c.body_inside_m]      # the robot itself (own-body mask leaks, its rope)
-        cells = without_guide(self._steady(cells), self.guide_side)
+        cells = without_person(without_guide(self._steady(cells), self.guide_side), self.person)
         self._track_solid(cells, pose)
         if c.memory:
             cells = self._remember(cells, np.vstack(seen_floor), pose, views)
             self._pose = pose
-            cells = without_guide(cells, self.guide_side)
+            cells = without_person(without_guide(cells, self.guide_side), self.person)
         self._points, self._own, self._cells = p, np.vstack(owns), cells
         self._stamp, self._key = min(key), key
         if self.debug_path:
@@ -542,6 +554,14 @@ class GuardWorker:
     @guide_side.setter
     def guide_side(self, v):
         self.guard.guide_side = v
+
+    @property
+    def person(self):
+        return self.guard.person
+
+    @person.setter
+    def person(self, v):
+        self.guard.person = v
 
     def __init__(self, guard: FootprintGuard, rate_hz: float = 10.0, max_input_age_s: float = 0.45, max_result_age_s: float = 0.3):
         self.guard, self.period = guard, 1.0 / rate_hz

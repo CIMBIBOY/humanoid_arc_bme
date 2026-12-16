@@ -10,7 +10,11 @@ Z = (1.0, 1.5)             # m above the floor (the lidar hangs upside down at 1
 OWN_M = 0.35               # closer to the body axis than this is the robot itself
 CELL_M, MIN_POINTS, MAX_WIDTH_M = 0.1, 8, 0.8
 ACQUIRE_X, ACQUIRE_Y = (-0.3, 1.2), (0.15, 1.0)     # y: on the side of the offered hand
+FRONT_X, FRONT_Y = (0.4, 2.5), 0.6                  # "follow person" (side 0): picked up in front of the robot
 GATE_M, LOST_S = 0.5, 1.0
+# following: start walking beyond START_M, stop inside STOP_M. Never backwards, never sideways.
+START_M, STOP_M, VX_MIN, VX_MAX = 0.7, 0.5, 0.2, 0.4   # 0.5 m: operator, 2026-12-16
+TURN_ON, TURN_OFF, WZ_MIN, WZ_MAX, PIVOT_RAD = 0.2, 0.1, 0.2, 0.5, 0.5
 
 
 def clusters(points: np.ndarray) -> list:
@@ -53,15 +57,37 @@ class PersonTrack:
         self.reset()
 
     def reset(self) -> None:
-        self.at, self._seen = None, 0.0
+        self.at, self._seen, self.lost = None, 0.0, False
+        self._walk = self._turning = False
+
+    def age(self, now: float) -> float:
+        """Seconds since the person was last really seen (inf = not picked up)."""
+        return float("inf") if self.at is None else now - self._seen
+
+    def drive(self, now: float) -> tuple[float, float]:
+        """(vx, wz) towards the followed person; zero unless seen in the last 0.5 s."""
+        if self.age(now) > 0.5:
+            self._walk = self._turning = False
+            return (0.0, 0.0)
+        x, y = self.at
+        dist, bearing = float(np.hypot(x, y)), float(np.arctan2(y, x))
+        self._walk = dist > (STOP_M if self._walk else START_M)
+        self._turning = abs(bearing) > (TURN_OFF if self._turning else TURN_ON)
+        wz = float(np.sign(bearing)) * min(WZ_MAX, max(WZ_MIN, abs(bearing))) if self._turning else 0.0
+        vx = min(VX_MAX, max(VX_MIN, 0.6 * (dist - STOP_M))) if self._walk and abs(bearing) <= PIVOT_RAD else 0.0
+        return (vx, wz)
 
     def update(self, now: float, points, side: int):
-        """side = +1 / -1: the offered hand is the left / right one. Returns (x, y) or None."""
+        """side = +1 / -1: beside the left / right hand; 0: in front of the robot. Returns (x, y) or None.
+        In front (0) a lost person is NOT picked up again: it would follow whoever came next."""
         if self.at is not None and now - self._seen > LOST_S:
-            self.at = None
+            self.at, self.lost = None, side == 0
+        if self.lost:
+            return None
         found = clusters(points)
         if self.at is None:
-            near = [c for c in found if ACQUIRE_X[0] <= c[0] <= ACQUIRE_X[1] and ACQUIRE_Y[0] <= c[1] * side <= ACQUIRE_Y[1]]
+            box = (ACQUIRE_X, lambda y: ACQUIRE_Y[0] <= y * side <= ACQUIRE_Y[1]) if side else (FRONT_X, lambda y: abs(y) <= FRONT_Y)
+            near = [c for c in found if box[0][0] <= c[0] <= box[0][1] and box[1](c[1])]
             pick = min(near, key=lambda c: c[0] ** 2 + c[1] ** 2, default=None)
         else:
             d = lambda c: (c[0] - self.at[0]) ** 2 + (c[1] - self.at[1]) ** 2

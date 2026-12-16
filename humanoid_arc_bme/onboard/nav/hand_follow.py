@@ -25,7 +25,7 @@ RECORDING = (("stand beside the offered hand, do not touch", 6.0), ("take the ha
              ("step FORWARD as far as your arm lets you", 6.0), ("step back beside the robot", 5.0),
              ("let go and walk 1.5 m AHEAD of the robot", 8.0), ("walk back and take the hand", 8.0),
              ("step AWAY to the side as far as your arm lets you", 6.0), ("step back and let go", 6.0))
-MODES = ("off", "measure", "hold", "free")   # measure: never moves; hold: moves only while HOLD is pressed; free: the pull alone
+MODES = ("off", "person", "measure", "hold", "free")   # measure: never moves; hold: moves only while HOLD is pressed; free: the pull alone
 FIRMNESS = {"soft": 0.10, "normal": 0.15, "firm": 0.25}                 # hold_rad
 
 
