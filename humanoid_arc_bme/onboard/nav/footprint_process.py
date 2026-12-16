@@ -12,6 +12,7 @@ import os
 import signal
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -24,7 +25,7 @@ VIEW_WANTED_S = 2.5
 VIEW_OLD_S = 2.5             # a view older than this (page just reopened, child stuck) is shown as stale
 
 
-def realsense_camera(cfg: dict):
+def realsense_camera(cfg: dict, reset: bool = True):
     """The head depth camera from the autonomy yaml (called inside the child)."""
     from ..pipeline.perception.sensing import camera_pose_from_mount
     from ..sensors.realsense import RealSenseSource
@@ -39,6 +40,8 @@ def realsense_camera(cfg: dict):
     try:
         return open_()
     except RuntimeError as e:                # the firmware can stop answering after an unclean stop: reset the device, try once more
+        if not reset:                        # taking it back from another program: a reset would cut that program off
+            raise
         print(f"depth camera did not open ({e}); resetting it once")
         _hardware_reset()
         try:
@@ -80,6 +83,27 @@ def _reset_and_open(camera_factory, cfg):
         return camera_factory(cfg)
 
 
+def _switch_depth(want: bool, guard, depth, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory):
+    """Page switch: give the camera to other programs (lidar + memory only meanwhile), or take it back. Returns (depth, state).
+    Taking it back never resets the camera: another program may still be using it."""
+    if not want:
+        if depth is not None:
+            guard.depth, guard.cfg = None, replace(fcfg, require_depth=False)
+            for thing in (depth, depth.source):
+                thing.close()
+        return None, "released"
+    if depth is not None:
+        return depth, "on"
+    try:
+        camera = camera_factory(cfg, reset=False) if camera_factory is realsense_camera else camera_factory(cfg)
+    except Exception as e:  # noqa: BLE001 - busy: stay without it, say why
+        return None, f"not taken back: {e}"
+    again = (lambda: _reset_and_open(camera_factory, cfg)) if camera_factory is realsense_camera else (lambda: camera_factory(cfg))
+    depth = DepthPoints(camera, stride=stride, reopen=again)
+    guard.depth, guard.cfg = depth, fcfg
+    return depth, "on"
+
+
 def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)          # the parent decides when to stop; a vanished parent closes the pipe
     camera = depth = None
@@ -99,6 +123,7 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
             return
         conn.send(("ready", None))
         seen_gen, last_view = 0, 0.0
+        depth_wanted, depth_state = True, "on" if depth is not None else None     # None = the guard never used the camera
         while True:
             msg = conn.recv()
             if msg is None:
@@ -108,6 +133,12 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
             inbox.joints, inbox.attitude, inbox.pose = msg["joints"], msg["attitude"], msg["pose"]
             out = {"gen": msg["gen"], "result": None, "error": None, "view": None}
             try:
+                if depth_state is not None and msg.get("depth", True) != depth_wanted:
+                    depth_wanted = msg.get("depth", True)
+                    depth, depth_state = _switch_depth(depth_wanted, guard, depth, fcfg, stride, cfg, camera_factory)
+                    camera = None                  # DepthPoints owns and closes it from here
+                    print(f"depth camera: {depth_state}")
+                guard.guide_side = msg.get("guide", 0)
                 if msg["gen"] != seen_gen:
                     seen_gen = msg["gen"]
                     guard.clear_memory()
@@ -126,6 +157,7 @@ def _child(conn, fcfg: FootprintConfig, stride: int, cfg: dict, camera_factory) 
             if msg.get("frame") and depth is not None:
                 out["frame"] = getattr(depth, "raw", None)
             out["info"] = guard.info
+            out["depth"] = depth_state
             conn.send(out)
     except (EOFError, OSError, KeyboardInterrupt):
         pass
@@ -149,6 +181,8 @@ class ProcessGuardWorker:
         self.cfg, self.period, self.clock = fcfg, 1.0 / rate_hz, clock
         self.max_input_age_s, self.max_result_age_s = max_input_age_s, max_result_age_s
         self.generation = 0
+        self.guide_side = 0                                # follow hand: which side the leading person is on (FootprintGuard)
+        self.depth_wanted, self.depth_state = True, "on" if fcfg.require_depth else None     # page switch (None = lidar-only guard)
         self.info: dict = {"reason": "no update yet"}
         self.error: str | None = None
         self._result: tuple | None = None                  # (computed at, input stamp, forward, rear, generation)
@@ -193,7 +227,8 @@ class ProcessGuardWorker:
             self._sent_stamp, lidar = f.stamp, (f.stamp, f.points)
         view = self._view_args if self.clock() < self._view_until else None
         return {"gen": self.generation, "lidar": lidar, "joints": self.joints_fn(), "attitude": self.attitude_fn(),
-                "pose": self.pose_fn() if self.cfg.memory else None, "frame": self._frame_due(), "view": view}
+                "pose": self.pose_fn() if self.cfg.memory else None, "frame": self._frame_due(), "view": view,
+                "depth": self.depth_wanted, "guide": self.guide_side}
 
     def _pump(self) -> None:
         """One request, one reply: nothing queues up when the child is slow, the result just ages out."""
@@ -208,6 +243,12 @@ class ProcessGuardWorker:
                         raise RuntimeError("guard process died")
                 out = self._conn.recv()
                 self.info, self.error = out["info"], out["error"]
+                state = out.get("depth")
+                if state and state.startswith("not taken back"):
+                    self.depth_wanted = False          # the box unticks; ticking it again tries again
+                self.depth_state = state
+                if state != "on":
+                    self._frame = None                 # no old picture may pass for a live one
                 self._result = None if out["result"] is None else (*out["result"], out["gen"])
                 self._sides = out.get("sides")
                 if out.get("frame") is not None:

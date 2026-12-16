@@ -68,6 +68,8 @@ def state_from_lowstate(msg, stamp: float) -> tuple[RobotState, StateMeta]:
         errs = tuple(int(motors[i].motorstate) for i in range(n))
         extra["motor_error"] = errs
         extra["motor_error_any"] = any(errs)
+    if all(hasattr(motors[i], "tau_est") for i in range(n)):
+        extra["motor_tau"] = tuple(float(motors[i].tau_est) for i in range(n))   # Nm, the drive's estimate (follow hand's torque limit)
     if mode_pr is not None:
         extra["mode_pr"] = int(mode_pr)
     tick = getattr(msg, "tick", None)

@@ -77,6 +77,19 @@ class FootprintConfig:
     pose_jump_rad: float = 0.25       # the same for the heading
 
 
+# The person leading by the hand (operator, 2026-12-16): while they do, cells on their side whose top is above GUIDE_Z are not
+# obstacles. BLIND there to table edges and shelves. Lower cells, the other side and straight ahead stay as they are.
+GUIDE_X, GUIDE_Y, GUIDE_Z = (-0.3, 0.8), (0.10, 0.80), 0.5
+
+
+def without_guide(cells: np.ndarray, side: int) -> np.ndarray:
+    if not side or not len(cells):
+        return cells
+    y = cells[:, 1] * side
+    box = (cells[:, 0] >= GUIDE_X[0]) & (cells[:, 0] <= GUIDE_X[1]) & (y >= GUIDE_Y[0]) & (y <= GUIDE_Y[1]) & (cells[:, 2] >= GUIDE_Z)
+    return cells[~box]
+
+
 # ------------------------------------------------------------------ obstacle cells and distance
 def floor_height(levelled: np.ndarray, cfg: FootprintConfig) -> float:
     """Small floor-height correction: a LOW percentile of the returns near z = 0, clamped to +-floor_clamp_m (0.0 with too few)."""
@@ -195,6 +208,7 @@ class FootprintGuard:
     _solid: dict = {}                      # odom 0.1 m cell -> (first, last) time seen live (route planner)
     _solid_pose: tuple | None = None
     _turned_at: float = -math.inf
+    guide_side = 0            # follow hand: +1 / -1 = a person leads on the left / right (without_guide)
 
     def __init__(self, lidar, depth=None, joints_fn=None, attitude_fn=None, pose_fn=None, cfg: FootprintConfig = FootprintConfig(),
                  clock=time.monotonic, body: OwnBody | None = None):
@@ -313,11 +327,12 @@ class FootprintGuard:
         p = np.vstack(clouds)
         cells = obstacle_cells(p, 0.0, c)
         cells = cells[np.hypot(cells[:, 0], cells[:, 1]) >= c.body_inside_m]      # the robot itself (own-body mask leaks, its rope)
-        cells = self._steady(cells)
+        cells = without_guide(self._steady(cells), self.guide_side)
         self._track_solid(cells, pose)
         if c.memory:
             cells = self._remember(cells, np.vstack(seen_floor), pose, views)
             self._pose = pose
+            cells = without_guide(cells, self.guide_side)
         self._points, self._own, self._cells = p, np.vstack(owns), cells
         self._stamp, self._key = min(key), key
         if self.debug_path:
@@ -399,6 +414,8 @@ class FootprintGuard:
             d = np.hypot(mem[:, 0] - x, mem[:, 1] - y)
             mem = mem[(mem[:, 3] < c.free_frames) & (d <= c.forget_m) & (d >= c.body_inside_m)]
         keep = np.hypot(now_cells[:, 0], now_cells[:, 1]) > c.memory_keepout_m
+        if self.guide_side:                 # led by the hand: a walking person must not leave a remembered trail (low things still do)
+            keep = keep & (now_cells[:, 2] < GUIDE_Z)
         add = np.c_[odom_now[keep], now_cells[keep, 2], np.zeros(int(keep.sum()))]
         if c.memory_confirm > 1 and len(add):
             add = add[self._confirmed(_cell_keys(add[:, :2], res).tolist(), _cell_keys(mem[:, :2], res).tolist() if len(mem) else [])]
@@ -517,6 +534,14 @@ class GuardWorker:
 
     None (the stage stops) when there is no result, the thread died or raised, the inputs behind the result are older than
     max_input_age_s, or the result itself is older than max_result_age_s. A last good value is never kept alive."""
+
+    @property
+    def guide_side(self):
+        return self.guard.guide_side
+
+    @guide_side.setter
+    def guide_side(self, v):
+        self.guard.guide_side = v
 
     def __init__(self, guard: FootprintGuard, rate_hz: float = 10.0, max_input_age_s: float = 0.45, max_result_age_s: float = 0.3):
         self.guard, self.period = guard, 1.0 / rate_hz

@@ -295,6 +295,11 @@ class WebApp:
             goals = [tuple(float(c) for c in g) for g in raw]
             if any(not math.isfinite(c) or abs(c) > 200 for g in goals for c in g):
                 raise ValueError("goal coordinates must be finite and within 200 m")
+            heading = p.get("heading")
+            if heading is not None:
+                heading = float(heading)
+                if not math.isfinite(heading) or not hasattr(rt.nav, "plan_goal"):
+                    raise ValueError("a goal heading must be a finite angle (rad) and needs map navigation")
             if hasattr(rt.nav, "plan_goal"):
                 try:
                     with rt.lock:
@@ -302,6 +307,7 @@ class WebApp:
                         rt.nav.virtual = []                               # a new goal starts without the old "something stood here"
                         rt.require_release()
                     route = rt.nav.plan_goal(goals)                       # outside the lock: planning must not stall the control loop
+                    route.heading = heading
                     with rt.lock:
                         info = rt.nav.start_goal(route)
                         rt.require_release()
@@ -310,7 +316,7 @@ class WebApp:
             else:
                 with rt.lock:
                     info = rt.nav.set_goal_odom(goals)
-            rt._log_event("goto_set", {"goals": goals, "info": info})
+            rt._log_event("goto_set", {"goals": goals, "info": info, "heading": heading})
             return self._json({"ok": True, "info": info})
         if path == "/api/waypoints":
             if rt.nav is None:

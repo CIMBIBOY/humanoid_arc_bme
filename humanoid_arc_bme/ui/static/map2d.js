@@ -7,7 +7,7 @@ export function start(G) {
   // The server sends a few thousand 10 cm voxels (odom frame) and the pose/trail; nothing here can move the robot except
   // "Send goal", which only LOADS a path: the robot still needs ARM and a held HOLD TO RUN / G key (release = stop).
   const mapEl = $("mapcv"), mctx = mapEl.getContext("2d");
-  let mapData = null, mapPts = [], mapVoxel = 0.1, mapVersion = -1, mapCenter = [0, 0], mapGoal = null, mapBusy = false;
+  let mapData = null, mapPts = [], mapVoxel = 0.1, mapVersion = -1, mapCenter = [0, 0], mapGoal = null, mapHeading = null, pickHeading = false, mapBusy = false;
   const heightColors = Array.from({ length: 12 }, (_, i) => `hsl(${240 - i * 22}, 85%, 55%)`);
   // ---- 3D view: orbit camera (drag = orbit, wheel = zoom, click = place goal on the floor), plain canvas-2D perspective projection
   let camYaw = Math.PI + 0.0, camPitch = 0.75, camDist = 6;           // looking at the robot from behind and above
@@ -70,6 +70,11 @@ export function start(G) {
     drawScan(zf, pose);
     if (mapData && mapData.trail && mapData.trail.length > 1) line3(mapData.trail.map(([x, y]) => [x, y, zf + 0.03]), "#ffffff", 2);
     if (mapData && mapData.goal && mapData.goal.length > 1) line3(mapData.goal.map(([x, y]) => [x, y, zf + 0.05]), "#2fa86b", 3, [8, 6]);
+    if (mapGoal && mapHeading !== null) {                                 // which way to face there: an arrow from the goal
+      const tip = (r, a) => [mapGoal[0] + r * Math.cos(mapHeading + a), mapGoal[1] + r * Math.sin(mapHeading + a), zf + 0.05];
+      line3([[mapGoal[0], mapGoal[1], zf + 0.05], tip(0.6, 0)], "#f0a35e", 3);
+      line3([tip(0.42, 0.25), tip(0.6, 0), tip(0.42, -0.25)], "#f0a35e", 3);
+    }
     if (mapGoal) {                                                       // the clicked, not yet sent goal: a pole with a ring
       line3([[mapGoal[0], mapGoal[1], zf], [mapGoal[0], mapGoal[1], zf + 1.0]], "#f0a35e", 3);
       const ring = []; for (let a = 0; a <= 24; a++) ring.push([mapGoal[0] + 0.25 * Math.cos(a * Math.PI / 12), mapGoal[1] + 0.25 * Math.sin(a * Math.PI / 12), zf + 0.03]);
@@ -219,7 +224,13 @@ export function start(G) {
     if (drag && !drag.moved && cam) {                       // a click places the goal on the floor plane
       const r = mapEl.getBoundingClientRect(), k = mapEl.width / r.width;
       const g = unprojectFloor((ev.clientX - r.left) * k, (ev.clientY - r.top) * k);
-      if (g && Math.hypot(g[0] - cam.C[0], g[1] - cam.C[1]) < 40) {
+      if (g && pickHeading && mapGoal) {                    // this click says which way to face at the goal
+        pickHeading = false;
+        mapHeading = Math.atan2(g[1] - mapGoal[1], g[0] - mapGoal[0]);
+        $("goaltxt").textContent = `${mapGoal[0].toFixed(2)}, ${mapGoal[1].toFixed(2)} m, facing ${(mapHeading * 180 / Math.PI).toFixed(0)}° (odom)`;
+        $("goalmsg").textContent = ""; drawMap();
+      } else if (g && Math.hypot(g[0] - cam.C[0], g[1] - cam.C[1]) < 40) {
+        mapHeading = null; $("goalhead").disabled = false;
         mapGoal = g; $("goaltxt").textContent = `${g[0].toFixed(2)}, ${g[1].toFixed(2)} m (odom)`; $("goalsend").disabled = false; drawMap();
       }
     }
@@ -233,9 +244,10 @@ export function start(G) {
   $("mapviewtop").onclick = () => { camPitch = 1.55; camYaw = Math.PI; drawMap(); };
   $("ptson").onchange = () => { mapVersion = -1; drawMap(); };
   $("mapclear").onclick = async () => { const r = await api("/api/map/clear", {}); mapVersion = -1; mapPts = []; $("mapmsg").textContent = r.j && r.j.ok ? "map cleared" : "no map to clear"; };
+  $("goalhead").onclick = () => { pickHeading = !!mapGoal; $("goalmsg").className = "msg"; $("goalmsg").textContent = pickHeading ? "click the floor in the direction the robot should face" : ""; };
   $("goalsend").onclick = async () => {
     if (!mapGoal) return;
-    const r = await api("/api/goto", { goals: [mapGoal] }, 15000);    // planning a long route can take a while
+    const r = await api("/api/goto", { goals: [mapGoal], heading: mapHeading }, 15000);    // planning a long route can take a while
     if (r.status === 0) {                                               // no answer: the server may still load it, so cancel
       const dropped = !!((await api("/api/goal/cancel", {})).j || {}).ok;   // STOP and disarm still drop the route
       $("goalmsg").textContent = dropped ? "no answer: goal cancelled, send it again" : "no answer and cancel NOT confirmed: press STOP, do not hold HOLD";
@@ -250,7 +262,8 @@ export function start(G) {
   $("goalcancel").onclick = async () => {
     const r = await api("/api/goal/cancel", {});
     $("goalmsg").textContent = r.j && r.j.ok ? "goal cancelled" : "cancel failed"; $("goalcancel").disabled = true;
-    mapGoal = null; $("goaltxt").textContent = "none"; $("goalsend").disabled = true; drawMap();
+    mapGoal = null; mapHeading = null; pickHeading = false; $("goalhead").disabled = true;
+    $("goaltxt").textContent = "none"; $("goalsend").disabled = true; drawMap();
   };
 
   // the canvas fills the stage: its pixel size follows the element (the projection reads mapEl.width / height)

@@ -91,6 +91,7 @@ MAX_REPLANS, BLOCKED_BEFORE_REPLAN_S, REPLAN_GAP_S, VIRTUAL_TTL_S = 30, 2.0, 0.5
 REPLAN_PERIOD_S = 0.25
 PARTIAL_GAIN_M = 0.3        # a new goal's part route must end at least this much nearer to the goal than the robot is
 MAP_BLOCKED_BEFORE_REPLAN_S = 1.0
+HEADING_MIN_WZ = 0.2              # the final turn to a goal's heading is never asked for more slowly than this (rad/s)
 PIVOT_OVER = 3.0                  # walk_wz_max: a wanted turn rate this many times the walking limit is turned in place
 PIVOT_AFTER_S = 0.5               # ...only when wanted that long without a break: a single tick stopped the walk every 1.5 s (2026-12-16)
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
@@ -109,9 +110,11 @@ BACK_AFTER_S, BACK_S, BACK_V, MAX_BACKS = 1.5, 1.5, -0.3, 2   # boxed in (no rou
 class Route(list):
     """Planned points, the goals they lead to, and the stop generation they were planned in."""
     gen, goals, partial = 0, (), False
+    heading = None                        # body yaw (rad, odom) wanted at the last goal; None = whatever the walk ends with
 
 
 class NavSessionAdapter:
+    goal_heading = None                   # of the goal being walked (kept across replans)
     navlog = None                         # runtime/nav_log.NavLog, set by the runtime
     def __init__(self, session, clock=time.monotonic):
         self.s, self.clock = session, clock
@@ -236,7 +239,8 @@ class NavSessionAdapter:
         if walking:                                       # keep walking through a replan instead of ramping up from zero again
             self.s.follower.shaper.vx, self.s.follower.shaper.wz, self.s.follower._last_t = old.shaper.vx, old.shaper.wz, old._last_t
         self.partial = getattr(path, "partial", False)
-        self.loaded = self.s.load({"waypoints": [list(p) for p in path], "frame": "odom", "smoothing": "corner", "corner_radius": TUNE["corner_radius"]})
+        self.loaded = self.s.load({"waypoints": [list(p) for p in path], "frame": "odom", "smoothing": "corner", "corner_radius": TUNE["corner_radius"],
+                                   "goal_yaw": None if self.partial else self.goal_heading})   # a part route does not end at the goal
         self.goal_path = [list(p) for p in path]
         self._pending, self._active = True, True
         self._blocked_since, self._planned_at = None, self.clock()
@@ -252,6 +256,7 @@ class NavSessionAdapter:
         self.gen += 1                    # a replan of the previous goal that is still running is now void
         self.virtual, self.hold_route = [], False
         self._backs, self._hold_since, self._back_until = 0, None, 0.0
+        self.goal_heading = path.heading
         self._load_route(path)
         self.goals, self.replans, self.goal_reason = list(path.goals), 0, ""
         self._loaded_at, self._started = self.clock(), False
@@ -269,7 +274,8 @@ class NavSessionAdapter:
         fix = self._fresh_fix()
         held = self.held_fn is None or self.held_fn()
         done = self.s.status().get("state") == "SUCCEEDED" and not self.partial
-        if self.goal_path is None or not self._active or self._pending or fix is None or not held or done:
+        turning = getattr(getattr(self.s, "follower", None), "state", None) == "FINAL_ALIGN"   # there already: nothing to replan
+        if self.goal_path is None or not self._active or self._pending or fix is None or not held or done or turning:
             self._blocked_since = None
             return None
         d = self.blocked_fn() if self.blocked_fn is not None else None
@@ -375,7 +381,14 @@ class NavSessionAdapter:
         f = self.s.follower
         if f.state == "SUCCEEDED":
             return not self.partial
+        if f.state == "FINAL_ALIGN":
+            return False
         if len(self.goals) == 1 and math.dist((self.fix[1], self.fix[2]), self.goals[0]) <= GOAL_LIMITS["goal_pos_tol"]:
+            yaw = None if self.partial else self.goal_heading
+            if yaw is not None and abs(math.remainder(self.fix[3] - yaw, 2 * math.pi)) > self.s.follower.limits.goal_yaw_tol:
+                if not self._pending and f.plan is not None:       # there, but not facing the asked way: turn on the spot first
+                    f.seg_i, f.state = len(f.plan.segments) - 1, "FINAL_ALIGN"
+                return False
             f.state, f.reason, self.partial = "SUCCEEDED", "", False
             return True
         return False
@@ -467,6 +480,8 @@ class NavSessionAdapter:
         c = self.s.tick(now, state)
         vx, vy, wz = c.vx, c.vy, c.wz
         if self.goal_path is not None:
+            if getattr(getattr(self.s, "follower", None), "state", None) == "FINAL_ALIGN" and 0.01 < abs(wz) < HEADING_MIN_WZ:
+                wz = math.copysign(HEADING_MIN_WZ, wz)
             if TUNE["walk_floor"] and self.s.follower.state == "TRACK" and 0.05 < vx < GOAL_LIMITS["v_min"]:
                 vx = GOAL_LIMITS["v_min"]                         # (the obstacle stage runs after this and still caps or stops it)
             limit = TUNE.get("walk_wz_max")

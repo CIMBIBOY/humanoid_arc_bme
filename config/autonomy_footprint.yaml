@@ -10,7 +10,7 @@ camera:                        # head depth camera (D435i), looking DOWN
   # pelvis_height_m, so z is given from the PELVIS (0.4199 + the torso origin 0.054 above the pelvis = 0.4739).
   # Other copies of the URDF differ by 1 cm in z (sim2mujoco g1.urdf). Still to confirm on the robot: floor-plane fit from depth.
   mount_torso_xyz: [0.0537, 0.0175, 0.4739]   # m from the pelvis (kept under this key name for the builder): forward, left, up
-  pitch_down_deg: 47.6
+  pitch_down_deg: 50.1
   width: 640
   height: 480
   fps: 15

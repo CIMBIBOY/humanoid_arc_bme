@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from humanoid_arc_bme.onboard.api.contract import BaseVelocity
 from humanoid_arc_bme.onboard.api.safety import SafetyLayer, clamp_base
 
+from ..nav.hand_follow import ARMS, FIRMNESS, HandFollow
 from .controllers import Controller
 from .operator import ARMED, ZERO, OperatorLimits, Supervisor, finite_number, tilt_deg_from_quat
 
@@ -125,10 +126,10 @@ class OperatorRuntime:
         self._select_error: str | None = None
         self.owner: str | None = None  # client id that armed; only it may send heartbeats while armed
         self.mode = "teleop"  # teleop | curvature | waypoints | ros
-        from ..nav.hand_follow import HandFollow
 
         self.follow, self.follow_mode = HandFollow(), "off"      # grab the forearm and walk (nav/hand_follow.py)
         self._follow_keys, self._follow_moving, self._follow_log, self._follow_steady = False, False, 0.0, None
+        self.follow_box, self.follow_why = False, ""             # guard ignores the guide's side (page switch); why follow went off
         self._external: tuple | None = None  # (stamp, (vx, vy, wz)) from ROS cmd_vel
         self.state = None
         self.meta = None
@@ -438,7 +439,12 @@ class OperatorRuntime:
         out["normal_walk"] = bool(getattr(c, "nav_normal_walk", False))
         out["push_stop"] = None if getattr(self, "push_guard", None) is None else bool(self.push_on)     # None = no odometry: no switch
         out["steady_arms"] = getattr(c, "steady_upper_body", None)
-        out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, **({} if self.follow is None else self.follow.info)}
+        guard = getattr(getattr(self, "obstacle", None), "distance", None)
+        out["depth"] = None if getattr(guard, "depth_state", None) is None else {"wanted": guard.depth_wanted, "state": guard.depth_state}
+        out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, "why_off": getattr(self, "follow_why", ""),
+                         **({} if self.follow is None else {**self.follow.info, "arm": self.follow.arm, "backward": self.follow.backward,
+                                                             "firm": next((k for k, v in FIRMNESS.items() if v == self.follow.hold_rad), "")}),
+                         "box": getattr(self, "follow_box", False)}
         out["height"] = getattr(c, "mode_height", None)
         out["armed"] = bool(getattr(self.sup, "armed", False))
         out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
@@ -500,8 +506,26 @@ class OperatorRuntime:
                 if self.follow_mode != "off":
                     raise PermissionError("follow hand holds the arms: switch it off first")
                 self.controller.steady_upper_body = p["steady_arms"] is True
+            guard = getattr(getattr(self, "obstacle", None), "distance", None)
+            if self.follow is not None:
+                if p.get("follow_arm") in ARMS and p["follow_arm"] != self.follow.arm:
+                    self.follow.arm = p["follow_arm"]
+                    self.follow.reset()                       # raise the other hand from scratch
+                if p.get("follow_firm") in FIRMNESS:
+                    self.follow.hold_rad = FIRMNESS[p["follow_firm"]]
+                if p.get("follow_back") is not None:
+                    self.follow.backward = p["follow_back"] is True
+                if p.get("follow_box") is not None:
+                    self.follow_box = p["follow_box"] is True
+                if p.get("follow_rezero"):
+                    self.follow.rezero()
+                self._guide_side()
+            if p.get("depth") is not None and getattr(guard, "depth_state", None) is not None:
+                guard.depth_wanted = p["depth"] is True
+                self._safe_log("depth_camera", {"wanted": guard.depth_wanted})
             out = self.walk_settings()
-            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor", "normal_walk", "push_stop", "steady_arms")}})
+            self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor", "normal_walk", "push_stop", "steady_arms")},
+                                            "follow": {k: out["follow"].get(k) for k in ("arm", "firm", "backward", "box")}})
             return out
 
     def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
@@ -887,6 +911,7 @@ class OperatorRuntime:
                 return False, "release every key first"
             if mode == "free" and confirm != "FOLLOW":
                 return False, "type exactly: FOLLOW"
+            self.follow_why = ""
             if self.follow_mode == "off":
                 self.follow.reset()
                 self._follow_steady = self.controller.steady_upper_body
@@ -902,8 +927,19 @@ class OperatorRuntime:
         self.follow.reset()
         if hasattr(self.controller, "follow_arms"):
             self.controller.follow_arms = False
+            self.controller.follow_ref = None
             self.controller.steady_upper_body = bool(self._follow_steady)
+        self.follow_why = why
+        self._guide_side()
         self._safe_log("follow", {"mode": "off", "why": why})
+
+    def _guide_side(self) -> None:
+        """Tell the obstacle guard which side the person leading stands on (0 = nobody, or the page switch is off)."""
+        guard = getattr(getattr(self, "obstacle", None), "distance", None)
+        if not hasattr(guard, "guide_side"):
+            return
+        on = getattr(self, "follow_mode", "off") != "off" and getattr(self, "follow_box", False)
+        guard.guide_side = (1 if self.follow.arm == "left" else -1) if on else 0
 
     def _follow_tick(self, now: float) -> None:
         """Lock held. The hand's wish becomes the target only while that mode allows motion; the obstacle stage still runs after."""
@@ -913,7 +949,15 @@ class OperatorRuntime:
             self._follow_off("disarmed or left the Joystick tab")
             return
         q = {} if self.state is None else dict(zip(self.state.joint_names, self.state.joint_pos))
-        vx, wz = self.follow.update(now, q, not self._follow_moving)
+        taus = None if self.state is None or getattr(self, "meta", None) is None else self.meta.extra.get("motor_tau")
+        tau = None if taus is None else dict(zip(self.state.joint_names, taus))
+        vx, wz = self.follow.update(now, q, not self._follow_moving, tau)
+        if self.follow.trip:
+            self.sup.ramp.reset()
+            self._follow_off("arm force too high (%s)" % self.follow.trip)
+            return
+        self.controller.follow_ref = self.follow.ref
+        self._guide_side()
         hb = self.sup.heartbeat_age(now)
         alive = not self.sup.inhibited and not self.sup._need_neutral and hb is not None and 0.0 <= hb <= self.lim.deadman_timeout_s
         allowed = self.follow_mode == "free" and alive or self.follow_mode == "hold" and self.sup.motion_authorised(now)

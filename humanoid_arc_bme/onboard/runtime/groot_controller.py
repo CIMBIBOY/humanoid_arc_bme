@@ -255,7 +255,8 @@ class GrootPlannerController(Controller):
         self._last_state = None                       # newest robot state seen by step() / idle() (set_deploy_heading)
         # Walking card switch: click-to-go sends normal walk (mode 2) at the asked speed. driving_nav is set by the runtime every tick.
         self.nav_normal_walk, self.driving_nav = False, False
-        self.follow_arms = False      # follow hand: the arms stay in the steady pose while pulled (no yielding: the pull is the signal)
+        # follow hand: the arms follow nav/hand_follow's compliant reference (17 upper-body values) instead of the steady pose
+        self.follow_arms, self.follow_ref = False, None
         self.steady_upper_body = bool(steady_upper_body) and os.environ.get("G1_STEADY") != "0"
         self._steady: list[float] | None = None       # last applied steady pose (None = the planner's own upper body)
         self._blocked_s, self._yield = 0.0, None      # an arm held off the steady pose: stop pushing (_arms_blocked)
@@ -569,6 +570,7 @@ class GrootPlannerController(Controller):
             self._steady, self._blocked_s, self._yield = None, 0.0, None
             return
         prev = self._steady
+        goal = self.follow_ref if self.follow_arms and self.follow_ref is not None else STEADY_BODY
         if self._arms_blocked(prev, state, dt):
             return
         if prev is None:
@@ -576,7 +578,7 @@ class GrootPlannerController(Controller):
             prev = [measured.get(n) for n in UPPER_BODY_JOINTS]
             if any(q is None for q in prev):
                 return
-        self._steady, _events = clamp_joint_targets(UPPER_BODY_JOINTS, list(STEADY_BODY), prev, max(dt, 1e-3), self.limits)
+        self._steady, _events = clamp_joint_targets(UPPER_BODY_JOINTS, list(goal), prev, max(dt, 1e-3), self.limits)
 
     def _arms_blocked(self, sent, state, dt: float) -> bool:
         """An arm held off the steady pose (resting on a table) is left where it is: pushing on overheated a wrist (2026-12-15).

@@ -242,6 +242,14 @@ for (const ev of ["pointerup", "pointercancel", "pointerleave"]) $("fhold").addE
 $("fhold").addEventListener("pointerdown", (e) => { e.preventDefault(); followHeld = true; });
 window.addEventListener("blur", () => { followHeld = false; });
 document.addEventListener("visibilitychange", () => { followHeld = false; });
+$("farm").onchange = () => setWalk({ follow_arm: $("farm").value });
+$("ffirm").onchange = () => setWalk({ follow_firm: $("ffirm").value });
+$("fback").onchange = () => setWalk({ follow_back: $("fback").checked });
+$("fzero").onclick = () => setWalk({ follow_rezero: true });
+$("fbox").onchange = async () => {
+  if ($("fbox").checked && !(await ask("The guard will NOT see things above 0.5 m on your side of the robot (table edges, shelves). Only you stop it there."))) { $("fbox").checked = false; return; }
+  setWalk({ follow_box: $("fbox").checked });
+};
 $("fmode").onchange = async () => {
   const m = $("fmode").value; let confirm = "";
   if (m === "free") confirm = await ask("FOLLOW THE PULL ALONE: anyone who pulls or bumps its arm can make it walk. STOP in reach.", "FOLLOW") || "";
@@ -253,8 +261,12 @@ function showFollow(f) {
   if (!f) return;
   if (document.activeElement !== $("fmode") && !askOpen) $("fmode").value = f.mode;
   $("fhold").hidden = f.mode !== "hold";
-  $("fmsg").textContent = f.mode === "off" ? "" : !f.ready ? (f.why || "waiting") :
-    `pull: forward ${f.forward}, left ${f.left} rad -> ${f.vx > 0 ? "walk" : f.vx < 0 ? "back" : "stand"}${f.wz > 0 ? " + left" : f.wz < 0 ? " + right" : ""}${f.yank ? " (too hard)" : ""}`;
+  if (f.arm) { $("farm").value = f.arm; if (f.firm) $("ffirm").value = f.firm; }
+  $("fback").checked = !!f.backward;
+  if (!askOpen) $("fbox").checked = !!f.box;
+  const what = { ready: "take the hand", tare: "hold it still", lead: "pull to lead" }[f.state] || f.why || "waiting";
+  $("fmsg").textContent = f.mode === "off" ? (f.why_off && f.why_off !== "operator" ? "off: " + f.why_off : "") :
+    !f.ready ? (f.why || "waiting") : what + (f.vx > 0 ? ": walk" : f.vx < 0 ? ": back" : "") + (f.wz > 0 ? " + left" : f.wz < 0 ? " + right" : "") + (f.moving ? " (moving)" : "");
 }
 const holdNow = () => holdBtn || keys.has("g");   // path (curvature): the G key is a second HOLD input, release = stop
 function curvatureCmd() {
@@ -659,6 +671,10 @@ function showWalk(w) {
   $("wpushrow").hidden = w.push_stop === null || w.push_stop === undefined;
   $("wpush").checked = !!w.push_stop;
   $("wsteady").checked = !!w.steady_arms;
+  $("wdepthrow").hidden = !w.depth;
+  $("wdepth").checked = !!(w.depth && w.depth.wanted);
+  $("wdepthmsg").textContent = !w.depth || w.depth.state === "on" ? "" :
+    w.depth.state === "released" ? "camera free for others: LOW OBJECTS NEAR THE FEET ARE NOT SEEN" : w.depth.state;
   sel.disabled = !w.armed;
   sel.title = w.armed ? "" : "arm first: arming goes back to slow walk";
   const s = w.sending;
@@ -669,7 +685,7 @@ async function pollWalk() {
   const r = await api("/api/walk", undefined, 1500); if (r.ok && r.j && !walkEditing) showWalk(r.j);
 }
 async function setWalk(body) {
-  const nav = !("mode" in body || "height" in body || "push_stop" in body || "steady_arms" in body), out = $(nav ? "navmsg" : "wmsg");
+  const nav = !("mode" in body || "height" in body || "push_stop" in body || "steady_arms" in body || "depth" in body || Object.keys(body).some((k) => k.startsWith("follow_"))), out = $(nav ? "navmsg" : "wmsg");
   const r = await api("/api/walk", body, 3000);
   out.textContent = r.status === 0 ? "no answer" : r.ok ? (nav ? "saved for the next goal" : "mode set") : "refused: " + reason(r);
   if (r.ok && r.j) showWalk(r.j);
@@ -691,6 +707,7 @@ $("wheight").oninput = () => { walkEditing = true; $("wheightval").textContent =
 $("wheight").onchange = () => setWalk({ height: Number($("wheight").value) });
 $("wfloor").onchange = () => setWalk({ walk_floor: $("wfloor").checked });
 $("wpush").onchange = () => setWalk({ push_stop: $("wpush").checked });
+$("wdepth").onchange = () => setWalk({ depth: $("wdepth").checked });
 $("wsteady").onchange = () => setWalk({ steady_arms: $("wsteady").checked });
 $("wnormal").onchange = () => setWalk({ normal_walk: $("wnormal").checked });
 
