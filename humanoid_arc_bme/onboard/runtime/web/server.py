@@ -237,6 +237,9 @@ class WebApp:
             return self._json(r, code)
         if path == "/api/walk":
             return self._json(rt.set_walk_settings(p, client=client))
+        if path == "/api/follow":
+            ok, why = rt.set_follow(str(p.get("mode", "off")), str(p.get("confirm", "")))
+            return self._json({"ok": ok, "reason": why}, 200 if ok else 409)
         if path == "/api/say":
             return self._json(rt.say(p))
         if path == "/api/heartbeat":

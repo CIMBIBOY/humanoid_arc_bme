@@ -92,6 +92,8 @@ class Check:
 
 
 class OperatorRuntime:
+    follow_mode, _follow_moving, _follow_keys, follow = "off", False, False, None     # follow hand (set up in __init__)
+
     def __init__(self, io, controllers: dict, op_limits: OperatorLimits, safety: SafetyLayer, runlog, sink=None, cameras=None,
                  cfg: RuntimeConfig | None = None, shadow=None, nav=None, default_controller: str | None = None,
                  clock=time.monotonic, wall=time.time, sleep=time.sleep, disk_free=None, obstacle=None):
@@ -122,6 +124,10 @@ class OperatorRuntime:
         self._select_error: str | None = None
         self.owner: str | None = None  # client id that armed; only it may send heartbeats while armed
         self.mode = "teleop"  # teleop | curvature | waypoints | ros
+        from ..nav.hand_follow import HandFollow
+
+        self.follow, self.follow_mode = HandFollow(), "off"      # grab the forearm and walk (nav/hand_follow.py)
+        self._follow_keys, self._follow_moving, self._follow_log, self._follow_steady = False, False, 0.0, None
         self._external: tuple | None = None  # (stamp, (vx, vy, wz)) from ROS cmd_vel
         self.state = None
         self.meta = None
@@ -331,6 +337,7 @@ class OperatorRuntime:
                 if self.mode == "waypoints":
                     self._end_path()                          # leaving the tab ends the route: coming back never resumes it
                 self.mode = mode
+            self._follow_keys = any(abs(v) > 1e-9 for v in tgt)       # drive keys win over the hand
             applied = self.sup.heartbeat(now, tgt, mode, held=held, validated=True)
             back = getattr(self.sup, "heartbeat_back", None)
             if back is not None:
@@ -428,6 +435,7 @@ class OperatorRuntime:
         c = self.controller
         out["mode"] = getattr(c, "walk_mode", None)
         out["normal_walk"] = bool(getattr(c, "nav_normal_walk", False))
+        out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, **({} if self.follow is None else self.follow.info)}
         out["height"] = getattr(c, "mode_height", None)
         out["armed"] = bool(getattr(self.sup, "armed", False))
         out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
@@ -797,6 +805,7 @@ class OperatorRuntime:
             env = None if permit is None else dataclasses.replace(self.lim, vx_min=permit.vx_min, vx_max=permit.vx_max,
                                                                    vy_max=permit.vy_max, wz_max=permit.wz_max)
             self.sup.set_target(self._source_target(now), self.mode, now=now, envelope=env)
+        self._follow_tick(now)
         was_inhibited = self.sup.inhibited
         self.sup.check(now, self.state_age, tilt, self.controller.fault() if self.controller else "no controller")
         if self.sup.inhibited and not was_inhibited:          # heartbeat lost, deadman_action inhibit: IDLE now, stay armed
@@ -850,12 +859,78 @@ class OperatorRuntime:
             self._last_plot = now
             self._plot.append(self._plot_row(now, tilt))
 
+    def set_follow(self, mode: str, confirm: str = "") -> tuple[bool, str]:
+        """Page card: off | measure | hold | free. Off always works; the others need ARM, the Joystick tab and no key pressed."""
+        from ..nav.hand_follow import MODES
+
+        with self._locked():
+            if mode not in MODES:
+                return False, "unknown follow mode"
+            if mode == "off":
+                self._follow_off("operator")
+                return True, ""
+            if not hasattr(self.controller, "follow_arms"):
+                return False, "this controller cannot hold the arms"
+            if not self.sup.armed or self.mode != "teleop":
+                return False, "arm first, on the Joystick tab"
+            if self._follow_keys:
+                return False, "release every key first"
+            if mode == "free" and confirm != "FOLLOW":
+                return False, "type exactly: FOLLOW"
+            if self.follow_mode == "off":
+                self.follow.reset()
+                self._follow_steady = self.controller.steady_upper_body
+                self.controller.steady_upper_body = self.controller.follow_arms = True
+            self.follow_mode = mode
+            self._safe_log("follow", {"mode": mode})
+            return True, ""
+
+    def _follow_off(self, why: str) -> None:
+        if self.follow_mode == "off":
+            return
+        self.follow_mode, self._follow_moving = "off", False
+        self.follow.reset()
+        if hasattr(self.controller, "follow_arms"):
+            self.controller.follow_arms = False
+            self.controller.steady_upper_body = bool(self._follow_steady)
+        self._safe_log("follow", {"mode": "off", "why": why})
+
+    def _follow_tick(self, now: float) -> None:
+        """Lock held. The hand's wish becomes the target only while that mode allows motion; the obstacle stage still runs after."""
+        if self.follow_mode == "off":
+            return
+        if not self.sup.armed or self.mode != "teleop" or not hasattr(self.controller, "follow_arms"):
+            self._follow_off("disarmed or left the Joystick tab")
+            return
+        q = {} if self.state is None else dict(zip(self.state.joint_names, self.state.joint_pos))
+        vx, wz = self.follow.update(now, q, not self._follow_moving)
+        hb = self.sup.heartbeat_age(now)
+        alive = not self.sup.inhibited and not self.sup._need_neutral and hb is not None and 0.0 <= hb <= self.lim.deadman_timeout_s
+        allowed = self.follow_mode == "free" and alive or self.follow_mode == "hold" and self.sup.motion_authorised(now)
+        if self._follow_keys:
+            self._follow_moving = False
+        else:
+            tgt = (vx, 0.0, wz) if allowed else (0.0, 0.0, 0.0)
+            moving = any(abs(v) > 1e-9 for v in tgt)
+            self.sup.set_target(tgt, "follow")
+            if self._follow_moving and not moving:             # let go: stop now, no ramp down
+                self.sup.ramp.reset()
+                if hasattr(self.controller, "brake_now"):
+                    self.controller.brake_now(now)
+            self._follow_moving = moving
+        if now - self._follow_log >= 0.5:
+            self._follow_log = now
+            self._safe_log("follow", {"mode": self.follow_mode, "allowed": allowed, **self.follow.info})
+
     def _push_stop(self, now: float, cmd: tuple, permit=None) -> tuple:
         """The robot's motion differs from the command (someone pushes, holds or turns it): command zero NOW and stay armed and standing, the
         same state as a lost heartbeat (inhibit): motion again only after the operator released every key / HOLD once. Never raises.
         Not judged while a non-navigation skill permit drives (a door task pushes and pulls on purpose; the skill has its own checks)."""
         g = self.push_guard
         if g is None:
+            return cmd
+        if getattr(self, "follow_mode", "off") != "off":       # being pulled is the point here
+            g.reset()
             return cmd
         if permit is not None and getattr(permit, "skill", "") != "nav":     # a door / handle skill pushes and pulls on purpose; a nav walk is judged
             g.reset()

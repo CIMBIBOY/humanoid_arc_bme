@@ -180,6 +180,13 @@
       <p class="hint">Joystick driving only. Choose it after ARM: arm, disarm, STOP or leaving this tab go back to slow walk. Anything else needs a typed confirmation; only slow walk has been run on this robot.</p>
       <p id="wnow" class="hint"></p>
       <p id="wmsg" class="msg"></p>
+      <div class="row"><span class="hint">Follow hand</span><select id="fmode" class="grow">
+        <option value="off">off</option><option value="measure">measure only (never moves)</option>
+        <option value="hold">follow while HOLD is pressed</option><option value="free">follow the pull alone</option></select></div>
+      <button class="btn gap-top" id="fhold" hidden>HOLD TO FOLLOW</button>
+      <p id="fmsg" class="msg"></p>
+      <p class="hint">Arm, choose a mode, leave its arms alone for 3 s, then hold it by the forearm and walk beside it, not in front (the
+        obstacle guard would stop it). Pull forward, back or sideways; let go to stop.</p>
       <p class="hint"><b>Hold to run.</b> The robot moves only while you press the pad or hold a drive key
         (W/S forward-back, Q/E turn, A/D sideways). <b>R</b>, Space or Esc = STOP. Releasing commands zero (the robot stands, still armed). After ARM,
         release every input once before the first move (a key held across arming is ignored).

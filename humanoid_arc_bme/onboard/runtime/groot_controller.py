@@ -255,6 +255,7 @@ class GrootPlannerController(Controller):
         self._last_state = None                       # newest robot state seen by step() / idle() (set_deploy_heading)
         # Walking card switch: click-to-go sends normal walk (mode 2) at the asked speed. driving_nav is set by the runtime every tick.
         self.nav_normal_walk, self.driving_nav = False, False
+        self.follow_arms = False      # follow hand: the arms stay in the steady pose while pulled (no yielding: the pull is the signal)
         self.steady_upper_body = bool(steady_upper_body) and os.environ.get("G1_STEADY") != "0"
         self._steady: list[float] | None = None       # last applied steady pose (None = the planner's own upper body)
         self._blocked_s, self._yield = 0.0, None      # an arm held off the steady pose: stop pushing (_arms_blocked)
@@ -583,7 +584,7 @@ class GrootPlannerController(Controller):
         if self._yield is not None:
             self._steady = self._yield
             return True
-        if sent is None or state is None:
+        if self.follow_arms or sent is None or state is None:
             return False
         measured = dict(zip(state.joint_names, state.joint_pos))
         q = [measured.get(n) for n in UPPER_BODY_JOINTS]

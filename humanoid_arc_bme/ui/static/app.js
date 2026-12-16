@@ -233,8 +233,28 @@ function teleopCmd() {
   // reverse is all or nothing: the speed slider scaled it below the 0.3 m/s the robot starts walking at (2026-12-14: S never stepped).
   // A stick pushed only slightly back (sideways, turning) does not reverse.
   const vx = !held ? 0 : d.fx >= 0 ? clampv(d.fx * e.vx_max * s, e.vx_min, e.vx_max) : d.fx < -0.3 ? e.vx_min : 0;
+  if (!held && followHeld) return { mode: "teleop", held: true, vx: 0, vy: 0, wz: 0, src: "follow" };   // HOLD TO FOLLOW: no velocity
   return { mode: "teleop", held, vx, vy: held ? clampv(d.fy * e.vy_max * s, -e.vy_max, e.vy_max) : 0,
            wz: held ? clampv(d.fw * e.wz_max * tscale(), -e.wz_max, e.wz_max) : 0, src: d.src };
+}
+let followHeld = false;
+for (const ev of ["pointerup", "pointercancel", "pointerleave"]) $("fhold").addEventListener(ev, () => { followHeld = false; });
+$("fhold").addEventListener("pointerdown", (e) => { e.preventDefault(); followHeld = true; });
+window.addEventListener("blur", () => { followHeld = false; });
+document.addEventListener("visibilitychange", () => { followHeld = false; });
+$("fmode").onchange = async () => {
+  const m = $("fmode").value; let confirm = "";
+  if (m === "free") confirm = await ask("FOLLOW THE PULL ALONE: anyone who pulls or bumps its arm can make it walk. STOP in reach.", "FOLLOW") || "";
+  const r = await api("/api/follow", { mode: m, confirm }, 2000);
+  if (!r.ok) { $("fmsg").textContent = "refused: " + reason(r); $("fmode").value = "off"; }
+  $("fmode").blur();
+};
+function showFollow(f) {
+  if (!f) return;
+  if (document.activeElement !== $("fmode") && !askOpen) $("fmode").value = f.mode;
+  $("fhold").hidden = f.mode !== "hold";
+  $("fmsg").textContent = f.mode === "off" ? "" : !f.ready ? (f.why || "waiting") :
+    `pull: forward ${f.forward}, left ${f.left} rad -> ${f.vx > 0 ? "walk" : f.vx < 0 ? "back" : "stand"}${f.wz > 0 ? " + left" : f.wz < 0 ? " + right" : ""}${f.yank ? " (too hard)" : ""}`;
 }
 const holdNow = () => holdBtn || keys.has("g");   // path (curvature): the G key is a second HOLD input, release = stop
 function curvatureCmd() {
@@ -635,6 +655,7 @@ function showWalk(w) {
   }
   $("wfloor").checked = w.walk_floor;
   $("wnormal").checked = !!w.normal_walk;
+  showFollow(w.follow);
   sel.disabled = !w.armed;
   sel.title = w.armed ? "" : "arm first: arming goes back to slow walk";
   const s = w.sending;

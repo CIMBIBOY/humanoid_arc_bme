@@ -270,7 +270,7 @@ class Supervisor:
         self._hb_times = [t for t in self._hb_times if now - t <= 1.0] + [now]
         # RELEASE = BRAKE (UI-LAT 1): the operator let go (held false or an all-zero target after a non-zero one): no deceleration ramp,
         # the command is zero now (the planner adapter sends IDLE at once). Only ever reduces the command.
-        self.braked = bool(self.armed and source == "teleop" and any(abs(v) > 1e-9 for v in self.target) and all(v == 0.0 for v in tgt))
+        self.braked = bool(self.armed and source == "teleop" and self.source != "follow" and any(abs(v) > 1e-9 for v in self.target) and all(v == 0.0 for v in tgt))
         if self.braked:
             self.ramp.reset()
         self.held = held
