@@ -45,7 +45,8 @@ def test_walk_mode_that_cannot_move_and_changes_while_moving_are_refused(rt):
         rt.set_walk_settings({"speed": float("nan")})
     rt.sup = SimpleNamespace(armed=True, held=True, target=(0.0, 0.0, 0.0))
     with pytest.raises(PermissionError):
-        rt.set_walk_settings({"speed": 0.35})
+        rt.set_walk_settings({"walk_floor": False})
+    assert rt.set_walk_settings({"speed": 0.35})["speed"] == 0.35        # speed and turn rate may change while moving
 
 
 def test_special_modes_need_the_typed_phrase_and_the_speed_limit(rt):
@@ -106,3 +107,18 @@ def test_squat_does_not_go_below_its_floor():
     c = GrootPlannerController(SimpleNamespace(send=lambda m: None), enabled=True, select_planner=False, threaded=False, clock=lambda: 0.0)
     c.set_mode(4, 0.2)
     assert c.mode_height == 0.55
+
+
+def test_the_sliders_survive_a_restart(tmp_path, monkeypatch):
+    from humanoid_arc_bme.onboard.runtime import path_follow as pf
+
+    monkeypatch.delenv("G1_GOAL_SPEED", raising=False)
+    before = dict(pf.GOAL_LIMITS)
+    try:
+        f = tmp_path / "walk_speed.json"
+        f.write_text('{"speed": 0.4, "turn": 0.3}')
+        pf.set_goal_speed(0.5, 0.5, env="0.5")
+        assert "0.40" in pf.restore_walk_speed(f, 0.5, 0.5) and pf.GOAL_LIMITS["v_fwd_max"] == 0.4 and pf.GOAL_LIMITS["wz_max"] == 0.3
+        assert "none" in pf.restore_walk_speed(tmp_path / "no.json", 0.5, 0.5)
+    finally:
+        pf.GOAL_LIMITS.update(before)

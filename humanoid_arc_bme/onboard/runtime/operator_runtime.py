@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import collections
 import dataclasses
+import json
 import math
 import sys
 import os
@@ -31,6 +32,7 @@ import shutil
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from humanoid_arc_bme.onboard.api.contract import BaseVelocity
 from humanoid_arc_bme.onboard.api.safety import SafetyLayer, clamp_base
@@ -442,7 +444,7 @@ class OperatorRuntime:
         guard = getattr(getattr(self, "obstacle", None), "distance", None)
         out["depth"] = None if getattr(guard, "depth_state", None) is None else {"wanted": guard.depth_wanted, "state": guard.depth_state}
         out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, "why_off": getattr(self, "follow_why", ""),
-                         **({} if self.follow is None else {**self.follow.info, "arm": self.follow.arm, "backward": self.follow.backward,
+                         **({} if self.follow is None else {**self.follow.info, "arm": self.follow.arm, 
                                                              "firm": next((k for k, v in FIRMNESS.items() if v == self.follow.hold_rad), "")}),
                          "box": getattr(self, "follow_box", False)}
         out["height"] = getattr(c, "mode_height", None)
@@ -463,7 +465,10 @@ class OperatorRuntime:
         from . import path_follow, sonic_modes
 
         with self._locked():
-            if self.sup.armed and (self.sup.held or any(abs(v) > 1e-9 for v in self.sup.target)):
+            # speed and turn rate only shape the next goal / replan: they may be changed at any time (a refused change looked like the
+            # slider jumping back, 2026-12-16). Everything else only while standing.
+            other = any(v is not None for k, v in p.items() if k not in ("speed", "turn"))
+            if other and self.sup.armed and (self.sup.held or any(abs(v) > 1e-9 for v in self.sup.target)):
                 raise PermissionError("change walking settings only while standing: release every key / HOLD first")
             num = lambda k: float(p[k]) if p.get(k) is not None else None
             speed, turn, mode = num("speed"), num("turn"), num("mode")
@@ -513,8 +518,6 @@ class OperatorRuntime:
                     self.follow.reset()                       # raise the other hand from scratch
                 if p.get("follow_firm") in FIRMNESS:
                     self.follow.hold_rad = FIRMNESS[p["follow_firm"]]
-                if p.get("follow_back") is not None:
-                    self.follow.backward = p["follow_back"] is True
                 if p.get("follow_box") is not None:
                     self.follow_box = p["follow_box"] is True
                 if p.get("follow_rezero"):
@@ -524,8 +527,13 @@ class OperatorRuntime:
                 guard.depth_wanted = p["depth"] is True
                 self._safe_log("depth_camera", {"wanted": guard.depth_wanted})
             out = self.walk_settings()
+            if (speed is not None or turn is not None) and getattr(self, "walk_file", None):
+                try:                                                  # kept for the next start of the page
+                    Path(self.walk_file).write_text(json.dumps({"speed": out["speed"], "turn": out["turn"]}))
+                except OSError:
+                    pass
             self._safe_log("walk_settings", {"client": client, **{k: out[k] for k in ("mode", "height", "speed", "turn", "walk_floor", "normal_walk", "push_stop", "steady_arms")},
-                                            "follow": {k: out["follow"].get(k) for k in ("arm", "firm", "backward", "box")}})
+                                            "follow": {k: out["follow"].get(k) for k in ("arm", "firm", "box")}})
             return out
 
     def clear_obstacle_memory(self, confirm: str, client: str = "local") -> dict:
@@ -903,6 +911,8 @@ class OperatorRuntime:
             if mode == "off":
                 self._follow_off("operator")
                 return True, ""
+            if mode != "measure":       # 2026-12-16: the pull reading walked the robot backwards; no walking until a recording is analysed
+                return False, "measure only: the pull reading is not reliable yet"
             if not hasattr(self.controller, "follow_arms"):
                 return False, "this controller cannot hold the arms"
             if not self.sup.armed or self.mode != "teleop":
@@ -972,6 +982,10 @@ class OperatorRuntime:
                 if hasattr(self.controller, "brake_now"):
                     self.controller.brake_now(now)
             self._follow_moving = moving
+        if self.follow_mode == "measure" and getattr(self.follow, "prompt", ""):
+            if now - getattr(self, "_rec_log", 0.0) >= 0.1:
+                self._rec_log = now
+                self._safe_log("follow_rec", self.follow.sample(q, tau))
         if now - self._follow_log >= 0.5:
             self._follow_log = now
             self._safe_log("follow", {"mode": self.follow_mode, "allowed": allowed, **self.follow.info})

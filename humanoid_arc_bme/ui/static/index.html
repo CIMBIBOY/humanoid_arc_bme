@@ -186,17 +186,11 @@
       <label class="check" id="wdepthrow" title="Untick to give the depth camera to other programs while everything else keeps running. The obstacle guard then has the lidar only: low objects closer than about 1 m are NOT seen."><input type="checkbox" id="wdepth"> Depth camera</label>
       <p id="wdepthmsg" class="msg cw"></p>
       <div class="row"><span class="hint">Follow hand</span><select id="fmode" class="grow">
-        <option value="off">off</option><option value="measure">measure only (never moves)</option>
-        <option value="hold">follow while HOLD is pressed</option><option value="free">follow the pull alone</option></select></div>
+        <option value="off">off</option><option value="measure">measure and record (never walks)</option></select></div>
       <div class="row"><span class="hint">Offered hand</span><select id="farm" class="grow"><option value="left">left</option><option value="right">right</option></select>
         <span class="hint">holds</span><select id="ffirm" class="grow"><option value="soft">softly</option><option value="normal">normally</option><option value="firm">firmly</option></select></div>
-      <label class="check"><input type="checkbox" id="fback"> Walk backwards when pushed</label>
-      <label class="check" title="While follow hand is on: things above 0.5 m on the side of the offered hand (0.1 to 0.8 m out, 0.3 m behind to 0.8 m ahead) are NOT obstacles, so you can walk beside the robot."><input type="checkbox" id="fbox"> Obstacle guard ignores my side</label>
-      <button class="btn small" id="fzero" title="Take the arm's present position as 'not pulling'.">Re-zero the pull</button>
-      <button class="btn gap-top" id="fhold" hidden>HOLD TO FOLLOW</button>
       <p id="fmsg" class="msg"></p>
-      <p class="hint">Arm, choose a mode, leave its arms alone for 3 s, then hold it by the forearm and walk beside it, not in front (the
-        obstacle guard would stop it). Pull forward, back or sideways; let go to stop.</p>
+      <p class="hint">Records how its arm moves when you pull it; it does not walk. Arm, choose measure, stand on the robot's side of the offered hand and do what the line above says.</p>
       <p class="hint"><b>Hold to run.</b> The robot moves only while you press the pad or hold a drive key
         (W/S forward-back, Q/E turn, A/D sideways). <b>R</b>, Space or Esc = STOP. Releasing commands zero (the robot stands, still armed). After ARM,
         release every input once before the first move (a key held across arming is ignored).

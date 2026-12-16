@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import json
 import math
 import os
 import threading
 import time
+from pathlib import Path
 
 FIX_STALE_S = 0.5            # click-to-go walks only on a pose at most this old
 FIX_JUMP_M, FIX_JUMP_RAD = 0.3, 0.4
@@ -55,6 +57,19 @@ def set_goal_turn(wz: float, wz_limit: float = 0.5) -> float:
     """Fastest turn toward a goal (rad/s), 0.2 .. 0.5, never above the operator limits file. Call after set_goal_speed (which resets it)."""
     GOAL_LIMITS["wz_max"] = max(0.2, min(0.5, float(wz), float(wz_limit)))
     return GOAL_LIMITS["wz_max"]
+
+
+def restore_walk_speed(path, vx_limit: float, wz_limit: float) -> str:
+    """The speed and turn rate last chosen on the page (operator_runtime writes the file). G1_GOAL_SPEED wins over the file's speed."""
+    try:
+        saved = json.loads(Path(path).read_text())
+        speed, turn = float(saved["speed"]), float(saved["turn"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "click-to-go sliders: none saved"
+    if not os.environ.get("G1_GOAL_SPEED"):
+        set_goal_speed(vx_limit, wz_limit, env=str(speed))
+    set_goal_turn(turn, wz_limit)
+    return f"click-to-go sliders as last set: {GOAL_LIMITS['v_fwd_max']:.2f} m/s, {GOAL_LIMITS['wz_max']:.2f} rad/s"
 
 
 def set_walk_floor(on: bool) -> bool:

@@ -398,6 +398,10 @@ def build_operator(args, clock=time.monotonic):
             TUNE["start_speed"] = 0.0 if os.environ.get("G1_WALK_START") == "0" else 0.3      # a walk starts at 0.3, not from zero
             TUNE["walk_wz_max"] = (rcfg.get("groot") or {}).get("walk_wz_max")      # the same limit the controller applies
             print(f"click-to-go speed: {set_goal_speed(rt.sup.lim.vx_max, rt.sup.lim.wz_max):.2f} m/s", flush=True)
+            if args.io != "fake":       # the page's sliders survive a restart (G1_GOAL_SPEED, when given, wins)
+                from humanoid_arc_bme.onboard.runtime.path_follow import restore_walk_speed
+                rt.walk_file = Path("~/g1_runs/walk_speed.json").expanduser()
+                print(restore_walk_speed(rt.walk_file, rt.sup.lim.vx_max, rt.sup.lim.wz_max), flush=True)
             if rt.sup.lim.vx_max < 0.32:
                 print("click-to-go WILL NOT WALK: the limits file allows less than the robot's walking speed (use g1_limits_today.yaml)", flush=True)
             rt.nav.held_fn = lambda: bool(rt.sup.motion_authorised(rt.clock()))      # HOLD accepted, not just pressed

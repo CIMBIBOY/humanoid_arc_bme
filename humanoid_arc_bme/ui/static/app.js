@@ -233,40 +233,23 @@ function teleopCmd() {
   // reverse is all or nothing: the speed slider scaled it below the 0.3 m/s the robot starts walking at (2026-12-14: S never stepped).
   // A stick pushed only slightly back (sideways, turning) does not reverse.
   const vx = !held ? 0 : d.fx >= 0 ? clampv(d.fx * e.vx_max * s, e.vx_min, e.vx_max) : d.fx < -0.3 ? e.vx_min : 0;
-  if (!held && followHeld) return { mode: "teleop", held: true, vx: 0, vy: 0, wz: 0, src: "follow" };   // HOLD TO FOLLOW: no velocity
   return { mode: "teleop", held, vx, vy: held ? clampv(d.fy * e.vy_max * s, -e.vy_max, e.vy_max) : 0,
            wz: held ? clampv(d.fw * e.wz_max * tscale(), -e.wz_max, e.wz_max) : 0, src: d.src };
 }
-let followHeld = false;
-for (const ev of ["pointerup", "pointercancel", "pointerleave"]) $("fhold").addEventListener(ev, () => { followHeld = false; });
-$("fhold").addEventListener("pointerdown", (e) => { e.preventDefault(); followHeld = true; });
-window.addEventListener("blur", () => { followHeld = false; });
-document.addEventListener("visibilitychange", () => { followHeld = false; });
 $("farm").onchange = () => setWalk({ follow_arm: $("farm").value });
 $("ffirm").onchange = () => setWalk({ follow_firm: $("ffirm").value });
-$("fback").onchange = () => setWalk({ follow_back: $("fback").checked });
-$("fzero").onclick = () => setWalk({ follow_rezero: true });
-$("fbox").onchange = async () => {
-  if ($("fbox").checked && !(await ask("The guard will NOT see things above 0.5 m on your side of the robot (table edges, shelves). Only you stop it there."))) { $("fbox").checked = false; return; }
-  setWalk({ follow_box: $("fbox").checked });
-};
 $("fmode").onchange = async () => {
-  const m = $("fmode").value; let confirm = "";
-  if (m === "free") confirm = await ask("FOLLOW THE PULL ALONE: anyone who pulls or bumps its arm can make it walk. STOP in reach.", "FOLLOW") || "";
-  const r = await api("/api/follow", { mode: m, confirm }, 2000);
+  const r = await api("/api/follow", { mode: $("fmode").value }, 2000);
   if (!r.ok) { $("fmsg").textContent = "refused: " + reason(r); $("fmode").value = "off"; }
   $("fmode").blur();
 };
 function showFollow(f) {
   if (!f) return;
   if (document.activeElement !== $("fmode") && !askOpen) $("fmode").value = f.mode;
-  $("fhold").hidden = f.mode !== "hold";
   if (f.arm) { $("farm").value = f.arm; if (f.firm) $("ffirm").value = f.firm; }
-  $("fback").checked = !!f.backward;
-  if (!askOpen) $("fbox").checked = !!f.box;
   const what = { ready: "take the hand", tare: "hold it still", lead: "pull to lead" }[f.state] || f.why || "waiting";
   $("fmsg").textContent = f.mode === "off" ? (f.why_off && f.why_off !== "operator" ? "off: " + f.why_off : "") :
-    !f.ready ? (f.why || "waiting") : what + (f.vx > 0 ? ": walk" : f.vx < 0 ? ": back" : "") + (f.wz > 0 ? " + left" : f.wz < 0 ? " + right" : "") + (f.moving ? " (moving)" : "");
+    !f.ready ? (f.why || "waiting") : f.prompt || what;
 }
 const holdNow = () => holdBtn || keys.has("g");   // path (curvature): the G key is a second HOLD input, release = stop
 function curvatureCmd() {

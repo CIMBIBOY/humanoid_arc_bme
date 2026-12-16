@@ -54,7 +54,7 @@ def test_the_pull_meets_bounded_force_and_the_return_is_slow():
     assert abs(a.q[P] - OFFERED["left"][0]) < 0.02
 
 
-def test_backwards_is_off_by_default_and_a_high_torque_trips():
+def test_never_backwards_and_a_high_torque_trips():
     a = offered()
     a.hand = {P: -0.45, R: 0.3, E: 0.7}
     a.run(0.5)
@@ -70,3 +70,34 @@ def test_backwards_is_off_by_default_and_a_high_torque_trips():
 def test_a_missing_joint_stands():
     a = offered()
     assert a.f.update(a.t, {}, True) == (0.0, 0.0) and not a.f.info["ready"]
+
+
+def test_a_hand_carrying_the_arms_weight_does_not_trip_the_torque_limit():
+    a = offered()
+    a.tau[P] = -6.1
+    a.f.reset()
+    a.run(12.0)
+    a.tau[P] = 1.0                                    # the person holds the arm up: the motor does less, not more
+    a.run(3.0)
+    assert a.f.trip is None
+    a.tau[P] = -13.0
+    a.run(2.0)
+    assert a.f.trip
+
+
+def test_a_zero_does_not_survive_an_arm_that_rests_a_little_off():
+    a = offered()
+    a.hand = {P: -0.55, R: 0.5, E: 0.7}
+    a.run(2.5)
+    assert a.f.state == "lead"
+    a.hand = {P: OFFERED["left"][0] + 0.05, R: OFFERED["left"][1], E: 0.7}     # let go: rests 0.05 off and stays there
+    a.run(12.0)
+    assert a.f.state == "ready" and a.f.zero is None
+
+
+def test_the_recording_walks_through_its_steps():
+    a = offered()
+    a.run(1.0)
+    assert a.f.prompt.startswith("1/10")
+    a.run(60.0)
+    assert a.f.prompt == "recording done"

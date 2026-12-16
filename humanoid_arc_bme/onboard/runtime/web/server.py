@@ -236,7 +236,11 @@ class WebApp:
             code, r = self.behaviour.command(path.rsplit("/", 1)[1], p)
             return self._json(r, code)
         if path == "/api/walk":
-            return self._json(rt.set_walk_settings(p, client=client))
+            try:
+                return self._json(rt.set_walk_settings(p, client=client))
+            except (PermissionError, ValueError) as e:
+                rt._log_event("walk_refused", {"asked": p, "why": str(e)})
+                raise
         if path == "/api/follow":
             ok, why = rt.set_follow(str(p.get("mode", "off")), str(p.get("confirm", "")))
             return self._json({"ok": ok, "reason": why}, 200 if ok else 409)

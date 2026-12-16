@@ -19,6 +19,11 @@ _PARTS = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_rol
 JOINTS = tuple(f"{a}_{p}_joint" for a in ARMS for p in _PARTS)          # the order of the arms in UPPER_BODY_JOINTS
 OFFERED = {"left": (-0.45, 0.30, 0.0, 0.7, 0.0, 0.0, 0.0), "right": (-0.45, -0.30, 0.0, 0.7, 0.0, 0.0, 0.0)}
 HANG = {"left": (-0.037, 0.373, -0.642, 1.071, -0.114, 0.006, 0.063), "right": (0.023, -0.369, 0.671, 1.164, -0.231, 0.144, -0.126)}
+# The guided recording of measure mode: (what the person is told to do, seconds). "left" / "right" are the ROBOT's.
+RECORDING = (("do not touch the arm", 6.0), ("take the hand and hold it still", 6.0), ("pull FORWARD and hold", 5.0),
+             ("bring it back, keep holding", 4.0), ("pull to the robot's LEFT and hold", 5.0), ("bring it back, keep holding", 4.0),
+             ("pull to the robot's RIGHT and hold", 5.0), ("bring it back, keep holding", 4.0), ("push BACK toward the robot and hold", 5.0),
+             ("let go and do not touch", 8.0))
 MODES = ("off", "measure", "hold", "free")   # measure: never moves; hold: moves only while HOLD is pressed; free: the pull alone
 FIRMNESS = {"soft": 0.10, "normal": 0.15, "firm": 0.25}                 # hold_rad
 
@@ -31,6 +36,8 @@ class FollowConfig:
     quiet_rad: float = 0.04
     contact_rad: float = 0.05     # reference error of the offered arm that means "somebody took it"
     release_rad: float = 0.03
+    still_push_rad: float = 0.07  # lying still (still_s) below this error = nobody holds it (it rests up to 0.06 off after a move)
+    still_s: float = 2.0
     tare_s: float = 1.0
     enter_rad: float = 0.12       # a pull starts counting
     exit_rad: float = 0.06
@@ -54,7 +61,7 @@ def _clip(x: float, lo: float, hi: float) -> float:
 class HandFollow:
     def __init__(self, cfg: FollowConfig | None = None):
         self.cfg = cfg or FollowConfig()
-        self.arm, self.backward, self.hold_rad = "left", False, FIRMNESS["normal"]
+        self.arm, self.hold_rad = "left", FIRMNESS["normal"]
         self.reset()
 
     def reset(self) -> None:
@@ -65,6 +72,25 @@ class HandFollow:
         self._t, self._e, self._d = None, None, None
         self._quiet = self._win = self._release_since = self._over_since = None
         self._fwd = self._turn = 0
+        self.prompt, self._rec_t0, self._still = "", None, None
+
+    def _record(self, now: float) -> None:
+        self._rec_t0 = now if self._rec_t0 is None else self._rec_t0
+        left = now - self._rec_t0
+        for i, (text, seconds) in enumerate(RECORDING):
+            if left < seconds:
+                self.prompt = f"{i + 1}/{len(RECORDING)}: {text} ({seconds - left:.0f} s)"
+                return
+            left -= seconds
+        self.prompt = "recording done"
+
+    def sample(self, q: dict, tau: dict | None) -> dict:
+        """One row of the recording: the offered arm's seven joints."""
+        base = 0 if self.arm == "left" else 7
+        names = JOINTS[base:base + 7]
+        return {"step": self.prompt, "arm": self.arm, "q": [round(float(q.get(n, 0.0)), 4) for n in names],
+                "ref": None if self.ref is None else [round(x, 4) for x in self.ref[3 + base:10 + base]],
+                "tau": None if not tau else [round(float(tau.get(n, 0.0)), 2) for n in names]}
 
     def rezero(self) -> None:
         if self.state in ("tare", "lead"):
@@ -98,6 +124,7 @@ class HandFollow:
         self._watch_torque(now, t, base)
         if self.state == "settling":
             return self._settle(now, v, t)
+        self._record(now)
         e = [v[base + i] - ref[base + i] - free[base + i] for i in range(7)]
         a = 1.0 if self._e is None else dt / (c.tau_s + dt)
         self._e = e if self._e is None else [f + a * (x - f) for f, x in zip(self._e, e)]
@@ -107,7 +134,12 @@ class HandFollow:
             self._release_since = None if push >= c.release_rad else (now if self._release_since is None else self._release_since)
             if self._release_since is not None and now - self._release_since >= 0.5:
                 self.state, self.zero, self._d, self._fwd, self._turn = "ready", None, None, 0, 0
-        if self.state == "ready" and push > c.contact_rad:
+        arm = v[base:base + 4]
+        if self._still is None or max(abs(x - y) for x, y in zip(arm, self._still[1])) > 0.01:
+            self._still = (now, arm)
+        if self.state == "lead" and push < c.still_push_rad and now - self._still[0] >= c.still_s:
+            self.state, self.zero, self._d, self._fwd, self._turn = "ready", None, None, 0, 0
+        if self.state == "ready" and push > max(c.contact_rad, c.still_push_rad):
             self.state, self._win, self._release_since = "tare", None, None
         forward = left = 0.0
         if self.state == "tare":
@@ -126,14 +158,13 @@ class HandFollow:
             f_force = -self._e[0] + 0.5 * self._e[3]
             self._fwd = self._step(self._fwd, forward, f_force)
             self._turn = self._step(self._turn, left, self._e[1])
-            if self._fwd < 0 and not self.backward:
-                self._fwd = 0
+            self._fwd = max(0, self._fwd)         # NEVER backwards (operator, 2026-12-16)
             if max(abs(x) for x in d) > c.yank_rad or push < c.release_rad:          # fall / snag, or let go: stand now
                 self._fwd = self._turn = 0
         vx, wz = self._fwd * c.vx, self._turn * c.wz
         self.info = {"ready": True, "state": self.state, "forward": round(forward, 3), "left": round(left, 3), "vx": vx, "wz": wz,
                      "e": [round(x, 3) for x in e[:4]], "q": [round(x, 3) for x in now3],
-                     "tau": None if t is None else [round(x, 1) for x in t[base:base + 7]]}
+                     "tau": None if t is None else [round(x, 1) for x in t[base:base + 7]], "prompt": self.prompt}
         return (vx, wz)
 
     def _settle(self, now, v, t) -> tuple[float, float]:
@@ -156,7 +187,10 @@ class HandFollow:
             wrist = i % 7 >= 4
             x = abs(t[i] - self._tau_free[i]) if self._tau_free is not None else abs(t[i])
             lim = (c.tau_wrist if wrist else c.tau_shoulder) if self._tau_free is not None else (c.tau_abs / 4 if wrist else c.tau_abs)
-            if x > lim:
+            # only MORE effort than holding itself takes: a hand carrying the arm's weight drops the torque from -6 Nm to 0, which is
+            # help, not force (robot, 2026-12-16: a measure run switched off like that)
+            harder = self._tau_free is None or abs(t[i]) > abs(self._tau_free[i])
+            if x > lim and (harder or x > 2 * lim + abs(self._tau_free[i])):
                 over = f"{JOINTS[i]}: {x:.1f} Nm"
         self._over_since = None if over is None else (now if self._over_since is None else self._over_since)
         if self._over_since is not None and now - self._over_since >= c.trip_s:
