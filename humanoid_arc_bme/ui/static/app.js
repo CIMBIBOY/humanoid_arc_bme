@@ -236,22 +236,16 @@ function teleopCmd() {
   return { mode: "teleop", held, vx, vy: held ? clampv(d.fy * e.vy_max * s, -e.vy_max, e.vy_max) : 0,
            wz: held ? clampv(d.fw * e.wz_max * tscale(), -e.wz_max, e.wz_max) : 0, src: d.src };
 }
-$("fback").onchange = () => setWalk({ follow_back: $("fback").checked });
-$("farm").onchange = () => setWalk({ follow_arm: $("farm").value });
-$("ffirm").onchange = () => setWalk({ follow_firm: $("ffirm").value });
+$("fdist").onchange = () => { $("fdist").blur(); setWalk({ follow_distance: Number($("fdist").value) }); };
 const setFollow = async (mode) => {
   const r = await api("/api/follow", { mode }, 2000);
-  if (!r.ok) { $("fmsg").textContent = "refused: " + reason(r); $("fmode").value = "off"; }
-  $("fmode").blur();
+  if (!r.ok) { $("fmsg").textContent = "refused: " + reason(r); }
 };
-$("fmode").onchange = () => setFollow($("fmode").value);
 $("fperson").onclick = () => { $("fperson").blur(); setFollow("person"); };
 $("fstop").onclick = () => { $("fstop").blur(); setFollow("off"); };
 function showFollow(f) {
   if (!f) return;
-  if (document.activeElement !== $("fmode") && !askOpen) $("fmode").value = f.mode;
-  if (f.back !== undefined && document.activeElement !== $("fback")) $("fback").checked = f.back;
-  if (f.arm) { $("farm").value = f.arm; if (f.firm) $("ffirm").value = f.firm; }
+  if (f.distance && document.activeElement !== $("fdist")) $("fdist").value = String(f.distance);
   const what = { ready: "take the hand", tare: "hold it still", lead: "pull to lead" }[f.state] || f.why || "waiting";
   $("fmsg").textContent = f.mode === "off" ? (f.why_off && f.why_off !== "operator" ? "off: " + f.why_off : "") :
     f.mode === "person" ? (f.person ? `following: you are ${f.person[0]} m ahead, ${f.person[1]} m left` : "stand in front of the robot") :
@@ -661,13 +655,6 @@ function showWalk(w) {
   $("wpushrow").hidden = w.push_stop === null || w.push_stop === undefined;
   $("wpush").checked = !!w.push_stop;
   $("wsteady").checked = !!w.steady_arms;
-  $("wnoslow").checked = !!w.no_slow_stop;
-  $("wswing").checked = !!w.finish_swing;
-  $("wcalm").checked = !!w.message_hold;
-  $("wfreshrow").hidden = w.forget_stale === null || w.forget_stale === undefined;
-  $("wfresh").checked = !!w.forget_stale;
-  $("wforgetrow").hidden = w.forget_people == null;
-  $("wforget").checked = !!w.forget_people;
   $("wdepthrow").hidden = !w.depth;
   $("wdepth").checked = !!(w.depth && w.depth.wanted);
   $("wdepthmsg").textContent = !w.depth || w.depth.state === "on" ? "" :
@@ -704,11 +691,6 @@ $("wheight").oninput = () => { walkEditing = true; $("wheightval").textContent =
 $("wheight").onchange = () => setWalk({ height: Number($("wheight").value) });
 $("wfloor").onchange = () => setWalk({ walk_floor: $("wfloor").checked });
 $("wpush").onchange = () => setWalk({ push_stop: $("wpush").checked });
-$("wnoslow").onchange = () => setWalk({ no_slow_stop: $("wnoslow").checked });
-$("wswing").onchange = () => setWalk({ finish_swing: $("wswing").checked });
-$("wcalm").onchange = () => setWalk({ message_hold: $("wcalm").checked });
-$("wfresh").onchange = () => setWalk({ forget_stale: $("wfresh").checked });
-$("wforget").onchange = () => setWalk({ forget_people: $("wforget").checked });
 $("wdepth").onchange = () => setWalk({ depth: $("wdepth").checked });
 $("wsteady").onchange = () => setWalk({ steady_arms: $("wsteady").checked });
 $("wnormal").onchange = () => setWalk({ normal_walk: $("wnormal").checked });

@@ -76,3 +76,38 @@ def test_faces_first_steps_back_only_with_room_and_waits_for_a_lost_person():
     assert t.drive(0.0)[0] == 0.0 and t.drive(0.0, room_behind=True)[0] == -0.31
     assert t.update(5.0, np.zeros((0, 3)), 0) is not None and t.drive(5.0) == (0.0, 0.0) and not t.lost
     assert t.update(9.0, blob(0.6, 0.0), 0) is None and t.lost
+
+
+def test_a_flipping_detour_is_held_and_given_up_and_the_follow_distance_applies():
+    from humanoid_arc_bme.onboard.nav.person_track import PersonTrack
+
+    t = PersonTrack()
+    seen = lambda now, at=(1.5, 0.0): (setattr(t, "at", at), setattr(t, "_seen", now))
+    turns = []
+    for i in range(16):                                   # the detour point jumps left / right every 0.1 s
+        seen(i * 0.1)
+        turns.append(t.drive(i * 0.1, via=(0.3, 0.5 if i % 2 == 0 else -0.5))[1])
+    assert all(w > 0 for w in turns)                      # held on one side for VIA_HOLD_S
+    for i in range(16, 80):
+        seen(i * 0.1)
+        vx, wz = t.drive(i * 0.1, via=(0.3, 0.5 if i % 2 == 0 else -0.5))
+    assert t._no_via_until > 0                            # never stepped: detours dropped, it faces the person
+    t.reset()
+    t.stop_m = 1.5
+    seen(0.0, (1.4, 0.0))
+    assert t.drive(0.0) == (0.0, 0.0)                     # closer than the distance set: stands
+
+
+def test_route_following_settles_after_a_large_turn_and_turns_a_bit_faster():
+    from types import SimpleNamespace
+
+    from humanoid_arc_bme.onboard.runtime import path_follow as P
+
+    me = SimpleNamespace()
+    cls = next(c for c in vars(P).values() if isinstance(c, type) and "_turn_then_settle" in vars(c))
+    step = lambda now, vx, wz: cls._turn_then_settle(me, now, vx, wz)
+    assert step(0.0, 0.0, 0.3) == (0.0, 0.39)
+    for i in range(1, 20):
+        step(i * 0.1, 0.0, 0.3)
+    assert step(2.0, 0.33, 0.1) == (0.0, 0.0) and step(2.5, 0.33, 0.1) == (0.0, 0.0)      # settling
+    assert step(2.8, 0.33, 0.1) == (0.33, 0.1)

@@ -612,6 +612,8 @@ def test_the_runtime_turns_both_stop_switches_on_for_the_controller_it_builds(tm
 
 def test_the_calmer_commands_switch_turns_the_message_hold_on_and_off(tmp_path):
     rt = _rt(tmp_path, {"d": None})[0]
+    assert rt.walk_settings()["message_hold"] is True                          # on by default
+    rt.set_walk_settings({"message_hold": False})
     assert rt.walk_settings()["message_hold"] is False
     rt.set_walk_settings({"message_hold": True})
     assert rt.walk_settings()["message_hold"] is True and rt.controller.hold.enabled is True

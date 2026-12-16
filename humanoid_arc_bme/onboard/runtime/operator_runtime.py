@@ -269,6 +269,8 @@ class OperatorRuntime:
                     built_from[name] = f
                     if hasattr(self._built[name], "finish_swing"):    # operator 2026-12-16: on by default; page switches
                         self._built[name].no_slow_stop = self._built[name].finish_swing = True
+                    if hasattr(self._built[name], "hold"):            # calmer walking commands: on by default (operator, robot-tested 2026-12-16)
+                        self._built[name].hold.enabled = True
                 except Exception as e:  # noqa: BLE001 - e.g. onnxruntime missing: report, keep the old one
                     self._select_error = f"{name}: {type(e).__name__}: {e}"
                     self._log_event("controller_select_failed", {"name": name, "error": self._select_error})
@@ -466,7 +468,7 @@ class OperatorRuntime:
         out["follow"] = {"mode": self.follow_mode, "moving": self._follow_moving, "why_off": getattr(self, "follow_why", ""),
                          **({} if self.follow is None else {**self.follow.info, "arm": self.follow.arm, 
                                                              "firm": next((k for k, v in FIRMNESS.items() if v == self.follow.hold_rad), "")}),
-                         "box": getattr(self, "follow_box", False), "back": getattr(self, "follow_back", True), "person": getattr(self, "_person", None)}
+                         "box": getattr(self, "follow_box", False), "back": getattr(self, "follow_back", True), "distance": getattr(getattr(self, "person", None), "stop_m", None), "person": getattr(self, "_person", None)}
         out["height"] = getattr(c, "mode_height", None)
         out["armed"] = bool(getattr(self.sup, "armed", False))
         out["modes"] = [{"id": m.id, "name": m.name, "group": m.group, "kind": m.kind, "min": m.vmin, "max": m.vmax, "height": m.height,
@@ -538,6 +540,10 @@ class OperatorRuntime:
                     self.follow.reset()                       # raise the other hand from scratch
                 if p.get("follow_firm") in FIRMNESS:
                     self.follow.hold_rad = FIRMNESS[p["follow_firm"]]
+                if p.get("follow_distance") is not None:
+                    d = float(p["follow_distance"])
+                    if math.isfinite(d):
+                        self.person.stop_m = max(0.5, min(1.5, d))
                 if p.get("follow_back") is not None:
                     self.follow_back = p["follow_back"] is True
                 if p.get("follow_box") is not None:

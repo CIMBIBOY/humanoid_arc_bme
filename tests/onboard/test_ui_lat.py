@@ -42,7 +42,7 @@ def test_release_sends_idle_immediately_and_small_commands_are_a_dead_band(tmp_p
     run(rt, clock, 1.0, hb=(0.2, 0.0, 0.0), held=True)               # below min_walk_speed 0.3: IDLE, never raised (dead band)
     assert all(f["mode"] == G.MODE_IDLE for k, f in tx.decoded() if k == "planner")
     rt, clock, tx = _groot_rt(tmp_path / "b", min_walk=0.15)        # (this runtime's operator cap is 0.2 m/s)
-    run(rt, clock, 1.0, hb=(0.2, 0.0, 0.0), held=True)
+    run(rt, clock, 2.5, hb=(0.2, 0.0, 0.0), held=True)               # calmer commands (on by default): an increase waits up to 1 s
     moving = [f for k, f in tx.decoded() if k == "planner" and f["mode"] != G.MODE_IDLE]
     assert moving and moving[-1]["mode"] == 1 and moving[-1]["speed"] == pytest.approx(0.2, abs=1e-6)   # sent as is
     n = len(tx.sent)

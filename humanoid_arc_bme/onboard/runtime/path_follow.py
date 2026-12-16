@@ -107,6 +107,8 @@ REPLAN_PERIOD_S = 0.25
 PARTIAL_GAIN_M = 0.3        # a new goal's part route must end at least this much nearer to the goal than the robot is
 MAP_BLOCKED_BEFORE_REPLAN_S = 1.0
 HEADING_MIN_WZ = 0.2              # the final turn to a goal's heading is never asked for more slowly than this (rad/s)
+TURN_GAIN, TURN_IN_PLACE_MAX = 1.3, 0.45      # turning on the spot is a bit faster than the turn slider (operator)
+SETTLE_AFTER_RAD, SETTLE_S = 0.5, 0.7         # turned this far on the spot: stand this long before the first step (operator)
 PIVOT_OVER = 3.0                  # walk_wz_max: a wanted turn rate this many times the walking limit is turned in place
 PIVOT_AFTER_S = 0.5               # ...only when wanted that long without a break: a single tick stopped the walk every 1.5 s (2026-12-16)
 PROGRESS_M, EXTEND_AT_M = 1.0, 1.5       # replans are counted since the robot last got a metre further; extend a part route this close to its end
@@ -509,8 +511,25 @@ class NavSessionAdapter:
                         vx = 0.0
                     else:                                         # the controller limits it too; steer-ahead must use what is sent
                         wz = max(-limit, min(limit, wz))
+            vx, wz = self._turn_then_settle(now, vx, wz)
             self._sent.append((now, vx, wz))
         return (vx, vy, wz)
+
+    def _turn_then_settle(self, now: float, vx: float, wz: float) -> tuple:
+        """On the spot: a bit faster. After a large turn: stand SETTLE_S before the first step (it was taken from a twisted stance)."""
+        dt = min(0.2, max(0.0, now - getattr(self, "_turn_t", now)))
+        self._turn_t = now
+        if now < getattr(self, "_settle_until", -1e9):
+            return 0.0, 0.0
+        if vx > 0.05:
+            if getattr(self, "_turned", 0.0) >= SETTLE_AFTER_RAD:
+                self._turned, self._settle_until = 0.0, now + SETTLE_S
+                return 0.0, 0.0
+            self._turned = 0.0
+        elif abs(wz) > 0.01:
+            wz = math.copysign(max(abs(wz), min(TURN_IN_PLACE_MAX, abs(wz) * TURN_GAIN)), wz)
+            self._turned = getattr(self, "_turned", 0.0) + abs(wz) * dt
+        return vx, wz
 
     def _pivot_wanted(self, now: float, vx: float, wz: float, limit: float) -> bool:
         """Stop and turn in place? Yes once the wanted turn rate stayed above PIVOT_OVER * limit for PIVOT_AFTER_S; no again when

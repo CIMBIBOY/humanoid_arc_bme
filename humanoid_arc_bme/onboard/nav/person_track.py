@@ -19,6 +19,9 @@ TURN_ON, TURN_OFF, WZ_MIN, WZ_MAX = 0.12, 0.06, 0.2, 0.5
 FACE_RAD, KEEP_RAD = 0.15, 0.35                      # turn to face first; step only once within FACE, keep stepping within KEEP (operator)
 BACK_ON_M, BACK_V = 0.4, 0.31                        # the person closer than this: step back (only with room behind), until STOP_M
 RESTART_S = 0.8                                      # after stopping, stand at least this long: stop-go made it bounce on its legs
+VIA_SAME_RAD, VIA_HOLD_S = 0.4, 2.0                 # the detour point flipped side every tick in a tight space: keep it this long
+VIA_GIVE_UP_S, VIA_PAUSE_S = 5.0, 5.0                 # turning after detours this long without a step: face the person and stand
+SETTLE_AFTER_RAD, SETTLE_S = 0.5, 0.6                 # turned this far on the spot: stand this long before the first step (operator)
 FRONT_LOST_S = 8.0                                   # "follow person": how long it stands and looks where the person was last
 
 
@@ -59,12 +62,27 @@ def clusters(points: np.ndarray) -> list:
 
 class PersonTrack:
     def __init__(self):
+        self.stop_m = STOP_M                          # page: follow distance; survives reset()
         self.reset()
 
     def reset(self) -> None:
         self.at, self._seen, self._near, self.lost = None, 0.0, -1e9, False
         self._walk = self._turning = self._aligned = self._back = False
         self._yaw, self._walked, self._rest_until = None, False, -1e9
+        self._via, self._via_t, self._stuck_since, self._no_via_until = None, 0.0, None, -1e9
+        self._turned, self._drive_t = 0.0, None
+
+    def _detour(self, now: float, via):
+        """The bearing to walk round something, or None. Held for VIA_HOLD_S so it cannot swing from side to side."""
+        if via is None or now < self._no_via_until:
+            self._via = self._stuck_since = None
+            return None
+        new = float(np.arctan2(via[1], via[0]))
+        if self._via is None or abs(new - self._via) <= VIA_SAME_RAD or now - self._via_t >= VIA_HOLD_S:
+            if self._via is None or abs(new - self._via) > VIA_SAME_RAD:
+                self._via_t = now
+            self._via = new
+        return self._via
 
     def age(self, now: float) -> float:
         """Seconds since the person was last really seen (inf = not picked up)."""
@@ -78,10 +96,12 @@ class PersonTrack:
             return (0.0, 0.0)
         x, y = self.at
         dist, bearing = float(np.hypot(x, y)), float(np.arctan2(y, x))
-        self._walk = dist > (STOP_M if self._walk else START_M)
+        self._walk = dist > (self.stop_m if self._walk else self.stop_m + START_M - STOP_M)
+        dt, self._drive_t = (0.0 if self._drive_t is None else min(0.2, max(0.0, now - self._drive_t))), now
+        detour = self._detour(now, via) if self._walk else None
         self._back = room_behind and dist < (STOP_M if self._back else BACK_ON_M) and abs(bearing) < 1.0
-        if self._walk and via is not None:
-            bearing = float(np.arctan2(via[1], via[0]))
+        if detour is not None:
+            bearing = detour
         self._turning = abs(bearing) > (TURN_OFF if self._turning else TURN_ON)
         wz = float(np.sign(bearing)) * min(WZ_MAX, max(WZ_MIN, abs(bearing))) if self._turning else 0.0
         self._aligned = abs(bearing) <= (KEEP_RAD if self._aligned else FACE_RAD)
@@ -89,8 +109,18 @@ class PersonTrack:
         if self._walked and vx == 0.0:
             self._rest_until = now + RESTART_S
         self._walked = vx > 0.0
+        if vx > 0.0 and self._turned >= SETTLE_AFTER_RAD:          # let the turn finish before the first step
+            self._rest_until, self._turned = max(self._rest_until, now + SETTLE_S), 0.0
         if now < self._rest_until:                  # only ever delays a start, never a stop
             vx, self._walked = 0.0, False
+        if vx > 0.0:
+            self._turned, self._stuck_since = 0.0, None
+        else:
+            self._turned += abs(wz) * dt
+            if detour is not None and self._walk:
+                self._stuck_since = now if self._stuck_since is None else self._stuck_since
+                if now - self._stuck_since >= VIA_GIVE_UP_S:
+                    self._no_via_until, self._via, self._stuck_since = now + VIA_PAUSE_S, None, None
         return (-BACK_V if self._back else vx, wz)
 
     def update(self, now: float, points, side: int, yaw: float | None = None):
@@ -100,6 +130,8 @@ class PersonTrack:
             d = self._yaw - yaw
             c, s_ = np.cos(d), np.sin(d)
             self.at = (float(c * self.at[0] - s_ * self.at[1]), float(s_ * self.at[0] + c * self.at[1]))
+            if self._via is not None:
+                self._via += d
         self._yaw = yaw
         if self.at is not None and now - self._seen > (FRONT_LOST_S if side == 0 else LOST_S):
             self.at, self.lost = None, side == 0
