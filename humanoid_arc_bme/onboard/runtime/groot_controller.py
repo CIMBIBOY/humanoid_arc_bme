@@ -252,6 +252,7 @@ class GrootPlannerController(Controller):
         # G1_WALK2_SLOW=1: send normal walk (mode 2) below its 0.8 m/s range AS ASKED. Operator 2026-12-14, for the arm position. An
         # earlier run on the robot did not move there; whether the policy steps, or how fast, is untested.
         self.slow_mode_2 = os.environ.get("G1_WALK2_SLOW") == "1"
+        self._last_state = None                       # newest robot state seen by step() / idle() (set_deploy_heading)
         # Walking card switch: click-to-go sends normal walk (mode 2) at the asked speed. driving_nav is set by the runtime every tick.
         self.nav_normal_walk, self.driving_nav = False, False
         self.steady_upper_body = bool(steady_upper_body) and os.environ.get("G1_STEADY") != "0"
@@ -800,6 +801,31 @@ class GrootPlannerController(Controller):
                           "a restarted SONIC deploy is NOT detected")
         return True, "GR00T planner transport ready"
 
+    HEADING_SETTLE_S, HEADING_TOL = 1.5, math.radians(2.0)
+
+    def set_deploy_heading(self, yaw: float | None, deploy) -> dict | None:
+        """The reference the deploy says it uses (deploy_heading.py). Ours is replaced when it differs, and the facing target becomes
+        the CURRENT heading, so the correction itself turns nothing. Not in the first HEADING_SETTLE_S after ARM: the start command makes
+        the deploy take a new one, and the line has to arrive. None = nothing to say yet."""
+        deg = lambda r: round(math.degrees(r), 1)
+        with self._lock:
+            now = self.clock()
+            if self._yaw0 is None or deploy != self._deploy_id or (self._streaming and now - self._arm_t < self.HEADING_SETTLE_S):
+                return None
+            if yaw is None:
+                return {"state": "unavailable", "why": "no console log of the running deploy (start it with `sonic --deploy`)"}
+            diff = math.remainder(yaw - self._yaw0, 2 * math.pi)
+            if abs(diff) <= self.HEADING_TOL:
+                return {"state": "match", "deploy_deg": deg(yaw)}
+            old = self._yaw0
+            self._write_state(yaw, self._deploy_id, self._cleared_id, now)
+            self._yaw0 = yaw
+            imu = self._imu_yaw(self._last_state)
+            if imu is not None:
+                self.yaw, self._body_yaw = math.remainder(imu - yaw, 2 * math.pi), None
+            self._sat_since, self._turn_credit = None, 0.0
+            return {"state": "corrected", "deploy_deg": deg(yaw), "was_deg": deg(old), "diff_deg": deg(diff)}
+
     def on_arm(self, now, state):
         if not self.enabled:
             return
@@ -842,6 +868,7 @@ class GrootPlannerController(Controller):
         if not all(math.isfinite(x) for x in cmd) or not (math.isfinite(dt) and dt >= 0):
             raise ValueError("groot step: non-finite command or dt")
         with self._lock:
+            self._last_state = state
             if self.walk_wz_max is not None and (self._walking or math.hypot(cmd[0], cmd[1]) >= self.wh_start - 1e-6):
                 # turning hard while walking made the policy take huge steps and almost fall (operator, 2026-12-14)
                 cmd = (cmd[0], cmd[1], max(-self.walk_wz_max, min(self.walk_wz_max, cmd[2])))
@@ -926,6 +953,7 @@ class GrootPlannerController(Controller):
 
     def idle(self, now, state):
         """Every tick while disarmed: drives the post-STOP IDLE burst when there is no sender thread."""
+        self._last_state = state
         if self._hold_arms:
             with self._lock:
                 self._yield_arms(state, now)

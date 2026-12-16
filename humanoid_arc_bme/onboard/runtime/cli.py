@@ -474,6 +474,11 @@ def serve(args) -> int:
     signal.signal(signal.SIGTERM, _sig)
     rt.start()
     app.start()
+    g = rt._factories.get("groot")                 # an instance for groot (not a factory)
+    if getattr(g, "deploy_identity", None) is not None and g.facing_state_path is not None:
+        from .deploy_heading import watch            # our heading reference = the one the deploy prints (deploy_heading.py)
+
+        watch(g, Path(g.facing_state_path).parent, rt._safe_log)
     if rt.autonomy is not None:
         if getattr(rt.autonomy, "spinner", None) is not None:
             rt.autonomy.spinner.start()          # the rclpy nodes of the Livox / DLIO sources must be spun
