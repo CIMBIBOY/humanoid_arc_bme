@@ -138,3 +138,36 @@ def test_the_deploy_stop_control_is_never_sent():
     import inspect
     src = inspect.getsource(G)
     assert "build_command_message(False, True" not in src
+
+
+def test_arms_down_eases_the_arm_down_and_a_task_that_sends_nothing_does_not_make_it_jump():
+    tx = G.FakeTransport()
+    c = _groot(tx, clock=lambda: 0.0)
+    c.on_arm(0.0, None)
+    raised = [0.0] * 3 + [-0.9, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] + [-0.9, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    c._ub = {"body": list(raised)}
+    hang = [0.0] * 14
+    c.lower_arms(hang)
+    assert c._ub is not None and c._lower is not None            # nothing is dropped at once
+    t = 0.0
+    shoulder = []
+    for _ in range(40):                                          # 4 s at 10 Hz: the task loop says "nothing to send" every tick
+        t += 0.1
+        c.release_upper_body()
+        with c._lock:
+            c._lower_step(t)
+        if c._ub is not None:
+            shoulder.append(c._ub_goal["body"][3] if c._ub_goal else None)
+    goals = [g for g in shoulder if g is not None]
+    assert goals and all(abs(b - a) <= 0.2 * 0.1 + 1e-9 for a, b in zip(goals, goals[1:]))   # never faster than LOWER_RAD_S
+    assert goals[-1] > goals[0]                                   # and it moves, up from -0.9 towards 0
+
+
+def test_arms_down_without_a_pose_or_without_arms_out_lets_go_at_once():
+    c = _groot(G.FakeTransport(), clock=lambda: 0.0)
+    c.on_arm(0.0, None)
+    c._ub = {"body": [0.0] * 17}
+    c.lower_arms()
+    assert c._ub is None and c._lower is None
+    c.lower_arms([0.0] * 14)                                      # nothing held: nothing to ease
+    assert c._lower is None

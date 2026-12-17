@@ -1248,6 +1248,12 @@ class TaskExecutor:
         self.carry_alert = "disarm_dropped" if had else ""
         return had
 
+    def let_go(self) -> None:
+        """The operator's "arms down": a carried object is no longer carried and no arm pose is streamed any more (otherwise the task loop
+        sends the carry pose again and the arm rises back, 2026-12-17)."""
+        self._carry = self._obj_skill = None
+        self._arm_targets = None
+
     def stop(self, why: str = "stop") -> None:
         """Cancel the running command. The base goes to zero at once; the arm holds its last targets (a running door: the hand opens;
         a pick/place in progress: arms and hands held as they are, a held object stays held and is still carried)."""

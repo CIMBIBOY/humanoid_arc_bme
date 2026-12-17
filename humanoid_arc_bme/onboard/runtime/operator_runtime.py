@@ -406,9 +406,11 @@ class OperatorRuntime:
         if auto is None:
             return {"ok": False, "reason": "no task system (start with G1_FETCH=1)"}
         text = str(p.get("text") or "").strip()[:200]
-        if text.lower() == "arms down" and hasattr(self.controller, "lower_arms"):
+        if text.lower() in ("arms down", "arm down", "lower arm", "lower arms", "lower its arm") and hasattr(self.controller, "lower_arms"):
             auto.stack.stop("arms down")                        # a running or holding task lets go first
-            self.controller.lower_arms()
+            if hasattr(auto.stack.executor, "let_go"):
+                auto.stack.executor.let_go()                    # else its carry pose is streamed again and the arm rises back
+            self.controller.lower_arms([*HANG["left"], *HANG["right"]])      # eased down, not dropped
             self._safe_log("arms_down", {})
             return {"ok": True, "state": "", "phase": "", "message": "arms going down"}
         if not text:
