@@ -289,6 +289,7 @@ class GrootPlannerController(Controller):
         self._ub: dict[str, list[float]] | None = None   # last applied arm/hand targets, streamed until released
         self._ub_goal: dict[str, list[float]] | None = None
         self._hold_arms = False                       # arms left out at a disarm, still being sent
+        self._lower, self._lower_t = None, None       # "arms down" in progress: {"ref", "goal"} eased at LOWER_RAD_S, never a jump
         self._ub_blocked_s, self._ub_yield, self._ub_seen_t = 0.0, None, None   # a task's arm held off its target (_yield_arms)
         self._ub_dt = 1.0 / send_hz
         self._lock = threading.Lock()
@@ -490,6 +491,7 @@ class GrootPlannerController(Controller):
         # Arms a task had out STAY there (operator 2026-12-15: a disarm or STOP never brings them down): the last targets keep being
         # sent with the IDLE messages (the deploy drops them after 1 s of silence) until "arms down" or a new task takes them.
         self._hold_arms = self._ub is not None
+        self._lower = None                                        # a disarm in the middle: the arm stays where it is
         self._ub_goal = self._steady = None
         if not self._hold_arms:
             self._ub = None
@@ -581,20 +583,48 @@ class GrootPlannerController(Controller):
         with self._lock:
             if self._stand_hold:
                 return                          # STAND HOLD: no arm / hand control until the operator arms again (ignored, not queued)
-            self._ub_goal, self._hold_arms = goal, False
+            self._ub_goal, self._hold_arms, self._lower = goal, False, None
 
     def release_upper_body(self) -> None:
         """Stop sending arm/hand fields: the planner's own upper-body motion resumes. Not for arms held since a disarm (lower_arms)."""
         with self._lock:
+            if self._lower is not None:
+                return                                   # the arm is being eased down: the task loop's "nothing to send" must not make it jump
             self._ub_goal = None
             if not self._hold_arms:
                 self._ub = None
 
-    def lower_arms(self) -> None:
-        """The operator's "arms down": let go of arms held since a disarm; they go back to the planner's own pose."""
+    LOWER_RAD_S = 0.2        # "arms down": how fast a raised arm goes back to the hanging pose (as when Follow lets go)
+
+    def lower_arms(self, hang=None) -> None:
+        """The operator's "arms down": arms held out (by a task, or since a disarm) are EASED to `hang` (14 arm joints, left then right) at
+        LOWER_RAD_S, then given back to the planner's own pose. Without `hang`, or with nothing held: let go at once (the old behaviour)."""
         with self._lock:
-            self._hold_arms = False
+            ub = self._ub
+            if ub is None or hang is None or len(hang) != 14:
+                self._hold_arms, self._lower = False, None
+                self._ub = self._ub_goal = self._ub_yield = None
+                return
+            body = [float(x) for x in ub["body"]]
+            self._lower = {"ref": body, "goal": body[:3] + [float(x) for x in hang]}
+            self._lower_t, self._ub_yield = None, None
+            self._ub_goal = {"body": list(body)}
+
+    def _lower_step(self, now: float) -> None:
+        """Lock held. One step of the eased "arms down"; at the end the planner's own pose takes over."""
+        lw = self._lower
+        if lw is None:
+            return
+        dt = 0.0 if self._lower_t is None else max(0.0, min(0.1, now - self._lower_t))
+        self._lower_t = now
+        step = self.LOWER_RAD_S * dt
+        lw["ref"] = ref = [r + max(-step, min(step, g - r)) for r, g in zip(lw["ref"], lw["goal"])]
+        sent = None if self._ub is None else self._ub["body"]
+        if sent is not None and max(abs(g - r) for r, g in zip(ref, lw["goal"])) < 1e-3 and max(abs(a - b) for a, b in zip(sent, lw["goal"])) < 0.02:
+            self._lower, self._hold_arms = None, False
             self._ub = self._ub_goal = self._ub_yield = None
+            return
+        self._ub_goal = {"body": list(ref)}
 
     def _advance_steady(self, state, dt: float) -> None:
         """Ease the upper body towards STEADY_BODY while walking modes are on and nothing else commands the arms. Joints that are
@@ -950,6 +980,7 @@ class GrootPlannerController(Controller):
                         self._facing_resync_step(now, dt, state, cmd, meas)
                 else:
                     self._resync_t = None
+                self._lower_step(now)
                 self._yield_arms(state, now)
                 self._advance_upper_body(state, dt)
                 self._advance_steady(state, dt)
@@ -996,6 +1027,11 @@ class GrootPlannerController(Controller):
         self._last_state = state
         if self._hold_arms:
             with self._lock:
+                if self._lower is not None:                  # "arms down" while disarmed: the same slow lowering
+                    t0 = self._lower_t
+                    self._lower_step(now)
+                    if self._lower is not None and self.limits is not None:
+                        self._advance_upper_body(state, 0.0 if t0 is None else max(0.0, min(0.1, now - t0)))
                 self._yield_arms(state, now)
         if self._thread is None:
             self.pump(now)

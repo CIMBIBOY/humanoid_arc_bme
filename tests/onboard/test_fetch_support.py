@@ -138,6 +138,7 @@ def test_a_blocked_arm_is_no_longer_pushed():
 
     c = GrootPlannerController.__new__(GrootPlannerController)
     c._blocked_s, c._yield, c._steady = 0.0, None, list(STEADY_BODY)
+    c.follow_arms = False                                        # built without __init__: the Follow-hand switch is off
     held = [v + (0.8 if i == 16 else 0.0) for i, v in enumerate(STEADY_BODY)]          # right wrist held 0.8 rad off
     state = SimpleNamespace(joint_names=UPPER_BODY_JOINTS, joint_pos=held)
     assert not any(c._arms_blocked(list(STEADY_BODY), state, 0.1) for _ in range(29))  # under 3 s: still steady
