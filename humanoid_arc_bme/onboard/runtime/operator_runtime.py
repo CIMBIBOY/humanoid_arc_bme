@@ -1109,7 +1109,9 @@ class OperatorRuntime:
             p = waist_correct(frame.points, [joints[n] for n in WAIST_JOINTS], height)
             p = gravity_align(p, *roll_pitch(self.state.imu.quat))
             side = 0 if getattr(self, "follow_mode", "") == "person" else 1 if self.follow.arm == "left" else -1
-            at = self.person.update(now, p, side, yaw_from_quat(self.state.imu.quat))
+            fix = getattr(getattr(self, "nav", None), "fix", None)             # (stamp, x, y, yaw) from the localiser
+            pose = None if fix is None or self.clock() - fix[0] > 0.5 else (fix[1], fix[2], fix[3])
+            at = self.person.update(now, p, side, yaw_from_quat(self.state.imu.quat), pose)
             return None if at is None else [round(at[0], 2), round(at[1], 2)]
         except Exception:  # noqa: BLE001 - a measurement only
             return None

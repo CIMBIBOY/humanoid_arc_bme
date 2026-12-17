@@ -92,3 +92,31 @@ def test_stale_marks_leave_the_planner_map_but_the_floor_and_far_things_stay():
     assert (10, 0) in cols()                                    # off: unchanged
     view.set_forget_stale(True)
     assert cols() == {(10, 5), (50, 0), (12, -5)} and (10, 0, 0) in {tuple(int(v) for v in c) for c in view.arrays()[0]}
+
+
+def test_route_clearance_comes_from_the_config_widest_first_and_falls_back(monkeypatch):
+    import numpy as np
+    import yaml
+
+    from humanoid_arc_bme.onboard.paths import CONFIG_DIR
+    from humanoid_arc_bme.onboard.runtime import planner2d
+
+    cfg = yaml.safe_load((CONFIG_DIR / "robot_runtime.yaml").read_text())["planner"]["route_clearance_m"]
+    assert cfg == [0.55, 0.45]
+    seen = []
+
+    class Route(list):
+        partial = False
+
+    def fake(idx, voxel, start, goal, inflate_m=None, **kw):
+        seen.append(inflate_m)
+        if inflate_m is not None and inflate_m > 0.4:
+            raise ValueError("no route")                 # too narrow for 0.55 and 0.45
+        return Route()
+
+    monkeypatch.setattr(planner2d, "_plan", fake)
+    planner2d.plan(np.zeros((0, 3), np.int32), 0.1, (0, 0), (1, 0), widths=cfg)
+    assert seen == [0.55, 0.45, None]                    # neither width fits: then the planner's own default (None)
+    seen.clear()
+    planner2d.plan(np.zeros((0, 3), np.int32), 0.1, (0, 0), (1, 0), closest_ok=True, widths=[0.5])
+    assert seen[0] == 0.5

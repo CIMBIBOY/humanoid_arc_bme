@@ -347,12 +347,12 @@ def _plan(idx: np.ndarray, voxel: float, start, goal, inflate_m: float | None = 
     return route
 
 
-def plan(idx, voxel, start, goal, wide_m: float = None, closest_ok: bool = False, **kw) -> list:
+def plan(idx, voxel, start, goal, wide_m: float = None, closest_ok: bool = False, widths=None, **kw) -> list:
     """A route that stays `wide_m` from obstacles; where none does (a door, a gap between boxes), _plan's own 0.35 m. closest_ok: where
     there is no route to the goal (or only one leading away), go as near to it as there is room for instead of refusing."""
     if closest_ok:
         try:
-            route = plan(idx, voxel, start, goal, wide_m, **kw)
+            route = plan(idx, voxel, start, goal, wide_m, widths=widths, **kw)
             if not route.partial or math.dist(route[-1], goal) <= math.dist(route[0], goal) - CLOSER_BY_M:
                 return route
         except ValueError as refused:
@@ -364,11 +364,13 @@ def plan(idx, voxel, start, goal, wide_m: float = None, closest_ok: bool = False
             return _plan(idx, voxel, start, goal, **{**kw, "closest": True})
         except ValueError:
             return route
-    if wide_m is None:                  # more room first when the walking message is held (turns reach the robot later), then the usual
-        widths = (0.55, 0.45) if os.environ.get("G1_MESSAGE_HOLD") == "1" else (0.35,)   # preferred; where nothing fits, _plan's own 0.30 (operator, 2026-12-14). Guard corridor: 0.25 each side
-    else:
-        widths = (wide_m,)
-    for width in widths:
+    if wide_m is not None:
+        tries = (wide_m,)
+    elif widths:                        # config planner.route_clearance_m: preferred clearances, widest first (operator 2026-12-17)
+        tries = tuple(float(w) for w in widths if 0.2 <= float(w) <= 1.0)
+    else:                               # more room first when the walking message is held (turns reach the robot later), then the usual
+        tries = (0.55, 0.45) if os.environ.get("G1_MESSAGE_HOLD") == "1" else (0.35,)   # preferred; where nothing fits, _plan's own 0.30 (operator, 2026-12-14). Guard corridor: 0.25 each side
+    for width in tries:
         try:
             route = _plan(idx, voxel, start, goal, **{**kw, "inflate_m": width})
             if not route.partial:
@@ -378,7 +380,7 @@ def plan(idx, voxel, start, goal, wide_m: float = None, closest_ok: bool = False
     return _plan(idx, voxel, start, goal, **kw)
 
 
-def connect(nav, mapview, stage, min_walk_speed: float, clock) -> None:
+def connect(nav, mapview, stage, min_walk_speed: float, clock, route_clearance_m=None) -> None:
     """Give the follower adapter its planner, route check and "what is stopping me" from the map and the obstacle stage."""
     def guard_points() -> list:
         """What the guard sees right now (depth camera included), so routes go round it before it stops the robot."""
@@ -397,6 +399,8 @@ def connect(nav, mapview, stage, min_walk_speed: float, clock) -> None:
         kw["closest_ok"] = os.environ.get("G1_PLAN_CLOSEST") != "0"      # operator: get as close as possible, do not refuse
         if prefer is not None:
             kw["prefer"] = list(prefer)
+        if route_clearance_m:
+            kw["widths"] = tuple(route_clearance_m)
         if hasattr(mapview, "plan"):            # map_process.RemoteMapView: planned in its own process
             return mapview.plan(a, b, **kw)
         idx, stamps, _pose = mapview.arrays()

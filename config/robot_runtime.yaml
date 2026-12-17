@@ -62,6 +62,10 @@ groot:                        # serve --groot: the GR00T / SONIC planner control
                               # typed-code ARM. With false, ARM only selects planner mode and the control loop must already be started.
                               # Robot on the gantry, someone on the remote and O in the deploy terminal, before turning this on.
                               # With --input-type zmq_manager the deploy ignores `]` on its terminal: ONLY this command starts the policy (2026-11-13).
+planner:                      # click-to-go route planner (restart the UI to change)
+  route_clearance_m: [0.55, 0.45]   # distance to keep from walls and door frames, tried in this order (widest that still fits the way);
+                                    # each try is a full search (~0.2 s), so keep the list short. Where none fits (a real door) the planner's own 0.30 / 0.28 m. The guard stops forward walking at ~0.5 m
+                                          # (operator 2026-12-17: a route corner at a door frame was too close and the guard held the robot)
 nav_module: humanoid_arc_bme.onboard.nav.runtime_hook   # waypoint panel (humanoid_arc_bme/onboard/runtime/path_follow.py); null disables it
 obstacle_stage:               # command shaping from the 2026-11-28 SONIC command audit (the guard MODE stays ramp unless you add mode: stopdist;
   turn_clearance_m: 0.32     # 2026-12-14 operator: a turn in place is held only when something is closer than this (default 0.45: a low

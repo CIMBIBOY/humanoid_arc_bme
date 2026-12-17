@@ -111,3 +111,42 @@ def test_route_following_settles_after_a_large_turn_and_turns_a_bit_faster():
         step(i * 0.1, 0.0, 0.3)
     assert step(2.0, 0.33, 0.1) == (0.0, 0.0) and step(2.5, 0.33, 0.1) == (0.0, 0.0)      # settling
     assert step(2.8, 0.33, 0.1) == (0.33, 0.1)
+
+
+def _blob(x, y, n=24):
+    import numpy as np
+
+    g = np.random.default_rng(0)
+    return np.column_stack([x + g.uniform(-0.12, 0.12, n), y + g.uniform(-0.12, 0.12, n), g.uniform(1.05, 1.45, n)])
+
+
+def test_a_chair_that_stays_put_is_not_taken_over_when_the_person_walks_off_fast():
+    import numpy as np
+
+    from humanoid_arc_bme.onboard.nav.person_track import PersonTrack
+
+    def run(pose):
+        t = PersonTrack()
+        for i in range(40):                                    # 4 s: the person 1.5 m ahead, a chair beside it
+            t.update(i * 0.1, np.vstack([_blob(1.5, 0.0), _blob(1.5, 0.45)]), 0, 0.0, pose)
+        assert t.at is not None and abs(t.at[1]) < 0.1
+        for i in range(40, 60):                                # the person is gone (walked off); only the chair remains
+            t.update(i * 0.1, _blob(1.5, 0.45), 0, 0.0, pose)
+        return t.at
+
+    assert run(None)[1] > 0.3                                  # without a pose: the old behaviour, it jumps to the chair
+    with_pose = run((0.0, 0.0, 0.0))
+    assert with_pose is None or abs(with_pose[1]) < 0.1        # with one: it does not
+
+
+def test_the_search_circle_grows_and_follows_the_walking_direction():
+    import numpy as np
+
+    from humanoid_arc_bme.onboard.nav.person_track import PersonTrack
+
+    t = PersonTrack()
+    for i in range(10):                                        # walking away at 1 m/s
+        t.update(i * 0.1, _blob(1.5 + i * 0.1, 0.0), 0, 0.0)
+    t.update(1.0, np.zeros((0, 3)), 0, 0.0)                    # one dropout
+    got = t.update(1.8, _blob(3.3, 0.0), 0, 0.0)               # 0.9 s later he is 1.4 m further: outside the old 0.5 m circle
+    assert got is not None and got[0] > 3.0
